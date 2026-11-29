@@ -76,11 +76,18 @@ cron = "*/2 * * * * *"
 [daemons.broken]
 run = "echo working; echo 'Could not remove: wt-a' >&2; exit 7"
 cron = "*/2 * * * * *"
-hooks = { on_fail = "$HERE/dot_local/bin/executable_job-failed" }
+hooks = { on_fail = "$WORK/hook" }
 EOF
-# Hammerspoon stand-in: records what the failure hook asks it to post.
+# Notifier stand-ins: record what the failure hook asks them to post.
 mkdir "$WORK/stub"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/notified"\n' "$WORK" > "$WORK/stub/hs" && chmod +x "$WORK/stub/hs"
+for n in hs osascript; do
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/notified"\n' "$WORK" > "$WORK/stub/$n" && chmod +x "$WORK/stub/$n"
+done
+# The hook's PATH holds only the stand-ins and the tools it needs, never the real
+# notifiers: a hook still running while the test tears down must post nothing.
+for t in sed tr cut; do ln -s "/usr/bin/$t" "$WORK/stub/$t"; done
+ln -s "$(pf "${program[0]}" which pitchfork)" "$WORK/stub/pitchfork" || fail "no pitchfork for the hook"
+printf '#!/bin/bash\nPATH=%q exec %q\n' "$WORK/stub" "$HERE/dot_local/bin/executable_job-failed" > "$WORK/hook" && chmod +x "$WORK/hook"
 # A stray supervisor (any pitchfork command starts one if none is running, e.g.
 # while the loader restarts the agent) must not keep the agent's out: the agent
 # would exit 0 and launchd wouldn't restart it, leaving the stray on old config.
@@ -104,5 +111,9 @@ supervisor="$(pgrep -P "$sup")"
 ! kill -0 "$stray" 2>/dev/null || fail "the stray supervisor $stray outlived the agent's start"
 stop; sup=""
 ! kill -0 "$supervisor" 2>/dev/null || fail "supervisor $supervisor outlived stop"
+# Without its stand-ins, the hook finds no notifier at all.
+rm "$WORK/stub/hs" "$WORK/stub/osascript"; : > "$WORK/notified"
+PITCHFORK_DAEMON_ID=global/broken PITCHFORK_STATE_DIR="$WORK/s1" "$WORK/hook" > "$WORK/hook.out" 2>&1 && fail "the hook posted without its stand-ins: $(cat "$WORK/hook.out")"
+grep -q 'osascript: command not found' "$WORK/hook.out" || fail "the hook reached a real notifier: $(cat "$WORK/hook.out")"
 
 echo "OK: pitchfork-jobs"
