@@ -157,7 +157,9 @@ records because their titles match or the source is closed. Do not delete them.
 ## Session recovery and handoff
 
 At pickup, read the bead and its comments, verify external state, and identify one
-bounded next action. Claim only work the user has authorised and check existing
+bounded next action. In the existing opening update, state the next action and
+any constraint recovered from the checkpoint; no separate read receipt is needed.
+Claim only work the user has authorised and check existing
 ownership before doing so. Record the machine, harness and verified thread/session
 reference for the current owner. Verify a former owner's actual state before
 reclaiming; do not infer abandonment from age or use force merely to bypass it.
@@ -171,11 +173,30 @@ note and explicitly supersede obsolete instructions. Include:
 - Remaining work, blockers and the exact next action.
 - GitHub updates published or still pending.
 
+Preserve required artifacts before notifying the next owner, in an authorised
+home accessible from the destination machine. A temporary or machine-local path
+in a shared bead does not make its contents durable or remotely accessible.
+Lasting specifications belong in their appropriate document or repository; link
+them rather than copying them into a second execution ledger. If the store is
+unavailable, preserve a recoverable note, report the failure, and identify who
+will reconcile it; do not claim that the shared checkpoint was updated.
+
+For coordinated work, follow the brief's reporting agreement. The worker updates
+its assigned task checkpoint; the controller owns the initiative record. Notify
+on blockers, changed dependencies or scope, review-ready results, and handoff,
+not every step. Native delegates return through normal result delivery; other
+workers use the agreed controller route. Reporting does not expand authority.
+
 Keep multiple session references when work crosses agents. Put the bead ID in the
 handoff message so navigation works in both directions. A transcript link supports
 the summary; the next agent must not need the whole transcript to resume.
 
-A handoff requires an accepted successor and a usable next action. If nobody has
+A handoff requires an accepted successor and a usable next action. Acceptance
+means the recipient read the checkpoint, verified access to required evidence,
+and accepted the next owner/action; a successful message send is only delivery.
+For coordinated work, follow `personal-coordinator` for worker self-settlement
+once the accepted handoff leaves no assigned responsibilities or pending input.
+If nobody has
 accepted, release your claim and mark the work captured/unassigned within your
 authorised scope; do not leave a finished coordinator owning active work. If you
 cannot safely change the claim, report the blocker rather than force it.
@@ -209,6 +230,14 @@ benefits with duplicate information, stale ownership and upkeep cost, and ask
 Jamie about his experience. Missing read telemetry is uncertainty, not proof
 of non-use. Recommend keeping, slimming or retiring the integration according
 to evidence; an audit or value review does not authorise changing the workflow.
+
+When evaluating handoff adoption, sample actual exchanges in the existing review:
+was a human reminder needed, could the recipient resume from the checkpoint and
+linked evidence, did reading it change a decision or prevent repeated work, were
+ownership and next action clear, and did upkeep duplicate another record? Record
+concrete examples and the sample's limits in the existing review record. Writes
+alone do not demonstrate reuse; avoid a second telemetry ledger or routine
+per-message receipts.
 
 ## Integration and evolution
 
