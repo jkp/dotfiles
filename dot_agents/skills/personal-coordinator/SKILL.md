@@ -214,8 +214,9 @@ The mandate applies from adoption onward.
 
 Tell an adopted top-level worker to settle itself once its handoff is accepted,
 required evidence is accessible, and it has no remaining assigned work, PR-watch
-responsibility, pending question, or awaited result. Check those conditions before
-calling `t3_thread_organize`; sending a report alone is insufficient. Do not ask
+responsibility, pending question, or awaited result. The worker reads its own
+current thread state and checks those conditions before calling
+`t3_thread_organize` on itself; sending a report alone is insufficient. Do not ask
 Jamie to settle each worker. If no successor accepts, record the outstanding
 ownership and escalate through the controller instead of claiming a handoff.
 Native delegate tasks finish through their normal completion mechanism, not

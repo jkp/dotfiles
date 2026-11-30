@@ -194,10 +194,13 @@ the summary; the next agent must not need the whole transcript to resume.
 A handoff requires an accepted successor and a usable next action. Acceptance
 means the recipient read the checkpoint, verified access to required evidence,
 and accepted the next owner/action; a successful message send is only delivery.
-For coordinated work, follow `personal-coordinator` for worker self-settlement
-once the accepted handoff leaves no assigned responsibilities or pending input.
-If nobody has
-accepted, release your claim and mark the work captured/unassigned within your
+An ordinary top-level worker may settle its own thread after that acceptance
+when it has no remaining assigned work, PR-watch responsibility, pending question
+or awaited result. Read its current thread state before `t3_thread_organize`;
+never settle another thread or bypass pending-input protections. Native delegate
+tasks finish through normal result delivery instead. This does not make the
+worker a coordinator or authorise new delegation.
+If nobody has accepted, release your claim and mark the work captured/unassigned within your
 authorised scope; do not leave a finished coordinator owning active work. If you
 cannot safely change the claim, report the blocker rather than force it.
 
