@@ -3,7 +3,8 @@ experimental = true
 
 [tools]
 gitleaks = "latest"
-hk = "latest"
+# Keep backend selection stable across mise registry updates.
+"aqua:jdx/hk" = "latest"
 pkl = "latest"
 
 # =============================================================================

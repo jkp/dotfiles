@@ -59,7 +59,10 @@ The coordinator owns updates to shared coordination records, the
 delegation log, and brief templates. Delegates return evidence and
 proposed updates through their reports; they do not concurrently
 edit those shared records or add bookkeeping edits to every slice's
-PR. One authoritative record does not require one file everyone writes.
+PR. A worker may own its assigned task checkpoint, linked from the initiative;
+name that writer in the brief. Reviewer subprocesses return findings only unless
+tracking work is explicitly assigned. One authoritative record does not require
+one file everyone writes.
 
 Read the record, related work, comments, and linked PRs before
 spawning anything. When using Beads, follow `personal-beads` for
@@ -89,6 +92,16 @@ recoverable elsewhere.
 - Every brief is self-contained: goal, scope, done condition, and
   return format — 3-line summary, any decision needed, and the
   agreed deliverable: PR link, audit findings, or research evidence.
+- Include the reporting agreement: controller thread/environment, authoritative
+  record and relevant task checkpoint, its writer, and how results return.
+  Report a blocker, changed scope or dependency, review-ready result, or handoff
+  when it affects the controller's decisions; do not wait for Jamie to relay it.
+  Native delegates use their normal result delivery, without a duplicate message.
+  Existing top-level workers need an explicit reporting route within the mandate.
+- At pickup or resumption, have the worker read its relevant checkpoint and
+  identify the next action and constraints in its existing opening update.
+  Do not require a new bead, a separate read receipt, or tracker access from a
+  reviewer whose brief only asks for findings.
 - Give each delegate a separate brief file built from the initiative's
   template, kept in or linked from the record; fold recurring review
   lessons into that template.
@@ -166,6 +179,15 @@ or exhausted limits.
 - Keep turns short; read the relevant sections rather than repeatedly
   loading large files in full.
 
+Before accepting a handoff, read the checkpoint and verify access to required
+linked evidence, including from the destination machine. A temporary path in a
+message is not preserved evidence. State the accepted next owner and action in
+the authoritative record and acknowledge the transfer through the normal result
+or messaging channel. Message delivery alone does not transfer responsibility.
+Keep notifications to decision-relevant transitions; no heartbeat reports or
+copies of every exchange in Beads. Check the reported revision before acting on
+late results; reconcile what is still relevant rather than reviving obsolete work.
+
 When a delegate finishes, reconcile before spawning more:
 what landed, what it changes about the remaining plan, and capture
 any discovery worth keeping in the initiative record or a linked
@@ -187,7 +209,19 @@ record, if any. Establish its home under section 2 and record the
 inventory with its links there. Existing top-level
 threads cannot be retro-linked as children; track them as external
 deliverables by PR link and let them finish under their own
-lifecycle. The mandate applies from adoption onward.
+lifecycle. Agree their reporting route and checkpoint ownership as in section 3.
+The mandate applies from adoption onward.
+
+Tell an adopted top-level worker to settle itself once its handoff is accepted,
+required evidence is accessible, and it has no remaining assigned work, PR-watch
+responsibility, pending question, or awaited result. The worker reads its own
+current thread state and checks those conditions before calling
+`t3_thread_organize` on itself; sending a report alone is insufficient. Do not ask
+Jamie to settle each worker. If no successor accepts, record the outstanding
+ownership and escalate through the controller instead of claiming a handoff.
+Native delegate tasks finish through their normal completion mechanism, not
+explicit thread settlement. This does not authorise settling other threads or
+bypass environment protections for pending input.
 
 ## 6. Close from evidence
 
