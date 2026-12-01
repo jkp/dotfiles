@@ -26,6 +26,12 @@ for l in "$links"/symlink_*; do
     [[ -d "$skills/$(basename "$l" | sed 's/^symlink_//')" ]] || fail "dangling Claude link $l"
 done
 
+# Copied verbatim: the bootstrap test skips skill-only changes, so no skill file
+# may carry a chezmoi attribute (template, script, prefix) that apply would act on.
+if (cd "$skills" && find . -mindepth 1 | grep -E '/(dot_|private_|executable_|exact_|encrypted_|readonly_|empty_|literal_|create_|modify_|remove_|run_|symlink_|external_|once_|onchange_|\.chezmoi)|\.(tmpl|literal|age|asc)$'); then
+    fail "chezmoi attribute in a skill path"
+fi
+
 # Portable and publishable: no home paths, no project mappings in the skills.
 if grep -rnE '/Users/|/home/' "$skills"; then fail "home path in a skill"; fi
 [[ ! -d "$skills/personal-beads/references" ]] || fail "project mappings belong in tracker workspaces"

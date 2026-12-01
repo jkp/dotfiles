@@ -10,6 +10,8 @@ hooks {
             }
             ["test"] {
                 glob = List("dot_*/**", "bootstrap.sh", "test.sh", "mise.toml", "hk.pkl")
+                // Skill files are copied verbatim; agent-skills below checks them.
+                exclude = List("dot_agents/skills/**")
                 check = "command -v docker >/dev/null 2>&1 && mise run test || echo 'Skipping test (Docker not available)'"
                 exclusive = true
             }
@@ -17,6 +19,14 @@ hooks {
             ["chezmoiremove"] {
                 glob = List(".chezmoiremove", ".chezmoiignore", ".chezmoiexternal.toml", "dot_*/**", "private_*/**")
                 check = "bash tests/chezmoiremove.sh"
+            }
+            ["agent-skills"] {
+                glob = List("dot_agents/**", "dot_claude/skills/**", "dot_claude/modify_private_settings.json", "dot_claude/symlink_CLAUDE.md", "dot_codex/modify_private_config.toml", "dot_codex/symlink_AGENTS.md", ".chezmoiremove", ".chezmoidata.yaml", ".chezmoiignore", "run_onchange_after_install-agent-skills.sh.tmpl")
+                check = "bash tests/agent-skills.sh"
+            }
+            ["memory-staleness"] {
+                glob = List("dot_agents/skills/memory-staleness/**", "tests/memory-staleness.sh")
+                check = "bash tests/memory-staleness.sh"
             }
             // tests/: macOS-only (Swift, Safari) or stubbed; CI only runs the Docker test.
             ["test-macos"] {
