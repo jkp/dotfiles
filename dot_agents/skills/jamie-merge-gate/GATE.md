@@ -129,9 +129,11 @@ genuine trade-off. Produce one merge packet and park it:
 - The single decision Jamie needs to make, in one sentence
 - Rollback / revert path
 
-Post the packet once, through the host's question tool when it has
-one, then stop. Do not repeat the ask in goal continuations,
-scheduled wakes, or later turns.
+Save the packet once, as its own item in the run's durable store,
+and park only this PR; other work carries on. It reaches Jamie with
+the run's other saved questions once the run is out of road, through
+the host's question tool when it has one. Do not repeat the ask in
+goal continuations, scheduled wakes, or later turns.
 
 When the mandate says a deeper review stands in for Jamie's own, a
 medium tier or a change Jamie would normally want to see is not by
