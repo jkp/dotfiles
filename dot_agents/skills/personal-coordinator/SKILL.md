@@ -204,7 +204,10 @@ answer in the morning wastes the night.
   ceiling and without merging anything that needs Jamie's decision.
   Then the recorded question reaches him with a ready solution
   beside it, and idle hours have cleared the side issues instead of
-  leaving him a backlog.
+  leaving him a backlog. Build ahead only when the open question is
+  how to build something already wanted. When it is whether the
+  thing is wanted, or its destination is undrawn, record the question
+  and wait: a build ahead of that question is usually thrown away.
 - When an item needs Jamie, park only that item and take any
   reversible default you can record ("proceeding with X; say if you
   want Y"). Every other slice keeps moving.
