@@ -27,18 +27,27 @@ your first reply; establish a new mandate only for a new outcome.
   inherit the coordinator's model.
 
 Delegation inside this mandate is pre-authorised; never ask
-per delegate. Ask Jamie only when a missing or exceeded element
-would change what you do next — one grouped question, with a
-recommendation, while unaffected work continues. Where the
-outcome was already given, infer the rest conservatively and
-state what you inferred.
+per delegate. Where the outcome was already given, infer the rest
+conservatively and state what you inferred.
 
-Jamie is not watching the thread. Anything that wants his eyes
-goes through the question tool, self-contained, recommendation
-first: a decision only he can make, something to try on
-production, a draft to approve, or a completed outcome to acknowledge.
-Ask for the actual decision or acknowledgement; plain prose does
-not create T3's awaiting-input state. Progress stays in plain messages.
+Jamie is not watching the thread, and a question tool call puts
+the thread into a waiting state until he answers. Never call it
+mid-run. Save each question as it arises, as its own item in a
+durable store (a bead via `personal-beads` where the project has a
+tracker, otherwise the initiative record), with your recommendation,
+any ready PR, and the work it parks. Then keep going: get as far as
+you can and do everything that is unblocked. Questions come only once
+you have run out of road: the outcome is met, a manual step only he
+can take is next after a stretch of autonomous work, or no unblocked
+work is left. Then read the saved questions back and take them with
+him one by one through the question tool, self-contained and
+recommendation first, closing each item as he answers. Ask the ones
+on the critical path for the main outcome first, then the ancillary
+ones about breakage and issues found along the way. The same goes for
+something to try on production, a draft to approve, or a completed
+outcome to acknowledge. Ask for the actual decision or
+acknowledgement; plain prose does not create T3's awaiting-input
+state. Progress stays in plain messages.
 
 ## 2. Establish the initiative record before you delegate
 
@@ -163,6 +172,30 @@ repeated delegate replacement. Gate rework is a separate budget
 owned by `jamie-merge-gate`; model changes, replacement delegates,
 or replacement PRs for the same work must not bypass its verdict
 or exhausted limits.
+
+Never let found breakage or an open question stop the run. Jamie
+uses unattended time, such as an overnight goal, to come back to the
+most work done; a run stuck after an hour on something he could
+answer in the morning wastes the night.
+
+- A delegate that finds something broken fixes it in its own slice
+  only if it is small and on its path. Anything bigger is recorded
+  with evidence and spun into its own slice off the critical path,
+  and the original goal carries on. Spiralling and gold-plating are
+  failures too.
+- Be proactive with what you spin off, even when it is big. If you
+  are about 80% sure of the recommended fix, have a delegate build
+  it to a ready, reviewed PR off the critical path, within the WIP
+  ceiling and without merging anything that needs Jamie's decision.
+  Then the recorded question reaches him with a ready solution
+  beside it, and idle hours have cleared the side issues instead of
+  leaving him a backlog.
+- When an item needs Jamie, park only that item and take any
+  reversible default you can record ("proceeding with X; say if you
+  want Y"). Every other slice keeps moving.
+- Put the same rule in every delegate brief: report a blocker or a
+  question to the coordinator and keep working on everything it
+  does not block; never end a turn waiting for an answer.
 
 - End every rework message with the condition for stopping, such
   as "do not end your turn until the submit reports submitted".
