@@ -173,6 +173,21 @@ owned by `jamie-merge-gate`; model changes, replacement delegates,
 or replacement PRs for the same work must not bypass its verdict
 or exhausted limits.
 
+- End every rework message with the condition for stopping, such
+  as "do not end your turn until the submit reports submitted".
+- A completion report often arrives after its PR was reviewed or
+  merged. Answer it in a line; do not act on it twice.
+- Each merge can put the other open PRs in conflict. Re-run
+  `jamie-merge-gate` on a rebased PR's new head; the gate owns
+  the shortened rebase review.
+  Repeated conflicts in the same files trigger replanning of
+  ownership, sequencing, or concurrency before another rebase;
+  account for the repeated CI and review cost, not just resolution time.
+- After a deploy, look at the result yourself, and say plainly
+  what has only been seen on mocked data.
+- Keep turns short; read the relevant sections rather than repeatedly
+  loading large files in full.
+
 Never let found breakage or an open question stop the run. Jamie
 uses unattended time, such as an overnight goal, to come back to the
 most work done; a run stuck after an hour on something he could
@@ -196,21 +211,6 @@ answer in the morning wastes the night.
 - Put the same rule in every delegate brief: report a blocker or a
   question to the coordinator and keep working on everything it
   does not block; never end a turn waiting for an answer.
-
-- End every rework message with the condition for stopping, such
-  as "do not end your turn until the submit reports submitted".
-- A completion report often arrives after its PR was reviewed or
-  merged. Answer it in a line; do not act on it twice.
-- Each merge can put the other open PRs in conflict. Re-run
-  `jamie-merge-gate` on a rebased PR's new head; the gate owns
-  the shortened rebase review.
-  Repeated conflicts in the same files trigger replanning of
-  ownership, sequencing, or concurrency before another rebase;
-  account for the repeated CI and review cost, not just resolution time.
-- After a deploy, look at the result yourself, and say plainly
-  what has only been seen on mocked data.
-- Keep turns short; read the relevant sections rather than repeatedly
-  loading large files in full.
 
 Before accepting a handoff, read the checkpoint and verify access to required
 linked evidence, including from the destination machine. A temporary path in a
