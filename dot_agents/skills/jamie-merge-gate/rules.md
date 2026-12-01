@@ -142,6 +142,58 @@ Regardless of tier or rule answers, these always ESCALATE:
   test cleanup; the gate checked runtime was unchanged but had no
   question about review strength (no rule).
 
+### R8: New checks run only where their pattern can occur
+
+- **Question:** For a new lint, policy, test lane or CI check: on which
+  changes does it run, and could the pattern it hunts exist anywhere
+  outside that scope? Does it run on changes that can't contain it?
+- **Fail signal:** A check that looks for one API, file kind or
+  directory's pattern but runs across the whole repo or on every
+  change; a new task or lane with no narrowing inputs, or inputs wider
+  than what it reads; "it's cheap" offered in place of a scope.
+- **Rework pattern:** Narrow the check to the paths and file types
+  where the pattern can occur: path filters inside a per-file check,
+  and task inputs that match what it reads. State the scope, and why,
+  in the PR.
+- **Escalate when:** The pattern can genuinely appear anywhere, so a
+  repo-wide run is the point. Jamie decides, with the cost per run
+  named.
+- **Learned:** 2026-11-30 (Monday), Jamie spot check: a new repo policy
+  hunting a call that exists in only two packages ran on every changed
+  Python file in the repo. It was cheap, but it repeats the pattern
+  that once left every build running checks it didn't need (no rule).
+
+### R9: Own what you find; never make it worse
+
+- **Question:** Can this change make a request, page, job or check fail
+  on an input where the base succeeds? And where the work ran into
+  something already broken, did it take responsibility for it, or wave
+  it off as "broken anyway"?
+- **Fail signal:** A new failure on a path that works today, accepted
+  because the same input already fails elsewhere, is rare, or "can't
+  happen in production". A finding, flake or defect met along the way
+  described as pre-existing or someone else's, with nothing fixed and
+  nothing recorded. Any phrasing that uses existing breakage to excuse
+  new breakage.
+- **Rework pattern:** Remove the regression. Degrade on the new path:
+  skip, log and serve the rest. For existing breakage the work ran
+  into, fix it in this PR only if it is small and on the PR's path.
+  Otherwise record it with evidence and spin it into its own thread or
+  delegate, and keep this PR on its goal. Never gold-plate, never point
+  at it and move on, and never block this PR on it.
+- **Escalate when:** Never block on this rule. The regression half is
+  fixable by the implementer. Found breakage that needs Jamie's input
+  goes to him asynchronously, in its own thread or record, while the
+  critical path carries on.
+- **Learned:** 2026-12-01 (Tuesday), coordinator review: in round 1 of
+  two consecutive PRs, the gate passed a new way for the transcript
+  request to fail on a malformed input, because a sibling path already
+  failed on the same input. An adversarial base-vs-head review caught
+  both before merge. Jamie's principle (broken windows): don't make
+  things worse, make them better where you find breakage, and take
+  responsibility rather than hand it off (wrong answer: excused by
+  existing breakage).
+
 ## Capture format (for new or tightened rules)
 
 When Jamie catches something, draft an entry in exactly this shape
