@@ -11,11 +11,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Skip in-job, not with paths-ignore, so the check still reports on skill-only PRs.
+      - name: Check scope
+        id: scope
+        if: github.event_name == 'pull_request'
+        run: |
+          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qv '^dot_agents/skills/'; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          else
+            echo "Only agent skills changed; the bootstrap test can't see them."
+            echo run=false >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Install mise
+        if: steps.scope.outputs.run != 'false'
         uses: jdx/mise-action@v2
 
       - name: Run tests
+        if: steps.scope.outputs.run != 'false'
         run: mise run test
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
