@@ -27,6 +27,11 @@ PATH="$WORK/bin:/usr/bin:/bin" "$CHEZMOI" --source "$HERE" --destination "$WORK/
     fail "agent doesn't run the installed colima"
 echo "PASS: with colima installed, the agent runs that colima and is loaded"
 
+PATH="$WORK/bin:/usr/bin:/bin" "$CHEZMOI" --source "$HERE" --destination "$WORK/home" --config "$WORK/none.toml" \
+    cat "$WORK/home/Library/LaunchAgents/co.kirkconsulting.colima.plist" | grep -q '<string>--mount-inotify=false</string>' ||
+    fail "agent forwards file events from all of ~ into the VM"
+echo "PASS: the agent starts colima without file-event forwarding"
+
 without="$(managed "$WORK/empty")"
 grep -E "co.kirkconsulting.colima|load-colima" <<<"$without" && fail "no colima, but its agent or loader is managed"
 echo "PASS: without colima, no agent and no loader"
