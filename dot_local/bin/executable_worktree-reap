@@ -24,6 +24,30 @@ out="$(mktemp)"
 trap 'rmdir "$lock"; rm -f "$out"' EXIT
 cd "$checkout" && bash scripts/worktree/reap.sh --execute --idle-days 3 2>&1 | tee "$out"
 status=${PIPESTATUS[0]}
+
+# Worktrees idle a day keep their checkout but give back their dependencies:
+# the checkout's own setup:slim removes them, refuses while anything uses them,
+# and marks the worktree for bootstrap again. Idle, as the reaper tells it: the
+# newest HEAD reflog entry or index write.
+slimmed=0
+while IFS= read -r wt; do
+  [ -f "$wt/scripts/setup/slim.sh" ] || continue
+  last="$(git -C "$wt" log -g -1 --date=unix --format=%gd HEAD 2>/dev/null)"; last="${last#HEAD@\{}"; last="${last%\}}"
+  [[ "$last" =~ ^[0-9]+$ ]] || last=0
+  index="$(git -C "$wt" rev-parse --git-path index 2>/dev/null)"
+  [ ! -f "$index" ] || { m="$(stat -f %m "$index")"; (( m > last )) && last=$m; }
+  (( last > 0 && $(date +%s) - last >= 86400 )) || continue
+  # slim keeps the root's and its own tooling's venvs; anything else means work to do.
+  find "$wt" -maxdepth 5 \( -name .git -prune \) -o -type d \( -name node_modules -o -name .venv \) -prune -print 2>/dev/null |
+    grep -qvE "^$wt/(\.venv|tools/(repo-scripts|devtools)/\.venv)$" || continue
+  if why="$(cd "$wt" && bash scripts/setup/slim.sh --offline 2>&1)"; then
+    slimmed=$((slimmed + 1))
+  else
+    echo "Kept $(basename "$wt")'s dependencies: $(printf '%s\n' "$why" | tail -1)"
+  fi
+done < <(git -C "$checkout" worktree list --porcelain | sed -n 's/^worktree //p' | tail -n +2)
+echo "Slimmed $slimmed idle worktree(s)"
+
 df -h "$HOME" | tail -1
 # The failure notification shows the last line.
 failed="$(sed -n 's/.*rm\.sh failed for //p' "$out" | tr '\n' ' ' | sed 's/ $//')"
