@@ -12,6 +12,9 @@
     <string>{{ lookPath "colima" }}</string>
     <string>start</string>
     <string>-f</string>
+    <!-- Forwarding file events from all of ~ into the VM cost real CPU on every
+         worktree build; no container here watches files (dev servers run on the Mac). -->
+    <string>--mount-inotify=false</string>
   </array>
   <key>WorkingDirectory</key><string>{{ .chezmoi.homeDir }}</string>
   <key>EnvironmentVariables</key>
