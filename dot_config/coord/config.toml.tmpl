@@ -1,5 +1,4 @@
 # coord's config, from .chezmoidata.yaml (coord.hosts). coord refuses a whole config
 # with a key it doesn't know, so add keys only after the binary that reads them.
-# No [lease] table: admission stays off until this host's lease server ships.
 [registry]
 beads_dir = {{ index .coord.hosts .chezmoi.hostname | quote }}

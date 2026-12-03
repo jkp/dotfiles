@@ -75,10 +75,9 @@ used as the record until its handoff is recoverable elsewhere.
 
 ## 3. coord
 
-Hooks on delegates, launches, questions and prompts check the parent,
-admit against host capacity, refuse duplicate incident or side keys,
-hold questions while delegates are out, and release slots on
-completion. Don't re-check any of that. The question hold is Claude's
+Hooks on delegates, launches and questions check the parent, refuse
+duplicate incident or side keys, and hold questions while delegates
+are out. Don't re-check any of that. The question hold is Claude's
 only (`AskUserQuestion`): Codex has no question tool, so a Codex
 coordinator keeps that rule itself.
 
@@ -86,7 +85,7 @@ coordinator keeps that rule itself.
 - A denial is an instruction: do what its reason says, such as
   `t3_thread_send` to the coordinator or owner it names. Never retry
   around it. coord wakes you when an outage ends.
-- `coord status` shows your initiative, members, leases and bypass.
+- `coord status` shows your initiative, members and bypass.
   `coord bypass on --for <duration>` only on Jamie's answer to an
   escalation or a mandate that grants it.
 - coord guards cooperative agents against mistakes; it is not a
@@ -132,8 +131,7 @@ that changes the same lines for the same reason stays together. Stage
 large flows, such as reads before writes. Start dependent work only on
 a verified prerequisite: a merged PR, named revision, or deliverable.
 
-Never exceed the WIP ceiling; coord's admission is the host's limit on
-top of it. Before parallelising, map each slice's whole write footprint
+Never exceed the WIP ceiling. Before parallelising, map each slice's whole write footprint
 (test setup, routes, configuration, generated files, bookkeeping), and
 give each shared edit one owner or sequence it.
 
