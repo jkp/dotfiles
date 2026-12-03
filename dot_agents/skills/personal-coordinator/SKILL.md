@@ -81,7 +81,7 @@ duplicate incident or side keys. Don't re-check either.
 - In Codex, run `coord register` before your first delegate or launch.
 - A denial is an instruction: do what its reason says, such as
   `t3_thread_send` to the coordinator or owner it names. Never retry
-  around it. coord wakes you when an outage ends.
+  around it. After an outage denial, retry after a minute.
 - `coord status` shows your initiative, members and bypass.
   `coord bypass on --for <duration>` only on Jamie's answer to an
   escalation or a mandate that grants it.
