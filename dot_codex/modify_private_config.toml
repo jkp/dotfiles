@@ -37,7 +37,8 @@
 {{- $sections := list -}}
 {{- $trust := list -}}
 {{- $legacy := list -}}
-{{- /* Hashes of coord groups earlier wirings had (the 7248abf PostToolUse matcher): host off removes them too. */ -}}
+{{- /* Hashes of coord groups from earlier wirings since fd3f83e (the 7248abf PostToolUse matcher): host off removes
+       them too. Wirings before fd3f83e were never applied anywhere, so their hashes aren't listed. */ -}}
 {{- $retired := list "sha256:d2fad008455284b9ed230dc6df37dca2906ded8118e8e28062a1292fd35d4143" -}}
 {{- $matcher := "mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)" -}}
 {{- /* The fourth field marks a hook the first wiring had and coord no longer needs: only its trust is
