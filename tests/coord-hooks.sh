@@ -55,15 +55,18 @@ render on "$claude" <"$WORK/c-stale-in.json" >"$WORK/c-stale.json"
 # gets exactly what a fresh apply gives.
 render on "$claude" <"$FIX/claude-settings-v1.json" >"$WORK/c-v1.json"
 cmp -s "$WORK/c-live.json" "$WORK/c-v1.json" || fail "applying over the first Claude wiring left it behind: $(diff "$WORK/c-live.json" "$WORK/c-v1.json")"
+# Nor does the second (2d39898: an AskUserQuestion hook; claude-settings-v2.json).
+render on "$claude" <"$FIX/claude-settings-v2.json" >"$WORK/c-v2.json"
+cmp -s "$WORK/c-live.json" "$WORK/c-v2.json" || fail "applying over the AskUserQuestion wiring left it behind: $(diff "$WORK/c-live.json" "$WORK/c-v2.json")"
 
 python3 - "$WORK" "$FIX" <<'PY'
 import json, pathlib, sys
 w, fix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 load = lambda n: json.loads((w / n).read_text())
 DELEGATE = 'mcp__t3-code__(delegate_task|t3_thread_launch)'
-# coord does no admission, so it needs only delegate and launch, before and after, plus questions.
+# coord does no admission and holds no questions: only delegate and launch, before and after.
 want = {
-    'PreToolUse': [(DELEGATE, 'PreToolUse'), ('AskUserQuestion', 'PreToolUse')],
+    'PreToolUse': [(DELEGATE, 'PreToolUse')],
     'PostToolUse': [(DELEGATE, 'PostToolUse')],
 }
 def coord_groups(d):
@@ -83,8 +86,7 @@ def check_on(name, block=False):
             assert matcher == wm, (name, ev, matcher)
             assert h['command'] == f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; exec coord hook {event}', h
             assert h['type'] == 'command' and h['timeout'] == 5, h
-            # onFailure only ever on the delegate/launch entry: a broken coord must not block a question.
-            blocks = block and ev == 'PreToolUse' and matcher == DELEGATE
+            blocks = block and ev == 'PreToolUse'
             assert ('onFailure' in h) == blocks, (name, h)
             if blocks:
                 assert h['onFailure'] == 'block', h
@@ -300,10 +302,9 @@ for harness, hooks in (('claude', c), ('codex', x)):
         for g in hooks[ev]:
             for h in g['hooks']:
                 if 'coord hook ' in h['command']:
-                    kind = 'ask' if g.get('matcher') == 'AskUserQuestion' else 'tool'
-                    print(f"{harness}\t{ev}\t{kind}\t{h['command']}")
+                    print(f"{harness}\t{ev}\t{h['command']}")
 PY
-[[ "$(wc -l <"$WORK/commands")" -eq 5 ]] || fail "expected 5 coord commands, got: $(cat "$WORK/commands")"
+[[ "$(wc -l <"$WORK/commands")" -eq 4 ]] || fail "expected 4 coord commands, got: $(cat "$WORK/commands")"
 # Two switches: the marker file (instant, no restart) and the env var (set where T3 starts).
 mkdir -p "$WORK/on-home" "$WORK/off-home/.config/coord"
 touch "$WORK/off-home/.config/coord/hooks-off"
@@ -318,7 +319,7 @@ switched_off() { # switched_off <label> <command> <env...>: coord must not run, 
     head -c 1000000 /dev/zero | env -u COORD_HOOKS_OFF PATH="$WORK/stub:$PATH" "$@" sh -c "$command" \
         || fail "$label leaves the harness a broken pipe: $command"
 }
-while IFS=$'\t' read -r _ event _ command; do
+while IFS=$'\t' read -r _ event command; do
     switched_off "COORD_HOOKS_OFF=1" "$command" HOME="$WORK/on-home" COORD_HOOKS_OFF=1
     switched_off "~/.config/coord/hooks-off" "$command" HOME="$WORK/off-home"
     : >"$WORK/stub.log"
@@ -374,7 +375,6 @@ reaches claude "$FIX/claude-pre-delegate.json"
 reaches claude "$FIX/claude-post-delegate.json"
 reaches claude "$FIX/claude-pre-delegate.json" mcp__t3-code__t3_thread_launch
 reaches claude "$FIX/claude-post-delegate.json" mcp__t3-code__t3_thread_launch
-reaches claude "$FIX/claude-ask.json"
 # coord does no admission: task results, other T3 tools, prompts and Bash never reach it.
 for server in t3_code t3_code_direct; do
     for tool in task_status t3_thread_read task_cancel t3_thread_send t3_thread_wait t3_thread_list; do
@@ -392,6 +392,7 @@ done
 misses codex "$FIX/codex-post-delegate.json" Bash
 misses codex "$FIX/codex-pre-delegate.json" AskUserQuestion
 misses claude "$FIX/claude-post-delegate.json" AskUserQuestion
+misses claude "$FIX/claude-pre-delegate.json" AskUserQuestion
 misses claude "$WORK/prompt.json"
 misses codex "$WORK/prompt.json"
 
@@ -488,33 +489,30 @@ if [[ -n "${COORD_BIN:-}" ]]; then
     mkdir -p "$WORK/bin" "$WORK/state"
     ln -sf "$COORD_BIN" "$WORK/bin/coord"
     printf '[registry]\nbeads_dir = "%s/no-such-beads"\n' "$WORK" >"$WORK/coord.toml"
-    run() { # run <claude|codex> <event> <tool|ask> <payload> [env...]: the rendered command, as the harness runs it
+    run() { # run <claude|codex> <event> <payload> [env...]: the rendered command, as the harness runs it
         local cmd
-        cmd="$(awk -F'\t' -v h="$1" -v e="$2" -v k="$3" '$1 == h && $2 == e && $3 == k { print $4 }' "$WORK/commands")"
-        [[ -n "$cmd" ]] || fail "no rendered $1 $2 $3 command"
-        local payload="$4"
-        shift 4
+        cmd="$(awk -F'\t' -v h="$1" -v e="$2" '$1 == h && $2 == e { print $3 }' "$WORK/commands")"
+        [[ -n "$cmd" ]] || fail "no rendered $1 $2 command"
+        local payload="$3"
+        shift 3
         env -i HOME="$WORK" PATH="$WORK/bin:/usr/bin:/bin" COORD_CONFIG="$WORK/coord.toml" \
             COORD_STATE_DIR="$WORK/state" "$@" sh -c "$cmd" <"$payload"
     }
     # Claude delegate from a T3 thread with the registry unreachable: fail closed, with a reason.
     delegate="$FIX/claude-pre-delegate.json"
-    out="$(run claude PreToolUse tool "$delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator)"
+    out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator)"
     python3 -c 'import json,sys; o=json.loads(sys.argv[1])["hookSpecificOutput"]; assert o["permissionDecision"]=="deny" and o["permissionDecisionReason"], o' "$out" \
         || fail "Claude delegate didn't fail closed through the rendered hook: $out"
     # Plain Claude Code outside T3: no thread id, so coord stays silent.
-    out="$(run claude PreToolUse tool "$delegate")"
+    out="$(run claude PreToolUse "$delegate")"
     [[ -z "$out" ]] || fail "coord spoke outside T3: $out"
     # Kill switch, real binary: nothing at all.
-    out="$(run claude PreToolUse tool "$delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator COORD_HOOKS_OFF=1)"
+    out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator COORD_HOOKS_OFF=1)"
     [[ -z "$out" ]] || fail "COORD_HOOKS_OFF=1 didn't silence coord: $out"
     mkdir -p "$WORK/.config/coord" && touch "$WORK/.config/coord/hooks-off"
-    out="$(run claude PreToolUse tool "$delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator)"
+    out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator)"
     [[ -z "$out" ]] || fail "~/.config/coord/hooks-off didn't silence coord: $out"
     rm "$WORK/.config/coord/hooks-off"
-    # A question with no delegates out goes through silently.
-    out="$(run claude PreToolUse ask "$FIX/claude-ask.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)"
-    [[ -z "$out" ]] || fail "AskUserQuestion with nothing out was stopped: $out"
     # Codex session with no `coord register` marker: denied with the fix.
     python3 - "$FIX/codex-pre-delegate.json" "$WORK" >"$WORK/codex-pre.json" <<'PY'
 import json, sys
@@ -523,11 +521,11 @@ d['transcript_path'] = sys.argv[2] + '/empty-transcript.jsonl'
 print(json.dumps(d))
 PY
     : >"$WORK/empty-transcript.jsonl"
-    out="$(run codex PreToolUse tool "$WORK/codex-pre.json")"
+    out="$(run codex PreToolUse "$WORK/codex-pre.json")"
     grep -q 'coord register' <<<"$out" || fail "Codex delegate without a marker wasn't told to run coord register: $out"
     # A delegate result with the registry down: coord fails open (exit 0, nothing blocked) and tells the
     # coordinator the child isn't bound yet.
-    out="$(run claude PostToolUse tool "$FIX/claude-post-delegate.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
+    out="$(run claude PostToolUse "$FIX/claude-post-delegate.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
         || fail "Claude delegate result made coord exit non-zero"
     python3 -c 'import json,sys; o=json.loads(sys.argv[1]); h=o["hookSpecificOutput"]; assert "decision" not in o and "permissionDecision" not in h and "bound as your child" in h["additionalContext"], o' "$out" \
         || fail "Claude delegate result with the registry down didn't fail open with a warning: $out"
@@ -537,7 +535,7 @@ d = json.load(open(sys.argv[1]))
 d['transcript_path'] = sys.argv[2] + '/empty-transcript.jsonl'
 print(json.dumps(d))
 PY
-    out="$(run codex PostToolUse tool "$WORK/codex-post.json")" || fail "Codex delegate result made coord exit non-zero"
+    out="$(run codex PostToolUse "$WORK/codex-post.json")" || fail "Codex delegate result made coord exit non-zero"
     [[ -z "$out" ]] || fail "Codex delegate result printed: $out"
     echo "PASS: e2e through the rendered commands with $COORD_BIN"
 else
