@@ -49,7 +49,8 @@ full), escalate with a question that starts with `[blocking]`.
 Keep one authoritative record. Reuse this outcome's existing one;
 otherwise use an available private store or this thread, and state
 where at startup. Don't install or initialise a store for this skill;
-with Beads, `personal-beads` owns routing and operations.
+with Beads, `personal-beads` owns routing and operations. Choosing a
+store grants no authority to publish or communicate externally.
 
 It holds the mandate, decisions, work and delegate states, failed
 attempts, discoveries and follow-ups, evidence and deliverable links,
@@ -75,7 +76,9 @@ used as the record until its handoff is recoverable elsewhere.
 Hooks on delegates, launches, questions and prompts check the parent,
 admit against host capacity, refuse duplicate incident or side keys,
 hold questions while delegates are out, and release slots on
-completion. Don't re-check any of that.
+completion. Don't re-check any of that. The question hold is Claude's
+only (`AskUserQuestion`): Codex has no question tool, so a Codex
+coordinator keeps that rule itself.
 
 - In Codex, run `coord register` before your first delegate or launch.
 - A denial is an instruction: do what its reason says, such as
@@ -186,7 +189,8 @@ uses unattended time to come back to the most work done.
 Accept a handoff only after reading its checkpoint and reaching its
 evidence from the destination machine; a temporary path is not
 evidence. Record the new owner and action, and acknowledge through the
-normal channel. Notify only decision-relevant transitions. Check the
+normal channel; message delivery alone doesn't transfer
+responsibility. Notify only decision-relevant transitions. Check the
 revision of a late result before acting on it.
 
 When a delegate finishes, reconcile before spawning more: what landed,
@@ -226,7 +230,8 @@ rule here, draft the claim, the supporting and contrary rows and the
 change, with how many rows support it, and put it in a grouped
 question to Jamie. Edit the skill only on his approval.
 
-Update the record with the evidence, anything unmet and the handoff.
+Update the record with the evidence, anything unmet and the handoff,
+and record every launch in the delegation log before closing.
 When Jamie must acknowledge, ask through the question tool and settle
 only after he does. Otherwise report completion and let it settle
 automatically. Never settle explicitly while an input request is
