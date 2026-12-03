@@ -122,7 +122,7 @@ cmp -s "$WORK/x-later-in.toml" "$WORK/x-later.toml" || fail "Codex block not rep
 render on "$codex" <"$FIX/codex-config.toml" true >"$WORK/x-block.toml"
 render off "$codex" <"$WORK/x-later-in.toml" >"$WORK/x-off.toml"
 # A coord entry outside the managed block (markers lost) fails the apply rather than duplicating trust keys.
-sed 's/^# >>> coord hooks.*$//' "$WORK/x-live.toml" >"$WORK/x-lost.toml"
+sed '/^# >>> coord hooks/d' "$WORK/x-live.toml" >"$WORK/x-lost.toml"
 if render on "$codex" <"$WORK/x-lost.toml" >/dev/null 2>"$WORK/x-lost.err"; then
     fail "Codex modify accepted coord entries outside its block"
 fi
@@ -166,6 +166,58 @@ assert not any(k in off.get('hooks', {}) for k, _, _ in want), off['hooks']
 assert not any(k.startswith(cfg) for k in off['hooks']['state']), off['hooks']['state']
 assert off['projects']['/later']['trust_level'] == 'trusted'
 assert 'coord hook' not in (w / 'x-off.toml').read_text()
+PY
+
+# Codex rewrites [hooks.state] itself (/hooks trust, config/batchWrite): it regroups every
+# trust table where [hooks.state] first appears, or adds one after the last. coord's entries
+# are kept by exact key wherever they land, and other tools' trust is never touched.
+python3 - "$WORK/x-live.toml" "$WORK" "$codex_toml" <<'PY'
+import pathlib, re, sys
+src, w, cfg = pathlib.Path(sys.argv[1]).read_text(), pathlib.Path(sys.argv[2]), sys.argv[3]
+coord = re.findall(r'\n(\[hooks\.state\."' + re.escape(cfg) + r':[a-z_]+:0:0"\]\ntrusted_hash = "[^"]*"\n)', src)
+assert len(coord) == 3, coord
+foreign = '[hooks.state."/x/hooks.json:stop:1:0"]\ntrusted_hash = "sha256:aaaa"\n'
+regrouped = src
+for t in coord:
+    regrouped = regrouped.replace('\n' + t, '', 1)
+regrouped = regrouped.replace('[hooks.state]\n\n', '[hooks.state]\n\n' + '\n'.join(coord + [foreign]) + '\n', 1)
+(w / 'x-regrouped.toml').write_text(regrouped)
+(w / 'x-added.toml').write_text(src + '\n' + foreign)
+disabled = src.replace(coord[0], coord[0] + 'enabled = false\n')
+(w / 'x-disabled.toml').write_text(disabled)
+# Codex's path-form write adds a table after the last [hooks.state] one, which can be right
+# after coord's hook definitions: it isn't coord's, so it stays.
+after = src.replace('\n' + coord[0], '\n' + foreign + '\n' + coord[0], 1)
+(w / 'x-after.toml').write_text(after)
+PY
+for case in regrouped added disabled after; do
+    render on "$codex" <"$WORK/x-$case.toml" >"$WORK/x-$case-out.toml"
+    render on "$codex" <"$WORK/x-$case-out.toml" >"$WORK/x-$case-again.toml"
+    cmp -s "$WORK/x-$case-out.toml" "$WORK/x-$case-again.toml" || fail "Codex render after a $case trust write isn't idempotent"
+done
+cmp -s "$WORK/x-regrouped.toml" "$WORK/x-regrouped-out.toml" || fail "re-render moved coord trust Codex had regrouped"
+cmp -s "$WORK/x-added.toml" "$WORK/x-added-out.toml" || fail "re-render changed a file with a trust entry Codex added"
+cmp -s "$WORK/x-after.toml" "$WORK/x-after-out.toml" || fail "re-render changed a file with a trust entry right after coord's block"
+# Host on, then off: byte for byte the file it started as.
+render off "$codex" <"$WORK/x-live.toml" >"$WORK/x-roundtrip.toml"
+cmp -s "$FIX/codex-config.toml" "$WORK/x-roundtrip.toml" || fail "Codex config on then off isn't a byte-for-byte round trip: $(diff "$FIX/codex-config.toml" "$WORK/x-roundtrip.toml")"
+render off "$codex" <"$WORK/x-regrouped-out.toml" >"$WORK/x-regrouped-off.toml"
+python3 - "$WORK" "$codex_toml" <<'PY'
+import pathlib, sys, tomllib
+w, cfg = pathlib.Path(sys.argv[1]), sys.argv[2]
+for case in ('regrouped', 'added', 'disabled', 'after'):
+    d = tomllib.loads((w / f'x-{case}-out.toml').read_text())
+    state = d['hooks']['state']
+    assert state['/Users/me/.codex/hooks.json:stop:0:0']['trusted_hash'].startswith('sha256:576e9604'), case
+    if case != 'disabled':
+        assert state['/x/hooks.json:stop:1:0'] == {'trusted_hash': 'sha256:aaaa'}, case
+    for label in ('pre_tool_use', 'post_tool_use', 'user_prompt_submit'):
+        assert state[f'{cfg}:{label}:0:0']['trusted_hash'].startswith('sha256:'), (case, label)
+d = tomllib.loads((w / 'x-disabled-out.toml').read_text())
+assert d['hooks']['state'][f'{cfg}:pre_tool_use:0:0']['enabled'] is False, 'a deliberate disable must stick'
+off = tomllib.loads((w / 'x-regrouped-off.toml').read_text())
+assert off['hooks']['state']['/x/hooks.json:stop:1:0'] == {'trusted_hash': 'sha256:aaaa'}
+assert not any(k.startswith(cfg) for k in off['hooks']['state']), off['hooks']['state']
 PY
 
 # --- Kill switch, through the exact rendered command strings ----------------------
@@ -267,6 +319,22 @@ json.dump(d, open(sys.argv[1], 'w'))
 PY
     hooks_list | trusted "hooks.json:pre_tool_use:0:0 hooks.json:pre_tool_use:1:0 hooks.json:user_prompt_submit:0:0" \
         || fail "coord trust broke when hooks.json changed"
+    # Codex's own config writes, both forms, then a re-render: valid TOML, everyone's trust kept.
+    foreign_key='/x/hooks.json:stop:1:0'
+    for edits in \
+        "[{\"keyPath\":\"hooks.state\",\"mergeStrategy\":\"upsert\",\"value\":{\"$foreign_key\":{\"trusted_hash\":\"sha256:aaaa\"}}}]" \
+        "[{\"keyPath\":\"hooks.state.\\\"$foreign_key\\\".trusted_hash\",\"mergeStrategy\":\"replace\",\"value\":\"sha256:aaaa\"}]"; do
+        cp "$WORK/x-live.toml" "$codex_toml"
+        CODEX_HOME="$DEST/.codex" node "$HERE/tests/codex-config-write.mjs" "$edits" || fail "Codex config write failed: $edits"
+        render on "$codex" <"$codex_toml" >"$WORK/x-codex-wrote.toml"
+        render on "$codex" <"$WORK/x-codex-wrote.toml" >"$WORK/x-codex-again.toml"
+        cmp -s "$WORK/x-codex-wrote.toml" "$WORK/x-codex-again.toml" || fail "re-render after a Codex write isn't idempotent: $edits"
+        python3 -c 'import sys, tomllib; s = tomllib.load(open(sys.argv[1], "rb"))["hooks"]["state"]; assert s[sys.argv[2]] == {"trusted_hash": "sha256:aaaa"}, s' \
+            "$WORK/x-codex-wrote.toml" "$foreign_key" || fail "a Codex trust write didn't survive the re-render: $edits"
+        cp "$WORK/x-codex-wrote.toml" "$codex_toml"
+        hooks_list | trusted "hooks.json:pre_tool_use:0:0 hooks.json:pre_tool_use:1:0 hooks.json:user_prompt_submit:0:0" \
+            || fail "coord untrusted after a Codex write and re-render: $edits"
+    done
 else
     echo "SKIP: Codex trust check (needs codex and node)"
 fi
