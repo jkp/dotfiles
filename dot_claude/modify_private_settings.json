@@ -40,7 +40,8 @@
 {{- /* Its own entry, never onFailure: a broken coord must not stop the [blocking] escalation question. */ -}}
 {{-   $pre = append $pre (dict "matcher" "AskUserQuestion" "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" "PreToolUse") "timeout" 5))) -}}
 {{-   $_ := set $hooks "PreToolUse" (concat (get $hooks "PreToolUse" | default list) $pre) -}}
-{{-   $post := dict "matcher" "mcp__t3-code__(delegate_task|t3_thread_launch)" "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" "PostToolUse") "timeout" 5)) -}}
+{{- /* Results too: coord releases a finished child's slot on task_status and t3_thread_read. */ -}}
+{{-   $post := dict "matcher" "mcp__t3-code__(delegate_task|t3_thread_launch|task_status|t3_thread_read)" "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" "PostToolUse") "timeout" 5)) -}}
 {{-   $_ := set $hooks "PostToolUse" (append (get $hooks "PostToolUse" | default list) $post) -}}
 {{-   $prompt := dict "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" "UserPromptSubmit") "timeout" 5)) -}}
 {{-   $_ := set $hooks "UserPromptSubmit" (append (get $hooks "UserPromptSubmit" | default list) $prompt) -}}

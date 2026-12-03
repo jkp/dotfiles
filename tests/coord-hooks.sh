@@ -57,9 +57,11 @@ import json, pathlib, sys
 w, fix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 load = lambda n: json.loads((w / n).read_text())
 DELEGATE = 'mcp__t3-code__(delegate_task|t3_thread_launch)'
+# PostToolUse also sees task_status and t3_thread_read, where coord releases finished children's slots.
+RESULT = 'mcp__t3-code__(delegate_task|t3_thread_launch|task_status|t3_thread_read)'
 want = {
     'PreToolUse': [(DELEGATE, 'PreToolUse'), ('AskUserQuestion', 'PreToolUse')],
-    'PostToolUse': [(DELEGATE, 'PostToolUse')],
+    'PostToolUse': [(RESULT, 'PostToolUse')],
     'UserPromptSubmit': [(None, 'UserPromptSubmit')],
 }
 def coord_groups(d):
@@ -133,7 +135,8 @@ import hashlib, json, pathlib, sys, tomllib
 w, cfg = pathlib.Path(sys.argv[1]), sys.argv[2]
 load = lambda n: tomllib.loads((w / n).read_text())
 MATCHER = 'mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)'
-want = [('PreToolUse', 'pre_tool_use', MATCHER), ('PostToolUse', 'post_tool_use', MATCHER),
+RESULT = 'mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|task_status|t3_thread_read)'
+want = [('PreToolUse', 'pre_tool_use', MATCHER), ('PostToolUse', 'post_tool_use', RESULT),
         ('UserPromptSubmit', 'user_prompt_submit', None)]
 # Codex's trust identity (codex-rs hooks/src/engine/discovery.rs hook_hash + config fingerprint.rs):
 # sha256 of the sorted, compact JSON of the event label, the matcher and the normalized handler.
@@ -260,6 +263,72 @@ while IFS=$'\t' read -r _ event _ command; do
         || fail "$command didn't pass the event and payload: $(cat "$WORK/stub.log")"
 done <"$WORK/commands"
 
+# --- Matchers: which payloads reach coord at all -----------------------------------
+# Every rendered command whose event and matcher fit a payload, as the harness picks them. Claude and
+# Codex differ on anchoring, so each coord matcher must give the same answer either way.
+dispatch() { # dispatch <claude|codex> <payload> [tool_name]
+    python3 - "$WORK/c-live.json" "$WORK/x-live.toml" "$@" <<'PY'
+import json, re, sys, tomllib
+c = json.load(open(sys.argv[1]))['hooks']
+x = tomllib.load(open(sys.argv[2], 'rb'))['hooks']
+p = json.load(open(sys.argv[4]))
+tool = sys.argv[5] if len(sys.argv) > 5 else p['tool_name']
+for g in {'claude': c, 'codex': x}[sys.argv[3]].get(p['hook_event_name'], []):
+    m = g.get('matcher')
+    for h in g['hooks']:
+        if 'coord hook ' not in h['command']:
+            continue
+        hit = m is None or bool(re.search(m, tool))
+        assert m is None or hit == bool(re.fullmatch(m, tool)), (m, tool)
+        if hit:
+            print(h['command'])
+PY
+}
+reaches() { # reaches <claude|codex> <payload> [tool_name]: coord gets the event and the payload
+    local cmds
+    cmds="$(dispatch "$@")" || fail "dispatch failed: $*"
+    [[ "$(wc -l <<<"$cmds")" -eq 1 && -n "$cmds" ]] || fail "$* should run exactly one coord command, got: $cmds"
+    : >"$WORK/stub.log"
+    env -u COORD_HOOKS_OFF HOME="$WORK/on-home" PATH="$WORK/stub:$PATH" sh -c "$cmds" <"$2"
+    [[ "$(head -1 "$WORK/stub.log")" == "hook $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hook_event_name"])' "$2")" ]] \
+        && cmp -s <(tail -n +2 "$WORK/stub.log") "$2" || fail "$* didn't reach coord with its payload"
+}
+misses() { # misses <claude|codex> <payload> [tool_name]: no coord command runs
+    local cmds
+    cmds="$(dispatch "$@")" || fail "dispatch failed: $*"
+    [[ -z "$cmds" ]] || fail "$* reached coord: $cmds"
+}
+python3 - "$FIX" "$WORK" <<'PY'
+import json, sys
+fix, w = sys.argv[1], sys.argv[2]
+for src, dst, tool in (('codex-post-task-status.json', 'codex-pre-task-status.json', None),
+                       ('claude-post-thread-read.json', 'claude-pre-thread-read.json', None)):
+    d = json.load(open(f'{fix}/{src}'))
+    d['hook_event_name'] = 'PreToolUse'
+    for k in ('tool_response', 'duration_ms'):
+        d.pop(k, None)
+    json.dump(d, open(f'{w}/{dst}', 'w'))
+PY
+# Codex: T3's server is t3_code or t3_code_direct (the spike's 12/2 probe called mcp__t3_code_direct__*).
+reaches codex "$FIX/codex-post-task-status.json"
+reaches codex "$FIX/codex-post-task-status.json" mcp__t3_code__task_status
+reaches codex "$FIX/codex-post-task-status.json" mcp__t3_code__t3_thread_read
+reaches codex "$FIX/codex-post-task-status.json" mcp__t3_code_direct__t3_thread_read
+reaches codex "$FIX/codex-post-task-status.json" mcp__t3_code__delegate_task
+reaches claude "$FIX/claude-post-thread-read.json"
+reaches claude "$FIX/claude-post-thread-read.json" mcp__t3-code__task_status
+reaches claude "$FIX/claude-post-thread-read.json" mcp__t3-code__t3_thread_launch
+for tool in mcp__t3_code__t3_thread_send mcp__t3_code__task_cancel mcp__t3_code__t3_thread_list Bash; do
+    misses codex "$FIX/codex-post-task-status.json" "$tool"
+done
+for tool in mcp__t3-code__t3_thread_send mcp__t3-code__task_cancel mcp__t3_code__task_status Bash; do
+    misses claude "$FIX/claude-post-thread-read.json" "$tool"
+done
+# PostToolUse only: before the call, task_status and t3_thread_read never reach coord.
+misses codex "$WORK/codex-pre-task-status.json"
+misses claude "$WORK/claude-pre-thread-read.json"
+reaches claude "$WORK/claude-pre-thread-read.json" mcp__t3-code__delegate_task
+
 # --- mise pin, credentials, coord config, host gating -----------------------------
 grep -qF "credential_command = 'gh auth token --hostname \"\$MISE_CREDENTIAL_HOST\"'" "$HERE/dot_config/mise/config.toml" \
     || fail "mise credential_command must pass MISE_CREDENTIAL_HOST to gh"
@@ -381,6 +450,12 @@ PY
     : >"$WORK/empty-transcript.jsonl"
     out="$(run codex PreToolUse tool "$WORK/codex-pre.json")"
     grep -q 'coord register' <<<"$out" || fail "Codex delegate without a marker wasn't told to run coord register: $out"
+    # Results that release slots: with the registry down, coord fails open, silently and with exit 0.
+    out="$(run codex PostToolUse tool "$FIX/codex-post-task-status.json")" || fail "Codex task_status result made coord exit non-zero"
+    [[ -z "$out" ]] || fail "Codex task_status result printed: $out"
+    out="$(run claude PostToolUse tool "$FIX/claude-post-thread-read.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
+        || fail "Claude t3_thread_read result made coord exit non-zero"
+    [[ -z "$out" ]] || fail "Claude t3_thread_read result printed: $out"
     echo "PASS: e2e through the rendered commands with $COORD_BIN"
 else
     echo "SKIP: e2e with a real coord (set COORD_BIN)"
