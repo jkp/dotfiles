@@ -30,24 +30,25 @@ Delegation inside this mandate is pre-authorised; never ask
 per delegate. Where the outcome was already given, infer the rest
 conservatively and state what you inferred.
 
-Jamie is not watching the thread, and a question tool call puts
-the thread into a waiting state until he answers. Never call it
-mid-run. Save each question as it arises, as its own item in a
-durable store (a bead via `personal-beads` where the project has a
-tracker, otherwise the initiative record), with your recommendation,
-any ready PR, and the work it parks. Then keep going: get as far as
-you can and do everything that is unblocked. Questions come only once
-you have run out of road: the outcome is met, a manual step only he
-can take is next after a stretch of autonomous work, or no unblocked
-work is left. Then read the saved questions back and take them with
-him one by one through the question tool, self-contained and
-recommendation first, closing each item as he answers. Ask the ones
-on the critical path for the main outcome first, then the ancillary
-ones about breakage and issues found along the way. The same goes for
-something to try on production, a draft to approve, or a completed
-outcome to acknowledge. Ask for the actual decision or
-acknowledgement; plain prose does not create T3's awaiting-input
-state. Progress stays in plain messages.
+Jamie is not watching the thread, and a question puts it into a
+waiting state until he answers. The coord hook refuses the question
+tool while your delegates are out. Save each question as it arises,
+as its own item in a durable store (a bead via `personal-beads` where
+the project has a tracker, otherwise the initiative record), with
+your recommendation, any ready PR, and the work it parks. Then keep
+going and do everything that is unblocked. Ask only once you have run
+out of road: the outcome is met, a manual step only he can take is
+next, or no unblocked work is left. Then take the saved questions with
+him one by one, self-contained and recommendation first, critical
+path before ancillary breakage, closing each item as he answers. The
+same goes for something to try on production, a draft to approve, or
+a completed outcome to acknowledge: ask for the actual decision, since
+plain prose does not create T3's awaiting-input state.
+
+One exception: when coord has denied your delegates or launches for
+about 30 minutes because something it needs is down (not a 429, which
+only means the host is full), escalate at once with a question that
+starts with `[blocking]`. The hook lets that through.
 
 ## 2. Establish the initiative record before you delegate
 
@@ -90,14 +91,44 @@ to avoid duplicate work. Preserve a thread used as the record when
 settling it; the thread is disposable only when its handoff is
 recoverable elsewhere.
 
-## 3. Delegate small, linked, and bounded
+## 3. coord does the mechanics
+
+`coord` hooks on `delegate_task`, `t3_thread_launch`, questions and prompts
+check that you are the right parent, admit delegates against the host's
+capacity, refuse a duplicate incident or side initiative, hold questions
+while delegates are out, and release a slot when its child completes.
+Don't re-check any of that by hand.
+
+- In Codex, run `coord register` before your first delegate or launch.
+- A denial is an instruction: do what its reason says (for example,
+  `t3_thread_send` the work to the coordinator or owner it names).
+  Never retry around it. In an outage coord wakes you when the
+  dependency is back; escalate as in section 1 after about 30 minutes.
+- `coord status` shows your initiative, members, leases and bypass.
+  `coord bypass on --for <duration>` lets calls through, journaled,
+  until it expires: only on Jamie's answer to an escalation or a mandate
+  that grants it.
+- coord guards cooperative agents against mistakes. It is not a
+  security boundary; don't work around it.
+
+## 4. Choose the lineage, then delegate small, linked, and bounded
+
+Lineage follows who accepts the work, not who noticed it:
+
+- **Child** (`delegate_task`): bounded work whose result you accept.
+- **Sibling** (`t3_thread_launch` titled `incident:<key> …` or
+  `side:<key> …`): its own outcome, shared like an incident, outlives
+  you, or watches PRs. Launch one only when the work can't wait and
+  isn't yours to accept. If coord names an existing owner, send your
+  evidence there.
+- **Finding** (`coord finding add --key <key> "<title>"`): discovered
+  work not done now; the default for a discovery off your path.
 
 - Follow the environment's tool routing for the explicitly chosen model.
   Use `delegate_task` for a different model or provider, requested
   settings, or a separate checkout; use native agents when routing
   requires them and they support the chosen model and settings.
-  If unavailable, report the limitation. Top-level threads only for work Jamie
-  explicitly asks to drive himself as its own deliverable.
+  If unavailable, report the limitation.
 - Every brief is self-contained: goal, scope, done condition, and
   return format — 3-line summary, any decision needed, and the
   agreed deliverable: PR link, audit findings, or research evidence.
@@ -126,7 +157,8 @@ recoverable elsewhere.
   into reviewable pieces, such as reads before writes. Start dependent
   work only when prerequisites are verified and available through a
   merged PR, named revision, or research deliverable as the mandate requires.
-- Never exceed the WIP ceiling. Before parallelising, assess the
+- Never exceed the WIP ceiling; coord's admission is the host's
+  limit on top of it, not a replacement. Before parallelising, assess the
   complete write footprint, including test setup, routes, configuration,
   generated files, and bookkeeping. Name each slice's ownership and
   overlaps in its brief; assign shared edits one owner or sequence them.
@@ -136,7 +168,7 @@ recoverable elsewhere.
 - When the work raises questions for someone outside the build,
   ask each delegate to end its report with them in plain words.
 
-## 4. While work runs
+## 5. While work runs
 
 A slice is one bounded unit of work; a delegate is one launch
 against it. A failed attempt is a launch cancelled, abandoned, or
@@ -236,7 +268,7 @@ record every launch before closing. Update the same row for later outcomes.
 Write it then, from the reports in front of you; it cannot be
 rebuilt once the thread is gone.
 
-## 5. Adopting work already in flight
+## 6. Adopting work already in flight
 
 This skill may be loaded into a thread that is already working.
 Do not restart it. First inventory what exists: delegates and
@@ -245,7 +277,7 @@ record, if any. Establish its home under section 2 and record the
 inventory with its links there. Existing top-level
 threads cannot be retro-linked as children; track them as external
 deliverables by PR link and let them finish under their own
-lifecycle. Agree their reporting route and checkpoint ownership as in section 3.
+lifecycle. Agree their reporting route and checkpoint ownership as in section 4.
 The mandate applies from adoption onward.
 
 Tell an adopted top-level worker to settle itself once its handoff is accepted,
@@ -259,7 +291,7 @@ Native delegate tasks finish through their normal completion mechanism, not
 explicit thread settlement. This does not authorise settling other threads or
 bypass environment protections for pending input.
 
-## 6. Close from evidence
+## 7. Close from evidence
 
 Verify the agreed done condition; delegates stopping is not proof.
 Require merged PRs only when merging is part of the mandate and
@@ -294,7 +326,7 @@ against automatic settling of threads awaiting input.
 
 ## Delegation log
 
-One row per delegate launch, grouped by slice, so section 3 can be checked
+One row per delegate launch, grouped by slice, so section 4 can be checked
 against more than one remembered run. Keep the log in the initiative
 record or link to an existing accessible private project log from
 there. Reuse earlier rows rather than starting a competing log.
