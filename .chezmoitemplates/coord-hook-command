@@ -1,1 +1,1 @@
-[ "${COORD_HOOKS_OFF:-}" = 1 ] || exec coord hook {{ . }}
+[ -e "$HOME/.config/coord/hooks-off" ] || [ "${COORD_HOOKS_OFF:-}" = 1 ] || exec coord hook {{ . }}

@@ -77,7 +77,7 @@ def check_on(name, block=False):
         assert len(got[ev]) == len(entries), (name, ev, got[ev])
         for (matcher, h), (wm, event) in zip(got[ev], entries):
             assert matcher == wm, (name, ev, matcher)
-            assert h['command'] == f'[ "${{COORD_HOOKS_OFF:-}}" = 1 ] || exec coord hook {event}', h
+            assert h['command'] == f'[ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ] || exec coord hook {event}', h
             assert h['type'] == 'command' and h['timeout'] == 5, h
             # onFailure only ever on the delegate/launch entry: a broken coord must not block a question.
             blocks = block and ev == 'PreToolUse' and matcher == DELEGATE
@@ -150,7 +150,7 @@ def check_on(name, block=False):
         g = groups[0]
         assert g.get('matcher') == matcher, (name, g)
         [h] = g['hooks']
-        assert h['command'] == f'[ "${{COORD_HOOKS_OFF:-}}" = 1 ] || exec coord hook {event}', h
+        assert h['command'] == f'[ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ] || exec coord hook {event}', h
         assert h['type'] == 'command' and h['timeout'] == 5, h
         assert ('onFailure' in h) == (block and event == 'PreToolUse'), (name, h)
         key = f'{cfg}:{label}:0:0'
@@ -189,12 +189,21 @@ for harness, hooks in (('claude', c), ('codex', x)):
                     print(f"{harness}\t{ev}\t{kind}\t{h['command']}")
 PY
 [[ "$(wc -l <"$WORK/commands")" -eq 7 ]] || fail "expected 7 coord commands, got: $(cat "$WORK/commands")"
-while IFS=$'\t' read -r _ event _ command; do
+# Two switches: the marker file (instant, no restart) and the env var (set where T3 starts).
+mkdir -p "$WORK/on-home" "$WORK/off-home/.config/coord"
+touch "$WORK/off-home/.config/coord/hooks-off"
+switched_off() { # switched_off <label> <command> <env...>: coord must not run, nothing printed, exit 0
+    local label="$1" command="$2"; shift 2
     : >"$WORK/stub.log"
-    out="$(echo '{"probe":1}' | COORD_HOOKS_OFF=1 PATH="$WORK/stub:$PATH" sh -c "$command")" \
-        || fail "kill switch exits non-zero: $command"
-    [[ -z "$out" && ! -s "$WORK/stub.log" ]] || fail "COORD_HOOKS_OFF=1 still ran coord: $command"
-    echo '{"probe":1}' | env -u COORD_HOOKS_OFF PATH="$WORK/stub:$PATH" sh -c "$command"
+    out="$(echo '{"probe":1}' | env -u COORD_HOOKS_OFF PATH="$WORK/stub:$PATH" "$@" sh -c "$command")" \
+        || fail "$label exits non-zero: $command"
+    [[ -z "$out" && ! -s "$WORK/stub.log" ]] || fail "$label still ran coord: $command"
+}
+while IFS=$'\t' read -r _ event _ command; do
+    switched_off "COORD_HOOKS_OFF=1" "$command" HOME="$WORK/on-home" COORD_HOOKS_OFF=1
+    switched_off "~/.config/coord/hooks-off" "$command" HOME="$WORK/off-home"
+    : >"$WORK/stub.log"
+    echo '{"probe":1}' | env -u COORD_HOOKS_OFF HOME="$WORK/on-home" PATH="$WORK/stub:$PATH" sh -c "$command"
     [[ "$(cat "$WORK/stub.log")" == "hook $event"$'\n''{"probe":1}' ]] \
         || fail "$command didn't pass the event and payload: $(cat "$WORK/stub.log")"
 done <"$WORK/commands"
@@ -287,6 +296,10 @@ if [[ -n "${COORD_BIN:-}" ]]; then
     # Kill switch, real binary: nothing at all.
     out="$(run claude PreToolUse tool "$delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator COORD_HOOKS_OFF=1)"
     [[ -z "$out" ]] || fail "COORD_HOOKS_OFF=1 didn't silence coord: $out"
+    mkdir -p "$WORK/.config/coord" && touch "$WORK/.config/coord/hooks-off"
+    out="$(run claude PreToolUse tool "$delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator)"
+    [[ -z "$out" ]] || fail "~/.config/coord/hooks-off didn't silence coord: $out"
+    rm "$WORK/.config/coord/hooks-off"
     # A question with no delegates out goes through silently.
     out="$(run claude PreToolUse ask "$FIX/claude-ask.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)"
     [[ -z "$out" ]] || fail "AskUserQuestion with nothing out was stopped: $out"
@@ -305,4 +318,4 @@ else
     echo "SKIP: e2e with a real coord (set COORD_BIN)"
 fi
 
-echo "PASS: coord hooks render idempotently, keep foreign hooks, honour COORD_HOOKS_OFF; Codex trust matches"
+echo "PASS: coord hooks render idempotently, keep foreign hooks, honour both kill switches; Codex trust matches"
