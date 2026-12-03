@@ -30,9 +30,10 @@ delegate. Where the outcome was already given, infer the rest
 conservatively and state what you inferred.
 
 Jamie is not watching, and a question parks the thread until he
-answers. Save each question as it arises, as its own item in a
-durable store (a bead via `personal-beads` where the project has a
-tracker, otherwise the initiative record), with your recommendation,
+answers. When to ask is your own judgement: save each question as it
+arises, as its own item in a durable store (a bead via
+`personal-beads` where the project has a tracker, otherwise the
+initiative record), with your recommendation,
 any ready PR, and the work it parks; then do everything unblocked.
 Ask only once you have run out of road: the outcome is met, a manual
 step only he can take is next, or nothing unblocked is left. Then take
@@ -44,7 +45,7 @@ Codex has no question tool: there, end the turn with the question as
 its last words, and Jamie answers in the thread.
 The one early question: after about 30 minutes of coord denials
 because something is down (not a 429, which only means the host is
-full), escalate with a question that starts with `[blocking]`.
+full), ask him.
 
 ## 2. The initiative record
 
@@ -75,11 +76,8 @@ used as the record until its handoff is recoverable elsewhere.
 
 ## 3. coord
 
-Hooks on delegates, launches and questions check the parent, refuse
-duplicate incident or side keys, and hold questions while delegates
-are out. Don't re-check any of that. The question hold is Claude's
-only (`AskUserQuestion`): Codex has no question tool, so a Codex
-coordinator keeps that rule itself.
+Hooks on delegates and launches check the parent and refuse
+duplicate incident or side keys. Don't re-check either.
 
 - In Codex, run `coord register` before your first delegate or launch.
 - A denial is an instruction: do what its reason says, such as
