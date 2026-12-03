@@ -174,10 +174,29 @@ PY
 # Codex rewrites [hooks.state] itself (/hooks trust, config/batchWrite): it regroups every
 # trust table where [hooks.state] first appears, or adds one after the last. coord's entries
 # are kept by exact key wherever they land, and other tools' trust is never touched.
-python3 - "$WORK/x-live.toml" "$WORK" "$codex_toml" <<'PY'
+# Jamie's own inline Codex hook, with a comment: never coord's to touch.
+cat >"$WORK/mine.toml" <<'EOF'
+
+# my own hook
+[[hooks.PreToolUse]]
+matcher = "Bash"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "echo mine"
+timeout = 5
+
+[[hooks.UserPromptSubmit]]
+
+[[hooks.UserPromptSubmit.hooks]]
+type = "command"
+command = "echo mine too"
+EOF
+python3 - "$WORK/x-live.toml" "$WORK" "$codex_toml" "$WORK/mine.toml" <<'PY'
 import pathlib, re, sys
 src, w, cfg = pathlib.Path(sys.argv[1]).read_text(), pathlib.Path(sys.argv[2]), sys.argv[3]
 coord = re.findall(r'\n(\[hooks\.state\."' + re.escape(cfg) + r':[a-z_]+:0:0"\]\ntrusted_hash = "[^"]*"\n)', src)
+MINE = open(sys.argv[4]).read()
 assert len(coord) == 3, coord
 foreign = '[hooks.state."/x/hooks.json:stop:1:0"]\ntrusted_hash = "sha256:aaaa"\n'
 regrouped = src
@@ -192,8 +211,13 @@ disabled = src.replace(coord[0], coord[0] + 'enabled = false\n')
 # after coord's hook definitions: it isn't coord's, so it stays.
 after = src.replace('\n' + coord[0], '\n' + foreign + '\n' + coord[0], 1)
 (w / 'x-after.toml').write_text(after)
+# Once Codex regroups the trust tables, coord's block is the end of the file, so Jamie's own
+# inline hook and comment land right after it. They aren't coord's, so they stay.
+(w / 'x-mine.toml').write_text(regrouped + MINE)
+# The same hook above coord's would take coord's trust key (Codex keys trust by position).
+(w / 'x-before.toml').write_text(src.replace('# >>> coord hooks', MINE.lstrip('\n') + '\n# >>> coord hooks', 1))
 PY
-for case in regrouped added disabled after; do
+for case in regrouped added disabled after mine; do
     render on "$codex" <"$WORK/x-$case.toml" >"$WORK/x-$case-out.toml"
     render on "$codex" <"$WORK/x-$case-out.toml" >"$WORK/x-$case-again.toml"
     cmp -s "$WORK/x-$case-out.toml" "$WORK/x-$case-again.toml" || fail "Codex render after a $case trust write isn't idempotent"
@@ -201,6 +225,14 @@ done
 cmp -s "$WORK/x-regrouped.toml" "$WORK/x-regrouped-out.toml" || fail "re-render moved coord trust Codex had regrouped"
 cmp -s "$WORK/x-added.toml" "$WORK/x-added-out.toml" || fail "re-render changed a file with a trust entry Codex added"
 cmp -s "$WORK/x-after.toml" "$WORK/x-after-out.toml" || fail "re-render changed a file with a trust entry right after coord's block"
+cmp -s "$WORK/x-mine.toml" "$WORK/x-mine-out.toml" || fail "re-render changed Jamie's inline hook after coord's block: $(diff "$WORK/x-mine.toml" "$WORK/x-mine-out.toml")"
+render off "$codex" <"$WORK/x-mine.toml" >"$WORK/x-mine-off.toml"
+grep -q '^# my own hook$' "$WORK/x-mine-off.toml" && grep -q 'echo mine too' "$WORK/x-mine-off.toml" \
+    || fail "host off deleted Jamie's inline hook or comment"
+if render on "$codex" <"$WORK/x-before.toml" >/dev/null 2>"$WORK/x-before.err"; then
+    fail "a foreign inline hook before coord's block would silently take coord's trust key"
+fi
+grep -q "before coord's" "$WORK/x-before.err" || fail "unclear error for a foreign inline hook before coord's: $(cat "$WORK/x-before.err")"
 # Host on, then off: byte for byte the file it started as.
 render off "$codex" <"$WORK/x-live.toml" >"$WORK/x-roundtrip.toml"
 cmp -s "$FIX/codex-config.toml" "$WORK/x-roundtrip.toml" || fail "Codex config on then off isn't a byte-for-byte round trip: $(diff "$FIX/codex-config.toml" "$WORK/x-roundtrip.toml")"
@@ -208,7 +240,7 @@ render off "$codex" <"$WORK/x-regrouped-out.toml" >"$WORK/x-regrouped-off.toml"
 python3 - "$WORK" "$codex_toml" <<'PY'
 import pathlib, sys, tomllib
 w, cfg = pathlib.Path(sys.argv[1]), sys.argv[2]
-for case in ('regrouped', 'added', 'disabled', 'after'):
+for case in ('regrouped', 'added', 'disabled', 'after', 'mine'):
     d = tomllib.loads((w / f'x-{case}-out.toml').read_text())
     state = d['hooks']['state']
     assert state['/Users/me/.codex/hooks.json:stop:0:0']['trusted_hash'].startswith('sha256:576e9604'), case
@@ -218,6 +250,8 @@ for case in ('regrouped', 'added', 'disabled', 'after'):
         assert state[f'{cfg}:{label}:0:0']['trusted_hash'].startswith('sha256:'), (case, label)
 d = tomllib.loads((w / 'x-disabled-out.toml').read_text())
 assert d['hooks']['state'][f'{cfg}:pre_tool_use:0:0']['enabled'] is False, 'a deliberate disable must stick'
+mine = tomllib.loads((w / 'x-mine-off.toml').read_text())['hooks']
+assert [g['hooks'][0]['command'] for g in mine['PreToolUse'] + mine['UserPromptSubmit']] == ['echo mine', 'echo mine too'], mine
 off = tomllib.loads((w / 'x-regrouped-off.toml').read_text())
 assert off['hooks']['state']['/x/hooks.json:stop:1:0'] == {'trusted_hash': 'sha256:aaaa'}
 assert not any(k.startswith(cfg) for k in off['hooks']['state']), off['hooks']['state']
@@ -381,7 +415,7 @@ assert len(coord) == 3, coord
 bad = [(h["key"], h["trustStatus"], h["currentHash"]) for h in coord if h["trustStatus"] != "trusted"]
 assert not bad, bad
 foreign = sorted(h["key"].rsplit("/", 1)[1] for h in hooks if "coord hook " not in h["command"])
-assert foreign == sys.argv[1].split(), foreign
+assert foreign == sorted(sys.argv[1].split()), foreign
 ' "$1"
     }
     hooks_list | trusted "hooks.json:pre_tool_use:0:0 hooks.json:user_prompt_submit:0:0" \
@@ -397,18 +431,22 @@ PY
         || fail "coord trust broke when hooks.json changed"
     # Codex's own config writes, both forms, then a re-render: valid TOML, everyone's trust kept.
     foreign_key='/x/hooks.json:stop:1:0'
+    cat "$WORK/x-live.toml" "$WORK/mine.toml" >"$WORK/x-live-mine.toml"
+    mine_keys="config.toml:pre_tool_use:1:0 config.toml:user_prompt_submit:1:0"
     for edits in \
         "[{\"keyPath\":\"hooks.state\",\"mergeStrategy\":\"upsert\",\"value\":{\"$foreign_key\":{\"trusted_hash\":\"sha256:aaaa\"}}}]" \
         "[{\"keyPath\":\"hooks.state.\\\"$foreign_key\\\".trusted_hash\",\"mergeStrategy\":\"replace\",\"value\":\"sha256:aaaa\"}]"; do
-        cp "$WORK/x-live.toml" "$codex_toml"
+        cp "$WORK/x-live-mine.toml" "$codex_toml"
         CODEX_HOME="$DEST/.codex" node "$HERE/tests/codex-config-write.mjs" "$edits" || fail "Codex config write failed: $edits"
         render on "$codex" <"$codex_toml" >"$WORK/x-codex-wrote.toml"
         render on "$codex" <"$WORK/x-codex-wrote.toml" >"$WORK/x-codex-again.toml"
         cmp -s "$WORK/x-codex-wrote.toml" "$WORK/x-codex-again.toml" || fail "re-render after a Codex write isn't idempotent: $edits"
         python3 -c 'import sys, tomllib; s = tomllib.load(open(sys.argv[1], "rb"))["hooks"]["state"]; assert s[sys.argv[2]] == {"trusted_hash": "sha256:aaaa"}, s' \
             "$WORK/x-codex-wrote.toml" "$foreign_key" || fail "a Codex trust write didn't survive the re-render: $edits"
+        grep -q '^# my own hook$' "$WORK/x-codex-wrote.toml" && grep -q 'echo mine too' "$WORK/x-codex-wrote.toml" \
+            || fail "Jamie's inline hook or comment after coord's block was deleted after a Codex write: $edits"
         cp "$WORK/x-codex-wrote.toml" "$codex_toml"
-        hooks_list | trusted "hooks.json:pre_tool_use:0:0 hooks.json:pre_tool_use:1:0 hooks.json:user_prompt_submit:0:0" \
+        hooks_list | trusted "hooks.json:pre_tool_use:0:0 hooks.json:pre_tool_use:1:0 hooks.json:user_prompt_submit:0:0 $mine_keys" \
             || fail "coord untrusted after a Codex write and re-render: $edits"
     done
 else

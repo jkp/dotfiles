@@ -18,15 +18,17 @@
        writes around it survives. They live here, not in hooks.json, because Codex keys trust
        by file and position: other tools reordering hooks.json can't move coord's keys, and
        coord's can't move theirs. The block is its marker comment plus the run of coord's
-       [[hooks.<event>]] tables after it. It has no end marker: toml_edit attaches a comment to
+       [[hooks.<event>]] groups after it, each with one handler that runs `coord hook`: anything
+       else after it, such as Jamie's own inline hook or a comment, isn't coord's. It has no end marker: toml_edit attaches a comment to
        the table after it and moves the two together. Trust entries are separate tables,
        managed one by one by exact key wherever Codex's own writes (/hooks,
        config/batchWrite) moved them; other tools' trust is never touched. Host on then off
        is a byte-for-byte round trip. */ -}}
 {{- $begin := "# >>> coord hooks: managed by chezmoi (dot_codex/modify_private_config.toml)" -}}
-{{- $re := printf "%s\n(?:(?:\\[\\[hooks\\.(?:PreToolUse|PostToolUse|UserPromptSubmit)(?:\\.hooks)?\\]\\]|[^\\[\n][^\n]*|)\n)*" (regexQuoteMeta $begin) -}}
-{{- /* The run ends at the next other header; the blank lines before that aren't the block's. */ -}}
-{{- $cur := regexReplaceAll "\n\n+$" (regexFind $re $out) "\n" -}}
+{{- $kv := "[A-Za-z_]+ = [^\n]*\n" -}}
+{{- $ev := "(?:PreToolUse|PostToolUse|UserPromptSubmit)" -}}
+{{- $group := printf "\\[\\[hooks\\.%s\\]\\]\n(?:%s)*\n?\\[\\[hooks\\.%s\\.hooks\\]\\]\n(?:%s)*?command = '[^'\n]*coord hook [^'\n]*'\n(?:%s)*" $ev $kv $ev $kv $kv -}}
+{{- $cur := regexFind (printf "%s\n(?:\n?%s)*" (regexQuoteMeta $begin) $group) $out -}}
 {{- if contains "coord hook " (replace $cur "" $out) -}}
 {{-   fail "~/.codex/config.toml has coord hook entries outside the managed block (its marker comment was edited away or moved): delete them and apply again" -}}
 {{- end -}}
@@ -63,6 +65,16 @@
 {{-   $out = printf "%s%s" $out $block -}}
 {{- else if $cur -}}
 {{-   $out = ternary (replace (printf "\n%s" $cur) "" $out) (replace $cur "" $out) (contains (printf "\n\n%s" $cur) $out) -}}
+{{- end -}}
+{{- /* Codex keys trust by position among each event's groups: coord's keys say it comes
+       first, so a foreign inline group above it would take them. Refuse rather than untrust. */ -}}
+{{- if $on -}}
+{{-   $above := index (splitList $block $out) 0 -}}
+{{-   range list "PreToolUse" "PostToolUse" "UserPromptSubmit" -}}
+{{-     if regexMatch (printf "(?m)^\\[\\[hooks\\.%s\\]\\]$" .) (printf "%s%s" $above (index (splitList (printf "[[hooks.%s]]\n" .) $block) 0)) -}}
+{{-       fail (printf "~/.codex/config.toml has a [[hooks.%s]] group before coord's block, which would take coord's trust key: move it after the block and apply again" .) -}}
+{{-     end -}}
+{{-   end -}}
 {{- end -}}
 {{- /* Each trust table: its trusted_hash set in place (other keys in it, like a deliberate
        enabled = false, kept), else appended; off, removed with the blank line before it. */ -}}
