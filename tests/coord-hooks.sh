@@ -79,7 +79,7 @@ def check_on(name, block=False):
         assert len(got[ev]) == len(entries), (name, ev, got[ev])
         for (matcher, h), (wm, event) in zip(got[ev], entries):
             assert matcher == wm, (name, ev, matcher)
-            assert h['command'] == f'[ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ] || exec coord hook {event}', h
+            assert h['command'] == f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; exec coord hook {event}', h
             assert h['type'] == 'command' and h['timeout'] == 5, h
             # onFailure only ever on the delegate/launch entry: a broken coord must not block a question.
             blocks = block and ev == 'PreToolUse' and matcher == DELEGATE
@@ -153,7 +153,7 @@ def check_on(name, block=False):
         g = groups[0]
         assert g.get('matcher') == matcher, (name, g)
         [h] = g['hooks']
-        assert h['command'] == f'[ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ] || exec coord hook {event}', h
+        assert h['command'] == f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; exec coord hook {event}', h
         assert h['type'] == 'command' and h['timeout'] == 5, h
         assert ('onFailure' in h) == (block and event == 'PreToolUse'), (name, h)
         key = f'{cfg}:{label}:0:0'
@@ -284,15 +284,19 @@ touch "$WORK/off-home/.config/coord/hooks-off"
 switched_off() { # switched_off <label> <command> <env...>: coord must not run, nothing printed, exit 0
     local label="$1" command="$2"; shift 2
     : >"$WORK/stub.log"
-    out="$(echo '{"probe":1}' | env -u COORD_HOOKS_OFF PATH="$WORK/stub:$PATH" "$@" sh -c "$command")" \
+    out="$(env -u COORD_HOOKS_OFF PATH="$WORK/stub:$PATH" "$@" sh -c "$command" <<<'{"probe":1}')" \
         || fail "$label exits non-zero: $command"
     [[ -z "$out" && ! -s "$WORK/stub.log" ]] || fail "$label still ran coord: $command"
+    # The harness writes the payload into a pipe: switched off, the hook still reads it all,
+    # or a payload bigger than the pipe buffer gets the harness a broken pipe.
+    head -c 1000000 /dev/zero | env -u COORD_HOOKS_OFF PATH="$WORK/stub:$PATH" "$@" sh -c "$command" \
+        || fail "$label leaves the harness a broken pipe: $command"
 }
 while IFS=$'\t' read -r _ event _ command; do
     switched_off "COORD_HOOKS_OFF=1" "$command" HOME="$WORK/on-home" COORD_HOOKS_OFF=1
     switched_off "~/.config/coord/hooks-off" "$command" HOME="$WORK/off-home"
     : >"$WORK/stub.log"
-    echo '{"probe":1}' | env -u COORD_HOOKS_OFF HOME="$WORK/on-home" PATH="$WORK/stub:$PATH" sh -c "$command"
+    env -u COORD_HOOKS_OFF HOME="$WORK/on-home" PATH="$WORK/stub:$PATH" sh -c "$command" <<<'{"probe":1}'
     [[ "$(cat "$WORK/stub.log")" == "hook $event"$'\n''{"probe":1}' ]] \
         || fail "$command didn't pass the event and payload: $(cat "$WORK/stub.log")"
 done <"$WORK/commands"

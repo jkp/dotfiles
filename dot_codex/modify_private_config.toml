@@ -48,13 +48,14 @@
 {{-   if hasKey $h "onFailure" }}{{ $sec = printf "%sonFailure = \"block\"\n" $sec }}{{ end -}}
 {{-   $sections = append $sections $sec -}}
 {{- /* Codex's trust hash (codex-rs hooks discovery hook_hash): sha256 of the sorted, compact
-       JSON of event, matcher and handler. Go's JSON escapes <>&, which serde's doesn't. */ -}}
+       JSON of event, matcher and handler. Go's JSON escapes <>&, which serde's doesn't, so they're
+       unescaped; with no backslash in the strings, nothing else can read as an escape. */ -}}
 {{-   $id := dict "event_name" $label "hooks" (list $h) -}}
 {{-   if $m }}{{ $_ := set $id "matcher" $m }}{{ end -}}
-{{-   if regexMatch "[<>&']" (toJson $id | replace "\\u003c" "<" | replace "\\u003e" ">" | replace "\\u0026" "&") -}}
-{{-     fail "coord hook command or matcher has a character the Codex hash or TOML literal can't carry (< > & ')" -}}
+{{-   if regexMatch "['\\\\]" (printf "%s%s" $h.command $m) -}}
+{{-     fail "coord hook command or matcher has a single quote or backslash, which the TOML literal or the Codex hash can't carry" -}}
 {{-   end -}}
-{{-   $trust = append $trust (list (printf "[hooks.state.%q]" (printf "%s/.codex/config.toml:%s:0:0" $.chezmoi.destDir $label)) (printf "sha256:%s" (sha256sum (toJson $id)))) -}}
+{{-   $trust = append $trust (list (printf "[hooks.state.%q]" (printf "%s/.codex/config.toml:%s:0:0" $.chezmoi.destDir $label)) (printf "sha256:%s" (sha256sum (toJson $id | replace "\\u003c" "<" | replace "\\u003e" ">" | replace "\\u0026" "&")))) -}}
 {{- end -}}
 {{- $block := printf "%s\n%s" $begin (join "\n" $sections) -}}
 {{- /* The block: in place, else appended after one blank line; off, removed with that line. */ -}}
