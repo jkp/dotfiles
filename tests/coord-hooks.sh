@@ -57,8 +57,8 @@ import json, pathlib, sys
 w, fix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 load = lambda n: json.loads((w / n).read_text())
 DELEGATE = 'mcp__t3-code__(delegate_task|t3_thread_launch)'
-# PostToolUse also sees task_status and t3_thread_read, where coord releases finished children's slots.
-RESULT = 'mcp__t3-code__(delegate_task|t3_thread_launch|task_status|t3_thread_read)'
+# PostToolUse also sees task_status, t3_thread_read and task_cancel, where coord releases children's slots.
+RESULT = 'mcp__t3-code__(delegate_task|t3_thread_launch|task_status|t3_thread_read|task_cancel)'
 want = {
     'PreToolUse': [(DELEGATE, 'PreToolUse'), ('AskUserQuestion', 'PreToolUse')],
     'PostToolUse': [(RESULT, 'PostToolUse')],
@@ -135,7 +135,7 @@ import hashlib, json, pathlib, sys, tomllib
 w, cfg = pathlib.Path(sys.argv[1]), sys.argv[2]
 load = lambda n: tomllib.loads((w / n).read_text())
 MATCHER = 'mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)'
-RESULT = 'mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|task_status|t3_thread_read)'
+RESULT = 'mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|task_status|t3_thread_read|task_cancel)'
 want = [('PreToolUse', 'pre_tool_use', MATCHER), ('PostToolUse', 'post_tool_use', RESULT),
         ('UserPromptSubmit', 'user_prompt_submit', None)]
 # Codex's trust identity (codex-rs hooks/src/engine/discovery.rs hook_hash + config fingerprint.rs):
@@ -302,7 +302,9 @@ python3 - "$FIX" "$WORK" <<'PY'
 import json, sys
 fix, w = sys.argv[1], sys.argv[2]
 for src, dst, tool in (('codex-post-task-status.json', 'codex-pre-task-status.json', None),
-                       ('claude-post-thread-read.json', 'claude-pre-thread-read.json', None)):
+                       ('claude-post-thread-read.json', 'claude-pre-thread-read.json', None),
+                       ('codex-post-task-cancel.json', 'codex-pre-task-cancel.json', None),
+                       ('claude-post-task-cancel.json', 'claude-pre-task-cancel.json', None)):
     d = json.load(open(f'{fix}/{src}'))
     d['hook_event_name'] = 'PreToolUse'
     for k in ('tool_response', 'duration_ms'):
@@ -315,18 +317,23 @@ reaches codex "$FIX/codex-post-task-status.json" mcp__t3_code__task_status
 reaches codex "$FIX/codex-post-task-status.json" mcp__t3_code__t3_thread_read
 reaches codex "$FIX/codex-post-task-status.json" mcp__t3_code_direct__t3_thread_read
 reaches codex "$FIX/codex-post-task-status.json" mcp__t3_code__delegate_task
+reaches codex "$FIX/codex-post-task-cancel.json"
+reaches codex "$FIX/codex-post-task-cancel.json" mcp__t3_code_direct__task_cancel
 reaches claude "$FIX/claude-post-thread-read.json"
+reaches claude "$FIX/claude-post-task-cancel.json"
 reaches claude "$FIX/claude-post-thread-read.json" mcp__t3-code__task_status
 reaches claude "$FIX/claude-post-thread-read.json" mcp__t3-code__t3_thread_launch
-for tool in mcp__t3_code__t3_thread_send mcp__t3_code__task_cancel mcp__t3_code__t3_thread_list Bash; do
+for tool in mcp__t3_code__t3_thread_send mcp__t3_code__t3_thread_wait mcp__t3_code__t3_thread_list Bash; do
     misses codex "$FIX/codex-post-task-status.json" "$tool"
 done
-for tool in mcp__t3-code__t3_thread_send mcp__t3-code__task_cancel mcp__t3_code__task_status Bash; do
+for tool in mcp__t3-code__t3_thread_send mcp__t3-code__t3_thread_wait mcp__t3_code__task_status mcp__t3_code__task_cancel Bash; do
     misses claude "$FIX/claude-post-thread-read.json" "$tool"
 done
 # PostToolUse only: before the call, task_status and t3_thread_read never reach coord.
 misses codex "$WORK/codex-pre-task-status.json"
 misses claude "$WORK/claude-pre-thread-read.json"
+misses codex "$WORK/codex-pre-task-cancel.json"
+misses claude "$WORK/claude-pre-task-cancel.json"
 reaches claude "$WORK/claude-pre-thread-read.json" mcp__t3-code__delegate_task
 
 # --- mise pin, credentials, coord config, host gating -----------------------------
@@ -456,6 +463,11 @@ PY
     out="$(run claude PostToolUse tool "$FIX/claude-post-thread-read.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
         || fail "Claude t3_thread_read result made coord exit non-zero"
     [[ -z "$out" ]] || fail "Claude t3_thread_read result printed: $out"
+    out="$(run claude PostToolUse tool "$FIX/claude-post-task-cancel.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
+        || fail "Claude task_cancel result made coord exit non-zero"
+    [[ -z "$out" ]] || fail "Claude task_cancel result printed: $out"
+    out="$(run codex PostToolUse tool "$FIX/codex-post-task-cancel.json")" || fail "Codex task_cancel result made coord exit non-zero"
+    [[ -z "$out" ]] || fail "Codex task_cancel result printed: $out"
     echo "PASS: e2e through the rendered commands with $COORD_BIN"
 else
     echo "SKIP: e2e with a real coord (set COORD_BIN)"

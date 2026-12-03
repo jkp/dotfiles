@@ -34,8 +34,8 @@
 {{- $sections := list -}}
 {{- $trust := list -}}
 {{- $matcher := "mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)" -}}
-{{- /* Results too: coord releases a finished child's slot on task_status and t3_thread_read. */ -}}
-{{- $result := "mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|task_status|t3_thread_read)" -}}
+{{- /* Results too: coord releases a child's slot on task_status, t3_thread_read and task_cancel. */ -}}
+{{- $result := "mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|task_status|t3_thread_read|task_cancel)" -}}
 {{- range list (list "PreToolUse" "pre_tool_use" $matcher) (list "PostToolUse" "post_tool_use" $result) (list "UserPromptSubmit" "user_prompt_submit" "") -}}
 {{-   $event := index . 0 }}{{ $label := index . 1 }}{{ $m := index . 2 -}}
 {{-   $h := dict "type" "command" "command" (includeTemplate "coord-hook-command" $event) "timeout" 5 "async" false -}}
