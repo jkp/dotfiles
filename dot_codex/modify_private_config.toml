@@ -26,6 +26,7 @@
        is a byte-for-byte round trip. */ -}}
 {{- $begin := "# >>> coord hooks: managed by chezmoi (dot_codex/modify_private_config.toml)" -}}
 {{- $kv := "[A-Za-z_]+ = [^\n]*\n" -}}
+{{- /* UserPromptSubmit: the first wiring had one, so applying over it still finds (and drops) it. */ -}}
 {{- $ev := "(?:PreToolUse|PostToolUse|UserPromptSubmit)" -}}
 {{- $group := printf "\\[\\[hooks\\.%s\\]\\]\n(?:%s)*\n?\\[\\[hooks\\.%s\\.hooks\\]\\]\n(?:%s)*?command = '[^'\n]*coord hook [^'\n]*'\n(?:%s)*" $ev $kv $ev $kv $kv -}}
 {{- $cur := regexFind (printf "%s\n(?:\n?%s)*" (regexQuoteMeta $begin) $group) $out -}}
@@ -35,18 +36,19 @@
 {{- $on := hasKey .coord.hosts .chezmoi.hostname -}}
 {{- $sections := list -}}
 {{- $trust := list -}}
+{{- $legacy := list -}}
 {{- $matcher := "mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)" -}}
-{{- /* Results too: coord releases a child's slot on task_status, t3_thread_read and task_cancel. */ -}}
-{{- $result := "mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|task_status|t3_thread_read|task_cancel)" -}}
-{{- range list (list "PreToolUse" "pre_tool_use" $matcher) (list "PostToolUse" "post_tool_use" $result) (list "UserPromptSubmit" "user_prompt_submit" "") -}}
-{{-   $event := index . 0 }}{{ $label := index . 1 }}{{ $m := index . 2 -}}
+{{- /* The fourth field marks a hook the first wiring had and coord no longer needs: only its trust is
+       computed, so that table can be removed. */ -}}
+{{- range list (list "PreToolUse" "pre_tool_use" $matcher false) (list "PostToolUse" "post_tool_use" $matcher false) (list "UserPromptSubmit" "user_prompt_submit" "" true) -}}
+{{-   $event := index . 0 }}{{ $label := index . 1 }}{{ $m := index . 2 }}{{ $gone := index . 3 -}}
 {{-   $h := dict "type" "command" "command" (includeTemplate "coord-hook-command" $event) "timeout" 5 "async" false -}}
 {{-   if and $.coord.onFailureBlock (eq $event "PreToolUse") }}{{ $_ := set $h "onFailure" "block" }}{{ end -}}
 {{-   $sec := printf "[[hooks.%s]]\n" $event -}}
 {{-   if $m }}{{ $sec = printf "%smatcher = %q\n" $sec $m }}{{ end -}}
 {{-   $sec = printf "%s\n[[hooks.%s.hooks]]\ntype = \"command\"\ncommand = '%s'\ntimeout = 5\n" $sec $event $h.command -}}
 {{-   if hasKey $h "onFailure" }}{{ $sec = printf "%sonFailure = \"block\"\n" $sec }}{{ end -}}
-{{-   $sections = append $sections $sec -}}
+{{-   if not $gone }}{{ $sections = append $sections $sec }}{{ end -}}
 {{- /* Codex's trust hash (codex-rs hooks discovery hook_hash): sha256 of the sorted, compact
        JSON of event, matcher and handler. Go's JSON escapes <>&, which serde's doesn't, so they're
        unescaped; with no backslash in the strings, nothing else can read as an escape. */ -}}
@@ -55,7 +57,8 @@
 {{-   if regexMatch "['\\\\]" (printf "%s%s" $h.command $m) -}}
 {{-     fail "coord hook command or matcher has a single quote or backslash, which the TOML literal or the Codex hash can't carry" -}}
 {{-   end -}}
-{{-   $trust = append $trust (list (printf "[hooks.state.%q]" (printf "%s/.codex/config.toml:%s:0:0" $.chezmoi.destDir $label)) (printf "sha256:%s" (sha256sum (toJson $id | replace "\\u003c" "<" | replace "\\u003e" ">" | replace "\\u0026" "&")))) -}}
+{{-   $t := list (printf "[hooks.state.%q]" (printf "%s/.codex/config.toml:%s:0:0" $.chezmoi.destDir $label)) (printf "sha256:%s" (sha256sum (toJson $id | replace "\\u003c" "<" | replace "\\u003e" ">" | replace "\\u0026" "&"))) -}}
+{{-   if $gone }}{{ $legacy = append $legacy $t }}{{ else }}{{ $trust = append $trust $t }}{{ end -}}
 {{- end -}}
 {{- $block := printf "%s\n%s" $begin (join "\n" $sections) -}}
 {{- /* The block: in place, else appended after one blank line; off, removed with that line. */ -}}
@@ -71,7 +74,7 @@
        first, so a foreign inline group above it would take them. Refuse rather than untrust. */ -}}
 {{- if $on -}}
 {{-   $above := index (splitList $block $out) 0 -}}
-{{-   range list "PreToolUse" "PostToolUse" "UserPromptSubmit" -}}
+{{-   range list "PreToolUse" "PostToolUse" -}}
 {{-     if regexMatch (printf "(?m)^\\[\\[hooks\\.%s\\]\\]$" .) (printf "%s%s" $above (index (splitList (printf "[[hooks.%s]]\n" .) $block) 0)) -}}
 {{-       fail (printf "~/.codex/config.toml has a [[hooks.%s]] group before coord's block, which would take coord's trust key: move it after the block and apply again" .) -}}
 {{-     end -}}
@@ -96,6 +99,14 @@
 {{-     $out = replace $old $new $out -}}
 {{-   else -}}
 {{-     $out = printf "%s\n%s\n%s" $out $hdr $want -}}
+{{-   end -}}
+{{- end -}}
+{{- /* A dropped hook's trust table goes only while it still holds coord's hash: once coord's group is
+       gone, Jamie's own group of that event can take the key, and his trust stays. */ -}}
+{{- range $legacy -}}
+{{-   $want := printf "trusted_hash = %q\n" (index . 1) -}}
+{{-   range regexFindAll (printf "\n?(?m)^%s\n(?:[^\\[\n][^\n]*\n)*" (regexQuoteMeta (index . 0))) $out -1 -}}
+{{-     if contains $want . }}{{ $out = replace . "" $out }}{{ end -}}
 {{-   end -}}
 {{- end -}}
 {{- $out -}}

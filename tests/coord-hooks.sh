@@ -51,18 +51,20 @@ d['hooks']['UserPromptSubmit'][0]['hooks'].append({'type': 'command', 'command':
 json.dump(d, open(sys.argv[2], 'w'))
 PY
 render on "$claude" <"$WORK/c-stale-in.json" >"$WORK/c-stale.json"
+# A host that applied the first wiring (release matchers, UserPromptSubmit; claude-settings-v1.json)
+# gets exactly what a fresh apply gives.
+render on "$claude" <"$FIX/claude-settings-v1.json" >"$WORK/c-v1.json"
+cmp -s "$WORK/c-live.json" "$WORK/c-v1.json" || fail "applying over the first Claude wiring left it behind: $(diff "$WORK/c-live.json" "$WORK/c-v1.json")"
 
 python3 - "$WORK" "$FIX" <<'PY'
 import json, pathlib, sys
 w, fix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 load = lambda n: json.loads((w / n).read_text())
 DELEGATE = 'mcp__t3-code__(delegate_task|t3_thread_launch)'
-# PostToolUse also sees task_status, t3_thread_read and task_cancel, where coord releases children's slots.
-RESULT = 'mcp__t3-code__(delegate_task|t3_thread_launch|task_status|t3_thread_read|task_cancel)'
+# coord does no admission, so it needs only delegate and launch, before and after, plus questions.
 want = {
     'PreToolUse': [(DELEGATE, 'PreToolUse'), ('AskUserQuestion', 'PreToolUse')],
-    'PostToolUse': [(RESULT, 'PostToolUse')],
-    'UserPromptSubmit': [(None, 'UserPromptSubmit')],
+    'PostToolUse': [(DELEGATE, 'PostToolUse')],
 }
 def coord_groups(d):
     out = {}
@@ -129,15 +131,21 @@ if render on "$codex" <"$WORK/x-lost.toml" >/dev/null 2>"$WORK/x-lost.err"; then
     fail "Codex modify accepted coord entries outside its block"
 fi
 grep -q 'outside the managed block' "$WORK/x-lost.err" || fail "unclear error for lost markers: $(cat "$WORK/x-lost.err")"
+# A host that applied the first wiring (codex-config-v1.toml: release matchers, a UserPromptSubmit group
+# and its trust table) gets exactly what a fresh apply gives, and host off still gives back the original.
+sed "s|/Users/me/.codex/config.toml|$codex_toml|" "$FIX/codex-config-v1.toml" >"$WORK/x-v1-in.toml"
+grep -q "$codex_toml:user_prompt_submit:0:0" "$WORK/x-v1-in.toml" || fail "codex-config-v1.toml lost its UserPromptSubmit trust"
+render on "$codex" <"$WORK/x-v1-in.toml" >"$WORK/x-v1.toml"
+cmp -s "$WORK/x-live.toml" "$WORK/x-v1.toml" || fail "applying over the first Codex wiring left it behind: $(diff "$WORK/x-live.toml" "$WORK/x-v1.toml")"
+render off "$codex" <"$WORK/x-v1-in.toml" >"$WORK/x-v1-off.toml"
+cmp -s "$FIX/codex-config.toml" "$WORK/x-v1-off.toml" || fail "host off left the first Codex wiring behind: $(diff "$FIX/codex-config.toml" "$WORK/x-v1-off.toml")"
 
 python3 - "$WORK" "$codex_toml" <<'PY'
 import hashlib, json, pathlib, sys, tomllib
 w, cfg = pathlib.Path(sys.argv[1]), sys.argv[2]
 load = lambda n: tomllib.loads((w / n).read_text())
 MATCHER = 'mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)'
-RESULT = 'mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|task_status|t3_thread_read|task_cancel)'
-want = [('PreToolUse', 'pre_tool_use', MATCHER), ('PostToolUse', 'post_tool_use', RESULT),
-        ('UserPromptSubmit', 'user_prompt_submit', None)]
+want = [('PreToolUse', 'pre_tool_use', MATCHER), ('PostToolUse', 'post_tool_use', MATCHER)]
 # Codex's trust identity (codex-rs hooks/src/engine/discovery.rs hook_hash + config fingerprint.rs):
 # sha256 of the sorted, compact JSON of the event label, the matcher and the normalized handler.
 def codex_hash(label, matcher, handler):
@@ -158,7 +166,9 @@ def check_on(name, block=False):
         assert ('onFailure' in h) == (block and event == 'PreToolUse'), (name, h)
         key = f'{cfg}:{label}:0:0'
         assert d['hooks']['state'][key]['trusted_hash'] == codex_hash(label, matcher, h), (name, key)
-for name in ('x-empty.toml', 'x-live.toml', 'x-later.toml'):
+    assert 'UserPromptSubmit' not in d['hooks'], (name, d['hooks']['UserPromptSubmit'])
+    assert f'{cfg}:user_prompt_submit:0:0' not in d['hooks']['state'], name
+for name in ('x-empty.toml', 'x-live.toml', 'x-later.toml', 'x-v1.toml'):
     check_on(name)
 check_on('x-block.toml', block=True)
 live = load('x-live.toml')
@@ -192,18 +202,26 @@ timeout = 5
 type = "command"
 command = "echo mine too"
 EOF
-python3 - "$WORK/x-live.toml" "$WORK" "$codex_toml" "$WORK/mine.toml" <<'PY'
+python3 - "$WORK/x-live.toml" "$WORK" "$codex_toml" "$WORK/mine.toml" "$WORK/x-v1-in.toml" <<'PY'
 import pathlib, re, sys
 src, w, cfg = pathlib.Path(sys.argv[1]).read_text(), pathlib.Path(sys.argv[2]), sys.argv[3]
-coord = re.findall(r'\n(\[hooks\.state\."' + re.escape(cfg) + r':[a-z_]+:0:0"\]\ntrusted_hash = "[^"]*"\n)', src)
 MINE = open(sys.argv[4]).read()
-assert len(coord) == 3, coord
+trust = lambda text: re.findall(r'\n(\[hooks\.state\."' + re.escape(cfg) + r':[a-z_]+:0:0"\]\ntrusted_hash = "[^"]*"\n)', text)
 foreign = '[hooks.state."/x/hooks.json:stop:1:0"]\ntrusted_hash = "sha256:aaaa"\n'
-regrouped = src
-for t in coord:
-    regrouped = regrouped.replace('\n' + t, '', 1)
-regrouped = regrouped.replace('[hooks.state]\n\n', '[hooks.state]\n\n' + '\n'.join(coord + [foreign]) + '\n', 1)
+def regroup(text, n):
+    coord = trust(text)
+    assert len(coord) == n, coord
+    for t in coord:
+        text = text.replace('\n' + t, '', 1)
+    return text.replace('[hooks.state]\n\n', '[hooks.state]\n\n' + '\n'.join(coord + [foreign]) + '\n', 1)
+coord = trust(src)
+regrouped = regroup(src, 2)
 (w / 'x-regrouped.toml').write_text(regrouped)
+# The first wiring, after Codex regrouped its three trust tables, with Jamie's hooks after the block.
+(w / 'x-v1-mine.toml').write_text(regroup(pathlib.Path(sys.argv[5]).read_text(), 3) + MINE)
+# Once coord's UserPromptSubmit group is gone, Jamie's own one is that event's first inline group, so its
+# trust key is the one coord's used to be. Jamie's trust (a different hash) is his: it stays.
+(w / 'x-mytrust.toml').write_text(src + MINE + f'\n[hooks.state."{cfg}:user_prompt_submit:0:0"]\ntrusted_hash = "sha256:bbbb"\n')
 (w / 'x-added.toml').write_text(src + '\n' + foreign)
 disabled = src.replace(coord[0], coord[0] + 'enabled = false\n')
 (w / 'x-disabled.toml').write_text(disabled)
@@ -217,7 +235,7 @@ after = src.replace('\n' + coord[0], '\n' + foreign + '\n' + coord[0], 1)
 # The same hook above coord's would take coord's trust key (Codex keys trust by position).
 (w / 'x-before.toml').write_text(src.replace('# >>> coord hooks', MINE.lstrip('\n') + '\n# >>> coord hooks', 1))
 PY
-for case in regrouped added disabled after mine; do
+for case in regrouped added disabled after mine v1-mine mytrust; do
     render on "$codex" <"$WORK/x-$case.toml" >"$WORK/x-$case-out.toml"
     render on "$codex" <"$WORK/x-$case-out.toml" >"$WORK/x-$case-again.toml"
     cmp -s "$WORK/x-$case-out.toml" "$WORK/x-$case-again.toml" || fail "Codex render after a $case trust write isn't idempotent"
@@ -225,6 +243,7 @@ done
 cmp -s "$WORK/x-regrouped.toml" "$WORK/x-regrouped-out.toml" || fail "re-render moved coord trust Codex had regrouped"
 cmp -s "$WORK/x-added.toml" "$WORK/x-added-out.toml" || fail "re-render changed a file with a trust entry Codex added"
 cmp -s "$WORK/x-after.toml" "$WORK/x-after-out.toml" || fail "re-render changed a file with a trust entry right after coord's block"
+cmp -s "$WORK/x-mytrust.toml" "$WORK/x-mytrust-out.toml" || fail "re-render deleted Jamie's own UserPromptSubmit trust: $(diff "$WORK/x-mytrust.toml" "$WORK/x-mytrust-out.toml")"
 cmp -s "$WORK/x-mine.toml" "$WORK/x-mine-out.toml" || fail "re-render changed Jamie's inline hook after coord's block: $(diff "$WORK/x-mine.toml" "$WORK/x-mine-out.toml")"
 render off "$codex" <"$WORK/x-mine.toml" >"$WORK/x-mine-off.toml"
 grep -q '^# my own hook$' "$WORK/x-mine-off.toml" && grep -q 'echo mine too' "$WORK/x-mine-off.toml" \
@@ -240,14 +259,21 @@ render off "$codex" <"$WORK/x-regrouped-out.toml" >"$WORK/x-regrouped-off.toml"
 python3 - "$WORK" "$codex_toml" <<'PY'
 import pathlib, sys, tomllib
 w, cfg = pathlib.Path(sys.argv[1]), sys.argv[2]
-for case in ('regrouped', 'added', 'disabled', 'after', 'mine'):
+for case in ('regrouped', 'added', 'disabled', 'after', 'mine', 'v1-mine'):
     d = tomllib.loads((w / f'x-{case}-out.toml').read_text())
     state = d['hooks']['state']
     assert state['/Users/me/.codex/hooks.json:stop:0:0']['trusted_hash'].startswith('sha256:576e9604'), case
     if case != 'disabled':
         assert state['/x/hooks.json:stop:1:0'] == {'trusted_hash': 'sha256:aaaa'}, case
-    for label in ('pre_tool_use', 'post_tool_use', 'user_prompt_submit'):
+    for label in ('pre_tool_use', 'post_tool_use'):
         assert state[f'{cfg}:{label}:0:0']['trusted_hash'].startswith('sha256:'), (case, label)
+    assert f'{cfg}:user_prompt_submit:0:0' not in state, case
+    assert 'coord hook UserPromptSubmit' not in (w / f'x-{case}-out.toml').read_text(), case
+# The first wiring's leftovers go, and Jamie's own hooks after the block stay, in order.
+v1 = tomllib.loads((w / 'x-v1-mine-out.toml').read_text())['hooks']
+assert [g['hooks'][0]['command'] for g in v1['PreToolUse'][1:] + v1['UserPromptSubmit']] == ['echo mine', 'echo mine too'], v1
+assert v1 == tomllib.loads((w / 'x-mine-out.toml').read_text())['hooks'], 'v1 migration differs from a fresh apply'
+
 d = tomllib.loads((w / 'x-disabled-out.toml').read_text())
 assert d['hooks']['state'][f'{cfg}:pre_tool_use:0:0']['enabled'] is False, 'a deliberate disable must stick'
 mine = tomllib.loads((w / 'x-mine-off.toml').read_text())['hooks']
@@ -270,14 +296,14 @@ import json, sys, tomllib
 c = json.load(open(sys.argv[1]))['hooks']
 x = tomllib.load(open(sys.argv[2], 'rb'))['hooks']
 for harness, hooks in (('claude', c), ('codex', x)):
-    for ev in ('PreToolUse', 'PostToolUse', 'UserPromptSubmit'):
+    for ev in ('PreToolUse', 'PostToolUse'):
         for g in hooks[ev]:
             for h in g['hooks']:
                 if 'coord hook ' in h['command']:
                     kind = 'ask' if g.get('matcher') == 'AskUserQuestion' else 'tool'
                     print(f"{harness}\t{ev}\t{kind}\t{h['command']}")
 PY
-[[ "$(wc -l <"$WORK/commands")" -eq 7 ]] || fail "expected 7 coord commands, got: $(cat "$WORK/commands")"
+[[ "$(wc -l <"$WORK/commands")" -eq 5 ]] || fail "expected 5 coord commands, got: $(cat "$WORK/commands")"
 # Two switches: the marker file (instant, no restart) and the env var (set where T3 starts).
 mkdir -p "$WORK/on-home" "$WORK/off-home/.config/coord"
 touch "$WORK/off-home/.config/coord/hooks-off"
@@ -310,7 +336,7 @@ import json, re, sys, tomllib
 c = json.load(open(sys.argv[1]))['hooks']
 x = tomllib.load(open(sys.argv[2], 'rb'))['hooks']
 p = json.load(open(sys.argv[4]))
-tool = sys.argv[5] if len(sys.argv) > 5 else p['tool_name']
+tool = sys.argv[5] if len(sys.argv) > 5 else p.get('tool_name', '')
 for g in {'claude': c, 'codex': x}[sys.argv[3]].get(p['hook_event_name'], []):
     m = g.get('matcher')
     for h in g['hooks']:
@@ -336,43 +362,38 @@ misses() { # misses <claude|codex> <payload> [tool_name]: no coord command runs
     cmds="$(dispatch "$@")" || fail "dispatch failed: $*"
     [[ -z "$cmds" ]] || fail "$* reached coord: $cmds"
 }
-python3 - "$FIX" "$WORK" <<'PY'
-import json, sys
-fix, w = sys.argv[1], sys.argv[2]
-for src, dst, tool in (('codex-post-task-status.json', 'codex-pre-task-status.json', None),
-                       ('claude-post-thread-read.json', 'claude-pre-thread-read.json', None),
-                       ('codex-post-task-cancel.json', 'codex-pre-task-cancel.json', None),
-                       ('claude-post-task-cancel.json', 'claude-pre-task-cancel.json', None)):
-    d = json.load(open(f'{fix}/{src}'))
-    d['hook_event_name'] = 'PreToolUse'
-    for k in ('tool_response', 'duration_ms'):
-        d.pop(k, None)
-    json.dump(d, open(f'{w}/{dst}', 'w'))
-PY
+printf '{"hook_event_name":"UserPromptSubmit","prompt":"hi"}' >"$WORK/prompt.json"
 # Codex: T3's server is t3_code or t3_code_direct (the spike's 12/2 probe called mcp__t3_code_direct__*).
-reaches codex "$FIX/codex-post-task-status.json"
-reaches codex "$FIX/codex-post-task-status.json" mcp__t3_code__task_status
-reaches codex "$FIX/codex-post-task-status.json" mcp__t3_code__t3_thread_read
-reaches codex "$FIX/codex-post-task-status.json" mcp__t3_code_direct__t3_thread_read
-reaches codex "$FIX/codex-post-task-status.json" mcp__t3_code__delegate_task
-reaches codex "$FIX/codex-post-task-cancel.json"
-reaches codex "$FIX/codex-post-task-cancel.json" mcp__t3_code_direct__task_cancel
-reaches claude "$FIX/claude-post-thread-read.json"
-reaches claude "$FIX/claude-post-task-cancel.json"
-reaches claude "$FIX/claude-post-thread-read.json" mcp__t3-code__task_status
-reaches claude "$FIX/claude-post-thread-read.json" mcp__t3-code__t3_thread_launch
-for tool in mcp__t3_code__t3_thread_send mcp__t3_code__t3_thread_wait mcp__t3_code__t3_thread_list Bash; do
-    misses codex "$FIX/codex-post-task-status.json" "$tool"
+reaches codex "$FIX/codex-pre-delegate.json"
+reaches codex "$FIX/codex-post-delegate.json"
+for tool in mcp__t3_code__delegate_task mcp__t3_code__t3_thread_launch mcp__t3_code_direct__t3_thread_launch; do
+    reaches codex "$FIX/codex-pre-delegate.json" "$tool"
+    reaches codex "$FIX/codex-post-delegate.json" "$tool"
 done
-for tool in mcp__t3-code__t3_thread_send mcp__t3-code__t3_thread_wait mcp__t3_code__task_status mcp__t3_code__task_cancel Bash; do
-    misses claude "$FIX/claude-post-thread-read.json" "$tool"
+reaches claude "$FIX/claude-pre-delegate.json"
+reaches claude "$FIX/claude-post-delegate.json"
+reaches claude "$FIX/claude-pre-delegate.json" mcp__t3-code__t3_thread_launch
+reaches claude "$FIX/claude-post-delegate.json" mcp__t3-code__t3_thread_launch
+reaches claude "$FIX/claude-ask.json"
+# coord does no admission: task results, other T3 tools, prompts and Bash never reach it.
+for server in t3_code t3_code_direct; do
+    for tool in task_status t3_thread_read task_cancel t3_thread_send t3_thread_wait t3_thread_list; do
+        misses codex "$FIX/codex-post-delegate.json" "mcp__${server}__$tool"
+        misses codex "$FIX/codex-pre-delegate.json" "mcp__${server}__$tool"
+    done
 done
-# PostToolUse only: before the call, task_status and t3_thread_read never reach coord.
-misses codex "$WORK/codex-pre-task-status.json"
-misses claude "$WORK/claude-pre-thread-read.json"
-misses codex "$WORK/codex-pre-task-cancel.json"
-misses claude "$WORK/claude-pre-task-cancel.json"
-reaches claude "$WORK/claude-pre-thread-read.json" mcp__t3-code__delegate_task
+for tool in task_status t3_thread_read task_cancel t3_thread_send t3_thread_wait; do
+    misses claude "$FIX/claude-post-delegate.json" "mcp__t3-code__$tool"
+    misses claude "$FIX/claude-pre-delegate.json" "mcp__t3-code__$tool"
+done
+for tool in mcp__t3_code__delegate_task mcp__t3_code_direct__t3_thread_launch Bash; do
+    misses claude "$FIX/claude-post-delegate.json" "$tool"
+done
+misses codex "$FIX/codex-post-delegate.json" Bash
+misses codex "$FIX/codex-pre-delegate.json" AskUserQuestion
+misses claude "$FIX/claude-post-delegate.json" AskUserQuestion
+misses claude "$WORK/prompt.json"
+misses codex "$WORK/prompt.json"
 
 # --- mise pin, credentials, coord config, host gating -----------------------------
 grep -qF "credential_command = 'gh auth token --hostname \"\$MISE_CREDENTIAL_HOST\"'" "$HERE/dot_config/mise/config.toml" \
@@ -415,7 +436,7 @@ if command -v codex >/dev/null && command -v node >/dev/null; then
 import json, sys
 hooks = json.load(sys.stdin)
 coord = [h for h in hooks if "coord hook " in h["command"]]
-assert len(coord) == 3, coord
+assert len(coord) == 2, coord
 bad = [(h["key"], h["trustStatus"], h["currentHash"]) for h in coord if h["trustStatus"] != "trusted"]
 assert not bad, bad
 foreign = sorted(h["key"].rsplit("/", 1)[1] for h in hooks if "coord hook " not in h["command"])
@@ -436,7 +457,7 @@ PY
     # Codex's own config writes, both forms, then a re-render: valid TOML, everyone's trust kept.
     foreign_key='/x/hooks.json:stop:1:0'
     cat "$WORK/x-live.toml" "$WORK/mine.toml" >"$WORK/x-live-mine.toml"
-    mine_keys="config.toml:pre_tool_use:1:0 config.toml:user_prompt_submit:1:0"
+    mine_keys="config.toml:pre_tool_use:1:0 config.toml:user_prompt_submit:0:0"
     for edits in \
         "[{\"keyPath\":\"hooks.state\",\"mergeStrategy\":\"upsert\",\"value\":{\"$foreign_key\":{\"trusted_hash\":\"sha256:aaaa\"}}}]" \
         "[{\"keyPath\":\"hooks.state.\\\"$foreign_key\\\".trusted_hash\",\"mergeStrategy\":\"replace\",\"value\":\"sha256:aaaa\"}]"; do
@@ -453,6 +474,11 @@ PY
         hooks_list | trusted "hooks.json:pre_tool_use:0:0 hooks.json:pre_tool_use:1:0 hooks.json:user_prompt_submit:0:0 $mine_keys" \
             || fail "coord untrusted after a Codex write and re-render: $edits"
     done
+    # Over the first wiring (regrouped by Codex, Jamie's hooks after it): coord's two hooks trusted,
+    # its old UserPromptSubmit hook gone.
+    cp "$WORK/x-v1-mine-out.toml" "$codex_toml"
+    hooks_list | trusted "hooks.json:pre_tool_use:0:0 hooks.json:pre_tool_use:1:0 hooks.json:user_prompt_submit:0:0 $mine_keys" \
+        || fail "coord untrusted after applying over the first wiring"
 else
     echo "SKIP: Codex trust check (needs codex and node)"
 fi
@@ -499,17 +525,20 @@ PY
     : >"$WORK/empty-transcript.jsonl"
     out="$(run codex PreToolUse tool "$WORK/codex-pre.json")"
     grep -q 'coord register' <<<"$out" || fail "Codex delegate without a marker wasn't told to run coord register: $out"
-    # Results that release slots: with the registry down, coord fails open, silently and with exit 0.
-    out="$(run codex PostToolUse tool "$FIX/codex-post-task-status.json")" || fail "Codex task_status result made coord exit non-zero"
-    [[ -z "$out" ]] || fail "Codex task_status result printed: $out"
-    out="$(run claude PostToolUse tool "$FIX/claude-post-thread-read.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
-        || fail "Claude t3_thread_read result made coord exit non-zero"
-    [[ -z "$out" ]] || fail "Claude t3_thread_read result printed: $out"
-    out="$(run claude PostToolUse tool "$FIX/claude-post-task-cancel.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
-        || fail "Claude task_cancel result made coord exit non-zero"
-    [[ -z "$out" ]] || fail "Claude task_cancel result printed: $out"
-    out="$(run codex PostToolUse tool "$FIX/codex-post-task-cancel.json")" || fail "Codex task_cancel result made coord exit non-zero"
-    [[ -z "$out" ]] || fail "Codex task_cancel result printed: $out"
+    # A delegate result with the registry down: coord fails open (exit 0, nothing blocked) and tells the
+    # coordinator the child isn't bound yet.
+    out="$(run claude PostToolUse tool "$FIX/claude-post-delegate.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
+        || fail "Claude delegate result made coord exit non-zero"
+    python3 -c 'import json,sys; o=json.loads(sys.argv[1]); h=o["hookSpecificOutput"]; assert "decision" not in o and "permissionDecision" not in h and "bound as your child" in h["additionalContext"], o' "$out" \
+        || fail "Claude delegate result with the registry down didn't fail open with a warning: $out"
+    python3 - "$FIX/codex-post-delegate.json" "$WORK" >"$WORK/codex-post.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d['transcript_path'] = sys.argv[2] + '/empty-transcript.jsonl'
+print(json.dumps(d))
+PY
+    out="$(run codex PostToolUse tool "$WORK/codex-post.json")" || fail "Codex delegate result made coord exit non-zero"
+    [[ -z "$out" ]] || fail "Codex delegate result printed: $out"
     echo "PASS: e2e through the rendered commands with $COORD_BIN"
 else
     echo "SKIP: e2e with a real coord (set COORD_BIN)"
