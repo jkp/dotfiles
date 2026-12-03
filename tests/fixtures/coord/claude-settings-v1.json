@@ -1,0 +1,214 @@
+{
+  "cleanupPeriodDays": 36500,
+  "deniedMcpServers": [
+    {
+      "serverName": "plugin:small-business:airwallex"
+    },
+    {
+      "serverName": "plugin:small-business:apollo-io"
+    },
+    {
+      "serverName": "plugin:small-business:atlassian"
+    },
+    {
+      "serverName": "plugin:small-business:canva"
+    },
+    {
+      "serverName": "plugin:small-business:clay"
+    },
+    {
+      "serverName": "plugin:small-business:emergent"
+    },
+    {
+      "serverName": "plugin:small-business:expensify"
+    },
+    {
+      "serverName": "plugin:small-business:gusto"
+    },
+    {
+      "serverName": "plugin:small-business:intuit-mailchimp"
+    },
+    {
+      "serverName": "plugin:small-business:intuit-quickbooks"
+    },
+    {
+      "serverName": "plugin:small-business:monday-com"
+    },
+    {
+      "serverName": "plugin:small-business:myob"
+    },
+    {
+      "serverName": "plugin:small-business:notion"
+    },
+    {
+      "serverName": "plugin:small-business:ramp"
+    },
+    {
+      "serverName": "plugin:small-business:ringex-chat"
+    },
+    {
+      "serverName": "plugin:small-business:shopify"
+    },
+    {
+      "serverName": "plugin:small-business:slack"
+    },
+    {
+      "serverName": "plugin:small-business:square"
+    },
+    {
+      "serverName": "plugin:small-business:stripe"
+    },
+    {
+      "serverName": "plugin:small-business:tiktok"
+    },
+    {
+      "serverName": "plugin:small-business:trello"
+    },
+    {
+      "serverName": "plugin:small-business:wix"
+    },
+    {
+      "serverName": "plugin:small-business:zapier"
+    },
+    {
+      "serverName": "plugin:small-business:zoho-books"
+    },
+    {
+      "serverName": "plugin:small-business:zoho-crm"
+    },
+    {
+      "serverName": "plugin:small-business:zoho-desk"
+    },
+    {
+      "serverName": "plugin:small-business:zoho-projects"
+    },
+    {
+      "serverName": "plugin:engineering:atlassian"
+    },
+    {
+      "serverName": "plugin:engineering:datadog"
+    },
+    {
+      "serverName": "plugin:engineering:linear"
+    },
+    {
+      "serverName": "plugin:engineering:notion"
+    },
+    {
+      "serverName": "plugin:engineering:slack"
+    }
+  ],
+  "enabledPlugins": {
+    "ponytail@ponytail": true
+  },
+  "extraKnownMarketplaces": {
+    "ponytail": {
+      "source": {
+        "repo": "DietrichGebert/ponytail",
+        "source": "github"
+      }
+    }
+  },
+  "hooks": {
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "command": "${HOME}/.claude/hooks/claude-notify.sh",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": ""
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "if [ -e \"$HOME/.config/coord/hooks-off\" ] || [ \"${COORD_HOOKS_OFF:-}\" = 1 ]; then exec cat >/dev/null; fi; exec coord hook PostToolUse",
+            "timeout": 5,
+            "type": "command"
+          }
+        ],
+        "matcher": "mcp__t3-code__(delegate_task|t3_thread_launch|task_status|t3_thread_read|task_cancel)"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "python3 $HOME/.claude/hooks/pre_tool_use.py",
+            "type": "command"
+          }
+        ],
+        "matcher": ""
+      },
+      {
+        "hooks": [
+          {
+            "command": "'/Users/me/Library/Application Support/Muxy/hooks/muxy-claude-hook.sh' pre-tool-use # muxy-notification-hook",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": ""
+      },
+      {
+        "hooks": [
+          {
+            "command": "if [ -e \"$HOME/.config/coord/hooks-off\" ] || [ \"${COORD_HOOKS_OFF:-}\" = 1 ]; then exec cat >/dev/null; fi; exec coord hook PreToolUse",
+            "timeout": 5,
+            "type": "command"
+          }
+        ],
+        "matcher": "mcp__t3-code__(delegate_task|t3_thread_launch)"
+      },
+      {
+        "hooks": [
+          {
+            "command": "if [ -e \"$HOME/.config/coord/hooks-off\" ] || [ \"${COORD_HOOKS_OFF:-}\" = 1 ]; then exec cat >/dev/null; fi; exec coord hook PreToolUse",
+            "timeout": 5,
+            "type": "command"
+          }
+        ],
+        "matcher": "AskUserQuestion"
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "/usr/local/bin/python3 /Users/me/.local/share/personal-beads/hook.py claude SessionStart",
+            "timeout": 60,
+            "type": "command"
+          }
+        ],
+        "matcher": "startup|resume|clear|compact"
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "command": "'/Users/me/Library/Application Support/Muxy/hooks/muxy-claude-hook.sh' user-prompt-submit # muxy-notification-hook",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": ""
+      },
+      {
+        "hooks": [
+          {
+            "command": "if [ -e \"$HOME/.config/coord/hooks-off\" ] || [ \"${COORD_HOOKS_OFF:-}\" = 1 ]; then exec cat >/dev/null; fi; exec coord hook UserPromptSubmit",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "opus"
+}
+

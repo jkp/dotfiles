@@ -124,3 +124,9 @@ load-pitchfork.sh
 .local/bin/docker-prune
 .local/bin/docker-image-use
 {{ end }}
+
+# coord only on the hosts listed in .chezmoidata.yaml (coord.hosts).
+{{ if not (hasKey .coord.hosts .chezmoi.hostname) }}
+.config/coord
+.config/mise/conf.d/coord.toml
+{{ end }}

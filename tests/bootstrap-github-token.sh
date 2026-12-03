@@ -82,7 +82,7 @@ everyday() { # everyday <gh stub body>: real mise, synced config, no token in en
         MISE_GLOBAL_CONFIG_FILE="$HERE/dot_config/mise/config.toml" MISE_TRUSTED_CONFIG_PATHS="$HERE" \
         "$(command -v mise)" token github 2>&1
 }
-out="$(everyday '[[ "$*" == "auth token" ]] && echo gho_everydaysecret1234')"
+out="$(everyday '[[ "$*" == "auth token --hostname github.com" ]] && echo gho_everydaysecret1234')"
 grep -q 'gho_' <<<"$out" || fail "everyday mise has no GitHub token from gh: $out"
 out="$(everyday '')"
 grep -q '(none)' <<<"$out" || fail "mise without gh should carry on tokenless: $out"

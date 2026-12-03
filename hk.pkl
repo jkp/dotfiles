@@ -24,6 +24,10 @@ hooks {
                 glob = List("dot_agents/**", "dot_claude/skills/**", "dot_claude/modify_private_settings.json", "dot_claude/symlink_CLAUDE.md", "dot_codex/modify_private_config.toml", "dot_codex/symlink_AGENTS.md", ".chezmoiremove", ".chezmoidata.yaml", ".chezmoiignore", "run_onchange_after_install-agent-skills.sh.tmpl")
                 check = "bash tests/agent-skills.sh"
             }
+            ["coord-hooks"] {
+                glob = List(".chezmoidata.yaml", ".chezmoiignore", ".chezmoitemplates/coord-*", "dot_claude/modify_private_settings.json", "dot_codex/modify_private_config.toml", "dot_config/coord/**", "dot_config/mise/**", "tests/coord-hooks.sh", "tests/codex-hooks-list.mjs", "tests/fixtures/coord/**")
+                check = "bash tests/coord-hooks.sh"
+            }
             ["memory-staleness"] {
                 glob = List("dot_agents/skills/memory-staleness/**", "tests/memory-staleness.sh")
                 check = "bash tests/memory-staleness.sh"

@@ -14,4 +14,107 @@
 {{-     $out = printf "%s%s\nenabled = true\n" $out $pl -}}
 {{-   end -}}
 {{- end -}}
+{{- /* coord hook entries: their definitions in one block, replaced in place, so text Codex
+       writes around it survives. They live here, not in hooks.json, because Codex keys trust
+       by file and position: other tools reordering hooks.json can't move coord's keys, and
+       coord's can't move theirs. The block is its marker comment plus the run of coord's
+       [[hooks.<event>]] groups after it, each with one handler that runs `coord hook`: anything
+       else after it, such as Jamie's own inline hook or a comment, isn't coord's. It has no end marker: toml_edit attaches a comment to
+       the table after it and moves the two together. Trust entries are separate tables,
+       managed one by one by exact key wherever Codex's own writes (/hooks,
+       config/batchWrite) moved them; other tools' trust is never touched. Host on then off
+       is a byte-for-byte round trip. */ -}}
+{{- $begin := "# >>> coord hooks: managed by chezmoi (dot_codex/modify_private_config.toml)" -}}
+{{- $kv := "[A-Za-z_]+ = [^\n]*\n" -}}
+{{- /* UserPromptSubmit: the first wiring had one, so applying over it still finds (and drops) it. */ -}}
+{{- $ev := "(?:PreToolUse|PostToolUse|UserPromptSubmit)" -}}
+{{- $group := printf "\\[\\[hooks\\.%s\\]\\]\n(?:%s)*\n?\\[\\[hooks\\.%s\\.hooks\\]\\]\n(?:%s)*?command = '[^'\n]*coord hook [^'\n]*'\n(?:%s)*" $ev $kv $ev $kv $kv -}}
+{{- $cur := regexFind (printf "%s\n(?:\n?%s)*" (regexQuoteMeta $begin) $group) $out -}}
+{{- if contains "coord hook " (replace $cur "" $out) -}}
+{{-   fail "~/.codex/config.toml has coord hook entries outside the managed block (its marker comment was edited away or moved): delete them and apply again" -}}
+{{- end -}}
+{{- $on := hasKey .coord.hosts .chezmoi.hostname -}}
+{{- $sections := list -}}
+{{- $trust := list -}}
+{{- $legacy := list -}}
+{{- /* Hashes of coord groups from earlier wirings since fd3f83e (the 7248abf PostToolUse matcher, and PreToolUse without onFailure): host off removes
+       them too. Wirings before fd3f83e were never applied anywhere, so their hashes aren't listed. */ -}}
+{{- $retired := list "sha256:d2fad008455284b9ed230dc6df37dca2906ded8118e8e28062a1292fd35d4143" "sha256:7ae44c4c6579aa8e14b90c5f1bbf1c2913c5af21dea94cc2bf3e69bc8b9ffca8" -}}
+{{- $matcher := "mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)" -}}
+{{- /* The fourth field marks a hook the first wiring had and coord no longer needs: only its trust is
+       computed, so that table can be removed. */ -}}
+{{- range list (list "PreToolUse" "pre_tool_use" $matcher false) (list "PostToolUse" "post_tool_use" $matcher false) (list "UserPromptSubmit" "user_prompt_submit" "" true) -}}
+{{-   $event := index . 0 }}{{ $label := index . 1 }}{{ $m := index . 2 }}{{ $gone := index . 3 -}}
+{{-   $h := dict "type" "command" "command" (includeTemplate "coord-hook-command" $event) "timeout" 5 "async" false -}}
+{{-   if and $.coord.onFailureBlock (eq $event "PreToolUse") }}{{ $_ := set $h "onFailure" "block" }}{{ end -}}
+{{-   $sec := printf "[[hooks.%s]]\n" $event -}}
+{{-   if $m }}{{ $sec = printf "%smatcher = %q\n" $sec $m }}{{ end -}}
+{{-   $sec = printf "%s\n[[hooks.%s.hooks]]\ntype = \"command\"\ncommand = '%s'\ntimeout = 5\n" $sec $event $h.command -}}
+{{-   if hasKey $h "onFailure" }}{{ $sec = printf "%sonFailure = \"block\"\n" $sec }}{{ end -}}
+{{-   if not $gone }}{{ $sections = append $sections $sec }}{{ end -}}
+{{- /* Codex's trust hash (codex-rs hooks discovery hook_hash): sha256 of the sorted, compact
+       JSON of event, matcher and handler. Go's JSON escapes <>&, which serde's doesn't, so they're
+       unescaped; with no backslash in the strings, nothing else can read as an escape. */ -}}
+{{-   $id := dict "event_name" $label "hooks" (list $h) -}}
+{{-   if $m }}{{ $_ := set $id "matcher" $m }}{{ end -}}
+{{-   if regexMatch "['\\\\]" (printf "%s%s" $h.command $m) -}}
+{{-     fail "coord hook command or matcher has a single quote or backslash, which the TOML literal or the Codex hash can't carry" -}}
+{{-   end -}}
+{{-   $t := list (printf "[hooks.state.%q]" (printf "%s/.codex/config.toml:%s:0:0" $.chezmoi.destDir $label)) (printf "sha256:%s" (sha256sum (toJson $id | replace "\\u003c" "<" | replace "\\u003e" ">" | replace "\\u0026" "&"))) -}}
+{{-   if $gone }}{{ $legacy = append $legacy $t }}{{ else }}{{ $trust = append $trust $t }}{{ end -}}
+{{- end -}}
+{{- $block := printf "%s\n%s" $begin (join "\n" $sections) -}}
+{{- /* The block: in place, else appended after one blank line; off, removed with that line. */ -}}
+{{- if and $on $cur -}}
+{{-   $out = replace $cur $block $out -}}
+{{- else if $on -}}
+{{-   if $out }}{{ $out = printf "%s\n\n" (trimSuffix "\n" $out) }}{{ end -}}
+{{-   $out = printf "%s%s" $out $block -}}
+{{- else if $cur -}}
+{{-   $out = ternary (replace (printf "\n%s" $cur) "" $out) (replace $cur "" $out) (contains (printf "\n\n%s" $cur) $out) -}}
+{{- end -}}
+{{- /* Codex keys trust by position among each event's groups: coord's keys say it comes
+       first, so a foreign inline group above it would take them. Refuse rather than untrust. */ -}}
+{{- if $on -}}
+{{-   $above := index (splitList $block $out) 0 -}}
+{{-   range list "PreToolUse" "PostToolUse" -}}
+{{-     if regexMatch (printf "(?m)^\\[\\[hooks\\.%s\\]\\]$" .) (printf "%s%s" $above (index (splitList (printf "[[hooks.%s]]\n" .) $block) 0)) -}}
+{{-       fail (printf "~/.codex/config.toml has a [[hooks.%s]] group before coord's block, which would take coord's trust key: move it after the block and apply again" .) -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- /* Each trust table: its trusted_hash set in place (other keys in it, like a deliberate
+       enabled = false, kept), else appended; off, removed with the blank line before it. */ -}}
+{{- range $trust -}}
+{{-   $hdr := index . 0 }}{{ $hash := index . 1 -}}
+{{-   $tbl := printf "(?m)^%s\n(?:[^\\[\n][^\n]*\n)*" (regexQuoteMeta $hdr) -}}
+{{-   $found := regexFindAll $tbl $out -1 -}}
+{{-   if gt (len $found) 1 -}}
+{{-     fail (printf "~/.codex/config.toml has %s more than once: delete the copies and apply again" $hdr) -}}
+{{-   end -}}
+{{-   $want := printf "trusted_hash = %q\n" $hash -}}
+{{-   if not $on -}}
+{{- /*  Only while it holds coord's hash: with coord's group gone, Jamie's own first group takes the key. */ -}}
+{{-     range $m := regexFindAll (printf "\n?%s" $tbl) $out -1 -}}
+{{-       $mine := contains $want $m -}}
+{{-       range $retired }}{{ if contains (printf "trusted_hash = %q\n" .) $m }}{{ $mine = true }}{{ end }}{{ end -}}
+{{-       if $mine }}{{ $out = replace $m "" $out }}{{ end -}}
+{{-     end -}}
+{{-   else if $found -}}
+{{-     $old := index $found 0 -}}
+{{-     $new := regexReplaceAllLiteral "(?m)^trusted_hash = .*\n" $old $want -}}
+{{-     if not (contains $want $new) }}{{ $new = printf "%s\n%s%s" $hdr $want (trimPrefix (printf "%s\n" $hdr) $old) }}{{ end -}}
+{{-     $out = replace $old $new $out -}}
+{{-   else -}}
+{{-     $out = printf "%s\n%s\n%s" $out $hdr $want -}}
+{{-   end -}}
+{{- end -}}
+{{- /* A dropped hook's trust table goes only while it still holds coord's hash: once coord's group is
+       gone, Jamie's own group of that event can take the key, and his trust stays. */ -}}
+{{- range $legacy -}}
+{{-   $want := printf "trusted_hash = %q\n" (index . 1) -}}
+{{-   range regexFindAll (printf "\n?(?m)^%s\n(?:[^\\[\n][^\n]*\n)*" (regexQuoteMeta (index . 0))) $out -1 -}}
+{{-     if contains $want . }}{{ $out = replace . "" $out }}{{ end -}}
+{{-   end -}}
+{{- end -}}
 {{- $out -}}
