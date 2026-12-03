@@ -1,0 +1,308 @@
+#!/bin/bash
+# coord (jkp/coord) ships through chezmoi: the binary pin, its config, and the hook
+# entries in Claude's settings.json and Codex's config.toml (with their trust).
+# Renders only into a temp destination; never touches the real home.
+#
+#   ./tests/coord-hooks.sh                 # render, merge, kill-switch and gating tests
+#   COORD_BIN=/path/to/coord ./tests/coord-hooks.sh   # plus the e2e through a real coord
+# The Codex trust check runs when `codex` and `node` are installed.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WORK="$(cd "$(mktemp -d)" && pwd -P)" # physical path: Codex keys trust by it
+trap 'rm -rf "$WORK"' EXIT
+FIX="$HERE/tests/fixtures/coord"
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+printf '[data]\nfixture = true\n' >"$WORK/none.toml"
+DEST="$WORK/home"
+mkdir -p "$DEST"
+cz() { chezmoi --source "$HERE" --config "$WORK/none.toml" --persistent-state "$WORK/state.boltdb" \
+    --destination "$DEST" --no-tty "$@"; }
+
+# Data for a host: on (listed in coord.hosts) or off; $2 sets onFailureBlock.
+data() {
+    local hosts='{}'
+    [[ "$1" == on ]] && hosts='{"testhost":"~/coord-beads"}'
+    printf '{"chezmoi":{"hostname":"testhost","os":"darwin"},"coord":{"hosts":%s,"onFailureBlock":%s}}' \
+        "$hosts" "${2:-false}"
+}
+render() { # render <on|off> <template> [onFailureBlock] < input
+    cz --override-data "$(data "$1" "${3:-false}")" execute-template --with-stdin "$(cat "$2")"
+}
+claude="$HERE/dot_claude/modify_private_settings.json"
+codex="$HERE/dot_codex/modify_private_config.toml"
+
+# --- Claude settings.json -----------------------------------------------------
+render on "$claude" </dev/null >"$WORK/c-empty.json"
+render on "$claude" <"$FIX/claude-settings.json" >"$WORK/c-live.json"
+render on "$claude" <"$WORK/c-live.json" >"$WORK/c-again.json"
+cmp -s "$WORK/c-live.json" "$WORK/c-again.json" || fail "Claude coord hooks don't re-render idempotently"
+render off "$claude" <"$WORK/c-live.json" >"$WORK/c-off.json"
+render off "$claude" </dev/null >"$WORK/c-off-empty.json"
+render on "$claude" <"$FIX/claude-settings.json" true >"$WORK/c-block.json"
+# Stale coord entries (an older command, a handler sharing a group with a foreign one)
+# are replaced, never duplicated, and the foreign handler stays.
+python3 - "$FIX/claude-settings.json" "$WORK/c-stale-in.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d['hooks']['PostToolUse'] = [{'matcher': 'old', 'hooks': [{'type': 'command', 'command': 'coord hook PostToolUse', 'timeout': 9}]}]
+d['hooks']['UserPromptSubmit'][0]['hooks'].append({'type': 'command', 'command': 'coord hook UserPromptSubmit'})
+json.dump(d, open(sys.argv[2], 'w'))
+PY
+render on "$claude" <"$WORK/c-stale-in.json" >"$WORK/c-stale.json"
+
+python3 - "$WORK" "$FIX" <<'PY'
+import json, pathlib, sys
+w, fix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+load = lambda n: json.loads((w / n).read_text())
+DELEGATE = 'mcp__t3-code__(delegate_task|t3_thread_launch)'
+want = {
+    'PreToolUse': [(DELEGATE, 'PreToolUse'), ('AskUserQuestion', 'PreToolUse')],
+    'PostToolUse': [(DELEGATE, 'PostToolUse')],
+    'UserPromptSubmit': [(None, 'UserPromptSubmit')],
+}
+def coord_groups(d):
+    out = {}
+    for ev, groups in d.get('hooks', {}).items():
+        for g in groups:
+            for h in g['hooks']:
+                if 'coord hook ' in h['command']:
+                    out.setdefault(ev, []).append((g.get('matcher'), h))
+    return out
+def check_on(name, block=False):
+    got = coord_groups(load(name))
+    assert set(got) == set(want), (name, got)
+    for ev, entries in want.items():
+        assert len(got[ev]) == len(entries), (name, ev, got[ev])
+        for (matcher, h), (wm, event) in zip(got[ev], entries):
+            assert matcher == wm, (name, ev, matcher)
+            assert h['command'] == f'[ "${{COORD_HOOKS_OFF:-}}" = 1 ] || exec coord hook {event}', h
+            assert h['type'] == 'command' and h['timeout'] == 5, h
+            # onFailure only ever on the delegate/launch entry: a broken coord must not block a question.
+            blocks = block and ev == 'PreToolUse' and matcher == DELEGATE
+            assert ('onFailure' in h) == blocks, (name, h)
+            if blocks:
+                assert h['onFailure'] == 'block', h
+def foreign(d):
+    return {ev: [g for g in gs if not any('coord hook ' in h['command'] for h in g['hooks'])]
+            for ev, gs in d.get('hooks', {}).items()}
+live_in = json.loads((fix / 'claude-settings.json').read_text())
+for name in ('c-empty.json', 'c-live.json', 'c-stale.json'):
+    check_on(name)
+check_on('c-block.json', block=True)
+# Foreign hooks and other keys exactly as they were.
+live = load('c-live.json')
+assert {k: v for k, v in foreign(live).items() if v} == live_in['hooks'], foreign(live)
+assert live['model'] == 'opus' and live['enabledPlugins']['ponytail@ponytail'] is True
+# Off: coord entries gone, foreign ones kept, no empty event lists left behind.
+off = load('c-off.json')
+assert coord_groups(off) == {}, off['hooks']
+assert off['hooks'] == live_in['hooks'], off['hooks']
+assert 'hooks' not in load('c-off-empty.json')
+# A stale coord handler sharing a group loses only itself.
+stale = load('c-stale.json')
+ups = [g for g in stale['hooks']['UserPromptSubmit'] if any('muxy' in h['command'] for h in g['hooks'])]
+assert len(ups) == 1 and len(ups[0]['hooks']) == 1, ups
+PY
+
+# --- Codex config.toml --------------------------------------------------------
+codex_toml="$DEST/.codex/config.toml"
+render on "$codex" </dev/null >"$WORK/x-empty.toml"
+[[ "$(head -c1 "$WORK/x-empty.toml")" == "[" ]] || fail "new Codex config starts with a blank line"
+render on "$codex" <"$FIX/codex-config.toml" >"$WORK/x-live.toml"
+render on "$codex" <"$WORK/x-live.toml" >"$WORK/x-again.toml"
+cmp -s "$WORK/x-live.toml" "$WORK/x-again.toml" || fail "Codex coord hooks don't re-render idempotently"
+[[ "$(head -c "$(wc -c <"$FIX/codex-config.toml")" "$WORK/x-live.toml")" == "$(cat "$FIX/codex-config.toml")" ]] \
+    || fail "Codex config modify rewrote existing text"
+# Text Codex writes after the block stays put, and the block is replaced in place.
+{ cat "$WORK/x-live.toml"; printf '\n[projects."/later"]\ntrust_level = "trusted"\n'; } >"$WORK/x-later-in.toml"
+render on "$codex" <"$WORK/x-later-in.toml" >"$WORK/x-later.toml"
+cmp -s "$WORK/x-later-in.toml" "$WORK/x-later.toml" || fail "Codex block not replaced in place"
+render on "$codex" <"$FIX/codex-config.toml" true >"$WORK/x-block.toml"
+render off "$codex" <"$WORK/x-later-in.toml" >"$WORK/x-off.toml"
+# A coord entry outside the managed block (markers lost) fails the apply rather than duplicating trust keys.
+sed 's/^# >>> coord hooks.*$//' "$WORK/x-live.toml" >"$WORK/x-lost.toml"
+if render on "$codex" <"$WORK/x-lost.toml" >/dev/null 2>"$WORK/x-lost.err"; then
+    fail "Codex modify accepted coord entries outside its block"
+fi
+grep -q 'outside the managed block' "$WORK/x-lost.err" || fail "unclear error for lost markers: $(cat "$WORK/x-lost.err")"
+
+python3 - "$WORK" "$codex_toml" <<'PY'
+import hashlib, json, pathlib, sys, tomllib
+w, cfg = pathlib.Path(sys.argv[1]), sys.argv[2]
+load = lambda n: tomllib.loads((w / n).read_text())
+MATCHER = 'mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)'
+want = [('PreToolUse', 'pre_tool_use', MATCHER), ('PostToolUse', 'post_tool_use', MATCHER),
+        ('UserPromptSubmit', 'user_prompt_submit', None)]
+# Codex's trust identity (codex-rs hooks/src/engine/discovery.rs hook_hash + config fingerprint.rs):
+# sha256 of the sorted, compact JSON of the event label, the matcher and the normalized handler.
+def codex_hash(label, matcher, handler):
+    ident = {'event_name': label, 'hooks': [{'async': False, **handler}]}
+    if matcher is not None:
+        ident['matcher'] = matcher
+    return 'sha256:' + hashlib.sha256(json.dumps(ident, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+def check_on(name, block=False):
+    d = load(name)
+    for event, label, matcher in want:
+        groups = d['hooks'][event]
+        assert len(groups) == 1, (name, event, groups)
+        g = groups[0]
+        assert g.get('matcher') == matcher, (name, g)
+        [h] = g['hooks']
+        assert h['command'] == f'[ "${{COORD_HOOKS_OFF:-}}" = 1 ] || exec coord hook {event}', h
+        assert h['type'] == 'command' and h['timeout'] == 5, h
+        assert ('onFailure' in h) == (block and event == 'PreToolUse'), (name, h)
+        key = f'{cfg}:{label}:0:0'
+        assert d['hooks']['state'][key]['trusted_hash'] == codex_hash(label, matcher, h), (name, key)
+for name in ('x-empty.toml', 'x-live.toml', 'x-later.toml'):
+    check_on(name)
+check_on('x-block.toml', block=True)
+live = load('x-live.toml')
+assert live['hooks']['state']['/Users/me/.codex/hooks.json:stop:0:0']['trusted_hash'].startswith('sha256:576e9604')
+assert live['features']['hooks'] is True and live['plugins']['ponytail@ponytail']['enabled'] is True
+off = load('x-off.toml')
+assert not any(k in off.get('hooks', {}) for k, _, _ in want), off['hooks']
+assert not any(k.startswith(cfg) for k in off['hooks']['state']), off['hooks']['state']
+assert off['projects']['/later']['trust_level'] == 'trusted'
+assert 'coord hook' not in (w / 'x-off.toml').read_text()
+PY
+
+# --- Kill switch, through the exact rendered command strings ----------------------
+mkdir -p "$WORK/stub"
+cat >"$WORK/stub/coord" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >>"$WORK/stub.log"
+cat >>"$WORK/stub.log"
+EOF
+chmod +x "$WORK/stub/coord"
+python3 - "$WORK/c-live.json" "$WORK/x-live.toml" >"$WORK/commands" <<'PY'
+import json, sys, tomllib
+c = json.load(open(sys.argv[1]))['hooks']
+x = tomllib.load(open(sys.argv[2], 'rb'))['hooks']
+for harness, hooks in (('claude', c), ('codex', x)):
+    for ev in ('PreToolUse', 'PostToolUse', 'UserPromptSubmit'):
+        for g in hooks[ev]:
+            for h in g['hooks']:
+                if 'coord hook ' in h['command']:
+                    kind = 'ask' if g.get('matcher') == 'AskUserQuestion' else 'tool'
+                    print(f"{harness}\t{ev}\t{kind}\t{h['command']}")
+PY
+[[ "$(wc -l <"$WORK/commands")" -eq 7 ]] || fail "expected 7 coord commands, got: $(cat "$WORK/commands")"
+while IFS=$'\t' read -r _ event _ command; do
+    : >"$WORK/stub.log"
+    out="$(echo '{"probe":1}' | COORD_HOOKS_OFF=1 PATH="$WORK/stub:$PATH" sh -c "$command")" \
+        || fail "kill switch exits non-zero: $command"
+    [[ -z "$out" && ! -s "$WORK/stub.log" ]] || fail "COORD_HOOKS_OFF=1 still ran coord: $command"
+    echo '{"probe":1}' | env -u COORD_HOOKS_OFF PATH="$WORK/stub:$PATH" sh -c "$command"
+    [[ "$(cat "$WORK/stub.log")" == "hook $event"$'\n''{"probe":1}' ]] \
+        || fail "$command didn't pass the event and payload: $(cat "$WORK/stub.log")"
+done <"$WORK/commands"
+
+# --- mise pin, credentials, coord config, host gating -----------------------------
+grep -qF "credential_command = 'gh auth token --hostname \"\$MISE_CREDENTIAL_HOST\"'" "$HERE/dot_config/mise/config.toml" \
+    || fail "mise credential_command must pass MISE_CREDENTIAL_HOST to gh"
+grep -q 'github:jkp/coord' "$HERE/dot_config/mise/config.toml" && fail "coord is pinned for every machine (CI can't read the private repo)"
+grep -qx '"github:jkp/coord" = "0.1.0"' "$HERE/dot_config/mise/conf.d/coord.toml" || fail "coord not pinned at 0.1.0"
+managed() { cz --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}}" managed --include files --exclude encrypted </dev/null; }
+for machine in "darwin tkol" "linux orchestra"; do
+    # shellcheck disable=SC2086 # two words: os hostname
+    m="$(managed $machine)"
+    for f in .config/coord/config.toml .config/mise/conf.d/coord.toml; do
+        grep -qx "$f" <<<"$m" || fail "$machine doesn't get $f"
+    done
+done
+for machine in "darwin agatas-mac" "linux some-box"; do
+    # shellcheck disable=SC2086
+    if managed $machine | grep -E '^\.config/(coord/|mise/conf\.d/coord)'; then fail "$machine gets coord"; fi
+done
+cfg_tmpl="$HERE/dot_config/coord/config.toml.tmpl"
+for host in tkol orchestra; do
+    cz --override-data "{\"chezmoi\":{\"hostname\":\"$host\"}}" execute-template <"$cfg_tmpl" >"$WORK/coord-$host.toml"
+done
+python3 - "$WORK" <<'PY'
+import pathlib, sys, tomllib
+w = pathlib.Path(sys.argv[1])
+for host, beads in (('tkol', '~/Work/personal/coord-beads'), ('orchestra', '~/Development/coord-beads')):
+    d = tomllib.loads((w / f'coord-{host}.toml').read_text())
+    # Only keys coord 0.1.0 knows: an unknown key fails its whole config. No [lease]: admission off.
+    assert d == {'registry': {'beads_dir': beads}}, (host, d)
+PY
+
+# --- Codex trust, as Codex itself sees the rendered files (needs codex + node) ----
+if command -v codex >/dev/null && command -v node >/dev/null; then
+    mkdir -p "$DEST/.codex" "$WORK/proj"
+    cp "$FIX/codex-hooks.json" "$DEST/.codex/hooks.json"
+    cp "$WORK/x-live.toml" "$codex_toml"
+    hooks_list() { CODEX_HOME="$DEST/.codex" node "$HERE/tests/codex-hooks-list.mjs" "$WORK/proj"; }
+    trusted() { # every coord hook listed and trusted; foreign hooks.json keys unchanged
+        python3 -c '
+import json, sys
+hooks = json.load(sys.stdin)
+coord = [h for h in hooks if "coord hook " in h["command"]]
+assert len(coord) == 3, coord
+bad = [(h["key"], h["trustStatus"], h["currentHash"]) for h in coord if h["trustStatus"] != "trusted"]
+assert not bad, bad
+foreign = sorted(h["key"].rsplit("/", 1)[1] for h in hooks if "coord hook " not in h["command"])
+assert foreign == sys.argv[1].split(), foreign
+' "$1"
+    }
+    hooks_list | trusted "hooks.json:pre_tool_use:0:0 hooks.json:user_prompt_submit:0:0" \
+        || fail "Codex doesn't trust the rendered coord hooks"
+    # Another tool adding hooks to hooks.json moves its own indices, never coord's trust keys.
+    python3 - "$DEST/.codex/hooks.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d['hooks']['PreToolUse'].insert(0, {'hooks': [{'type': 'command', 'command': 'echo newer', 'timeout': 10}]})
+json.dump(d, open(sys.argv[1], 'w'))
+PY
+    hooks_list | trusted "hooks.json:pre_tool_use:0:0 hooks.json:pre_tool_use:1:0 hooks.json:user_prompt_submit:0:0" \
+        || fail "coord trust broke when hooks.json changed"
+else
+    echo "SKIP: Codex trust check (needs codex and node)"
+fi
+
+# --- e2e: a real coord, through the rendered command strings (needs COORD_BIN) ----
+if [[ -n "${COORD_BIN:-}" ]]; then
+    mkdir -p "$WORK/bin" "$WORK/state"
+    ln -sf "$COORD_BIN" "$WORK/bin/coord"
+    printf '[registry]\nbeads_dir = "%s/no-such-beads"\n' "$WORK" >"$WORK/coord.toml"
+    run() { # run <claude|codex> <event> <tool|ask> <payload> [env...]: the rendered command, as the harness runs it
+        local cmd
+        cmd="$(awk -F'\t' -v h="$1" -v e="$2" -v k="$3" '$1 == h && $2 == e && $3 == k { print $4 }' "$WORK/commands")"
+        [[ -n "$cmd" ]] || fail "no rendered $1 $2 $3 command"
+        local payload="$4"
+        shift 4
+        env -i HOME="$WORK" PATH="$WORK/bin:/usr/bin:/bin" COORD_CONFIG="$WORK/coord.toml" \
+            COORD_STATE_DIR="$WORK/state" "$@" sh -c "$cmd" <"$payload"
+    }
+    # Claude delegate from a T3 thread with the registry unreachable: fail closed, with a reason.
+    delegate="$FIX/claude-pre-delegate.json"
+    out="$(run claude PreToolUse tool "$delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator)"
+    python3 -c 'import json,sys; o=json.loads(sys.argv[1])["hookSpecificOutput"]; assert o["permissionDecision"]=="deny" and o["permissionDecisionReason"], o' "$out" \
+        || fail "Claude delegate didn't fail closed through the rendered hook: $out"
+    # Plain Claude Code outside T3: no thread id, so coord stays silent.
+    out="$(run claude PreToolUse tool "$delegate")"
+    [[ -z "$out" ]] || fail "coord spoke outside T3: $out"
+    # Kill switch, real binary: nothing at all.
+    out="$(run claude PreToolUse tool "$delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator COORD_HOOKS_OFF=1)"
+    [[ -z "$out" ]] || fail "COORD_HOOKS_OFF=1 didn't silence coord: $out"
+    # A question with no delegates out goes through silently.
+    out="$(run claude PreToolUse ask "$FIX/claude-ask.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)"
+    [[ -z "$out" ]] || fail "AskUserQuestion with nothing out was stopped: $out"
+    # Codex session with no `coord register` marker: denied with the fix.
+    python3 - "$FIX/codex-pre-delegate.json" "$WORK" >"$WORK/codex-pre.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d['transcript_path'] = sys.argv[2] + '/empty-transcript.jsonl'
+print(json.dumps(d))
+PY
+    : >"$WORK/empty-transcript.jsonl"
+    out="$(run codex PreToolUse tool "$WORK/codex-pre.json")"
+    grep -q 'coord register' <<<"$out" || fail "Codex delegate without a marker wasn't told to run coord register: $out"
+    echo "PASS: e2e through the rendered commands with $COORD_BIN"
+else
+    echo "SKIP: e2e with a real coord (set COORD_BIN)"
+fi
+
+echo "PASS: coord hooks render idempotently, keep foreign hooks, honour COORD_HOOKS_OFF; Codex trust matches"

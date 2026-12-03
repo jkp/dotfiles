@@ -59,3 +59,16 @@ claudeDeniedMcpServers:
   - plugin:engineering:linear
   - plugin:engineering:notion
   - plugin:engineering:slack
+
+# coord (jkp/coord): the hosts that run it, each with its registry's beads workspace
+# (network-config beads-clients.yml makes it). A host listed here gets the binary
+# (mise), ~/.config/coord/config.toml, and the Claude and Codex hook entries; an
+# apply on any other host removes those entries. COORD_HOOKS_OFF=1 in the harness's
+# environment turns the hooks off without an apply.
+coord:
+  hosts:
+    tkol: "~/Work/personal/coord-beads"
+    orchestra: "~/Development/coord-beads"
+  # Pending J-Dog (saved question 6): true makes a coord hook that crashes or times
+  # out block delegate_task and t3_thread_launch, in both Claude and Codex.
+  onFailureBlock: false

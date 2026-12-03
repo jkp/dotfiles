@@ -18,6 +18,34 @@
 {{- $_ := set $out "deniedMcpServers" $denied -}}
 {{- /* Keep transcripts ~forever; the 30-day default silently deleted past sessions. */ -}}
 {{- $_ := set $out "cleanupPeriodDays" 36500 -}}
+{{- /* coord hook entries, owned: drop every handler that runs `coord hook`, keep all
+       other hooks as they are, then add ours on a coord host (.chezmoidata.yaml: coord). */ -}}
+{{- $hooks := dict -}}
+{{- range $event, $groups := get $out "hooks" | default dict -}}
+{{-   $kept := list -}}
+{{-   range $groups -}}
+{{-     $handlers := list -}}
+{{-     range get . "hooks" | default list -}}
+{{-       if not (contains "coord hook " (get . "command" | default "" | toString)) }}{{ $handlers = append $handlers . }}{{ end -}}
+{{-     end -}}
+{{-     if eq (len $handlers) (len (get . "hooks" | default list)) }}{{ $kept = append $kept . -}}
+{{-     else if $handlers }}{{ $g := deepCopy . }}{{ $_ := set $g "hooks" $handlers }}{{ $kept = append $kept $g }}{{ end -}}
+{{-   end -}}
+{{-   if $kept }}{{ $_ := set $hooks $event $kept }}{{ end -}}
+{{- end -}}
+{{- if hasKey .coord.hosts .chezmoi.hostname -}}
+{{-   $entry := dict "type" "command" "command" (includeTemplate "coord-hook-command" "PreToolUse") "timeout" 5 -}}
+{{-   if .coord.onFailureBlock }}{{ $_ := set $entry "onFailure" "block" }}{{ end -}}
+{{-   $pre := list (dict "matcher" "mcp__t3-code__(delegate_task|t3_thread_launch)" "hooks" (list $entry)) -}}
+{{- /* Its own entry, never onFailure: a broken coord must not stop the [blocking] escalation question. */ -}}
+{{-   $pre = append $pre (dict "matcher" "AskUserQuestion" "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" "PreToolUse") "timeout" 5))) -}}
+{{-   $_ := set $hooks "PreToolUse" (concat (get $hooks "PreToolUse" | default list) $pre) -}}
+{{-   $post := dict "matcher" "mcp__t3-code__(delegate_task|t3_thread_launch)" "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" "PostToolUse") "timeout" 5)) -}}
+{{-   $_ := set $hooks "PostToolUse" (append (get $hooks "PostToolUse" | default list) $post) -}}
+{{-   $prompt := dict "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" "UserPromptSubmit") "timeout" 5)) -}}
+{{-   $_ := set $hooks "UserPromptSubmit" (append (get $hooks "UserPromptSubmit" | default list) $prompt) -}}
+{{- end -}}
+{{- if or $hooks (hasKey $out "hooks") }}{{ $_ := set $out "hooks" $hooks }}{{ end -}}
 {{- if and (trim $in) (eq (toJson $s) (toJson $out)) -}}
 {{- $in -}}
 {{- else -}}

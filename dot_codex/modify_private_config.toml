@@ -14,4 +14,45 @@
 {{-     $out = printf "%s%s\nenabled = true\n" $out $pl -}}
 {{-   end -}}
 {{- end -}}
+{{- /* coord hook entries and their trust, in one owned block (.chezmoidata.yaml: coord),
+       replaced in place so text Codex writes around it survives. They live here, not in
+       hooks.json, because Codex keys trust by file and position: other tools reordering
+       hooks.json can't move coord's keys, and coord's can't move theirs. */ -}}
+{{- $begin := "# >>> coord hooks: managed by chezmoi (dot_codex/modify_private_config.toml)" -}}
+{{- $end := "# <<< coord hooks" -}}
+{{- $re := printf "(?s)%s\n.*?%s\n" (regexQuoteMeta $begin) (regexQuoteMeta $end) -}}
+{{- if contains "coord hook " (regexReplaceAll $re $out "") -}}
+{{-   fail "~/.codex/config.toml has coord hook entries outside the managed block (its markers were edited away): delete them and apply again" -}}
+{{- end -}}
+{{- $block := "" -}}
+{{- if hasKey .coord.hosts .chezmoi.hostname -}}
+{{-   $matcher := "mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)" -}}
+{{-   $state := "" -}}
+{{-   $block = printf "%s\n" $begin -}}
+{{-   range list (list "PreToolUse" "pre_tool_use" $matcher) (list "PostToolUse" "post_tool_use" $matcher) (list "UserPromptSubmit" "user_prompt_submit" "") -}}
+{{-     $event := index . 0 }}{{ $label := index . 1 }}{{ $m := index . 2 -}}
+{{-     $h := dict "type" "command" "command" (includeTemplate "coord-hook-command" $event) "timeout" 5 "async" false -}}
+{{-     if and $.coord.onFailureBlock (eq $event "PreToolUse") }}{{ $_ := set $h "onFailure" "block" }}{{ end -}}
+{{-     $block = printf "%s[[hooks.%s]]\n" $block $event -}}
+{{-     if $m }}{{ $block = printf "%smatcher = %q\n" $block $m }}{{ end -}}
+{{-     $block = printf "%s\n[[hooks.%s.hooks]]\ntype = \"command\"\ncommand = '%s'\ntimeout = 5\n" $block $event $h.command -}}
+{{-     if hasKey $h "onFailure" }}{{ $block = printf "%sonFailure = \"block\"\n" $block }}{{ end -}}
+{{-     $block = printf "%s\n" $block -}}
+{{- /* Codex's trust hash (codex-rs hooks discovery hook_hash): sha256 of the sorted, compact
+           JSON of event, matcher and handler. Go's JSON escapes <>&, which serde's doesn't. */ -}}
+{{-     $id := dict "event_name" $label "hooks" (list $h) -}}
+{{-     if $m }}{{ $_ := set $id "matcher" $m }}{{ end -}}
+{{-     if regexMatch "[<>&']" (toJson $id | replace "\\u003c" "<" | replace "\\u003e" ">" | replace "\\u0026" "&") -}}
+{{-       fail "coord hook command or matcher has a character the Codex hash or TOML literal can't carry (< > & ')" -}}
+{{-     end -}}
+{{-     $state = printf "%s[hooks.state.%q]\ntrusted_hash = \"sha256:%s\"\n\n" $state (printf "%s/.codex/config.toml:%s:0:0" $.chezmoi.destDir $label) (sha256sum (toJson $id)) -}}
+{{-   end -}}
+{{-   $block = printf "%s%s%s\n" $block $state $end -}}
+{{- end -}}
+{{- if regexMatch $re $out -}}
+{{-   $out = regexReplaceAllLiteral $re $out $block -}}
+{{- else if $block -}}
+{{-   if $out }}{{ $out = printf "%s\n\n" (trimSuffix "\n" $out) }}{{ end -}}
+{{-   $out = printf "%s%s" $out $block -}}
+{{- end -}}
 {{- $out -}}
