@@ -44,8 +44,7 @@ ask through the question tool, since prose doesn't park the thread.
 Codex has no question tool: there, end the turn with the question as
 its last words, and Jamie answers in the thread.
 The one early question: after about 30 minutes of coord denials
-because something is down (not a 429, which only means the host is
-full), ask him.
+because the registry is down, ask him.
 
 ## 2. The initiative record
 
