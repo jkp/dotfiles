@@ -75,14 +75,22 @@ used as the record until its handoff is recoverable elsewhere.
 
 ## 3. coord
 
-Hooks on delegates and launches check the parent and refuse
-duplicate incident or side keys. Don't re-check either.
+Hooks deny a delegated child's delegates and launches, and refuse a
+launch whose `incident:` or `sidequest:` key another thread owns. Don't
+re-check either. Beads holds work items (one bead per key, assignee =
+owning thread); lineage is T3's.
 
-- In Codex, run `coord register` before your first delegate or launch.
+- Claim your main initiative with
+  `coord register --initiative <key> --what "<one line>"`. In Codex,
+  run `coord register` before your first delegate or launch.
+- When a key's outcome is done, `coord close <kind>:<key>` (or
+  `coord close --initiative <key>`) frees it.
 - A denial is an instruction: do what its reason says, such as
   `t3_thread_send` to the coordinator or owner it names. Never retry
-  around it. After an outage denial, retry after a minute.
-- `coord status` shows your initiative, members and bypass.
+  around it. After an outage denial, retry after a minute. A message from coord
+  that a claim failed or that your launch duplicates a key is a denial
+  too: act on it.
+- `coord status` shows your thread, the keys you own and bypass.
   `coord bypass on --for <duration>` only on Jamie's answer to an
   escalation or a mandate that grants it.
 - coord guards cooperative agents against mistakes; it is not a
@@ -94,7 +102,8 @@ Lineage follows who accepts the work, not who noticed it:
 
 - **Child** (`delegate_task`): bounded work whose result you accept.
 - **Sibling** (`t3_thread_launch` titled `incident:<key> …` or
-  `side:<key> …`): its own outcome, shared like an incident, outlives
+  `sidequest:<key> …`, no space after the colon; other titles aren't
+  checked): its own outcome, shared like an incident, outlives
   you, or watches PRs. Launch one only when the work can't wait and
   isn't yours to accept.
 - **Finding** (`coord finding add --key <key> "<title>"`): discovered
