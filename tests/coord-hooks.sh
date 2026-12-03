@@ -250,6 +250,13 @@ cmp -s "$WORK/x-mine.toml" "$WORK/x-mine-out.toml" || fail "re-render changed Ja
 render off "$codex" <"$WORK/x-mine.toml" >"$WORK/x-mine-off.toml"
 grep -q '^# my own hook$' "$WORK/x-mine-off.toml" && grep -q 'echo mine too' "$WORK/x-mine-off.toml" \
     || fail "host off deleted Jamie's inline hook or comment"
+# An unlisted host with Jamie's own inline hooks: their trust takes coord's keys, and isn't coord's to delete.
+{ cat "$FIX/codex-config.toml" "$WORK/mine.toml"
+  printf '\n[hooks.state."%s:pre_tool_use:0:0"]\ntrusted_hash = "sha256:cccc"\n' "$codex_toml"
+  printf '\n[hooks.state."%s:post_tool_use:0:0"]\ntrusted_hash = "sha256:dddd"\n' "$codex_toml"; } >"$WORK/x-unlisted.toml"
+render off "$codex" <"$WORK/x-unlisted.toml" >"$WORK/x-unlisted-out.toml"
+cmp -s "$WORK/x-unlisted.toml" "$WORK/x-unlisted-out.toml" \
+    || fail "host off deleted Jamie's own trust at coord's keys: $(diff "$WORK/x-unlisted.toml" "$WORK/x-unlisted-out.toml")"
 if render on "$codex" <"$WORK/x-before.toml" >/dev/null 2>"$WORK/x-before.err"; then
     fail "a foreign inline hook before coord's block would silently take coord's trust key"
 fi
