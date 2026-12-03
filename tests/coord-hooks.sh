@@ -407,7 +407,7 @@ misses codex "$WORK/prompt.json"
 grep -qF "credential_command = 'gh auth token --hostname \"\$MISE_CREDENTIAL_HOST\"'" "$HERE/dot_config/mise/config.toml" \
     || fail "mise credential_command must pass MISE_CREDENTIAL_HOST to gh"
 grep -q 'github:jkp/coord' "$HERE/dot_config/mise/config.toml" && fail "coord is pinned for every machine (CI can't read the private repo)"
-grep -qx '"github:jkp/coord" = "0.1.0"' "$HERE/dot_config/mise/conf.d/coord.toml" || fail "coord not pinned at 0.1.0"
+grep -qx '"github:jkp/coord" = "0.2.0"' "$HERE/dot_config/mise/conf.d/coord.toml" || fail "coord not pinned at 0.2.0"
 managed() { cz --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}}" managed --include files --exclude encrypted </dev/null; }
 for machine in "darwin tkol" "linux orchestra"; do
     # shellcheck disable=SC2086 # two words: os hostname
@@ -429,7 +429,7 @@ import pathlib, sys, tomllib
 w = pathlib.Path(sys.argv[1])
 for host, beads in (('tkol', '~/Work/personal/coord-beads'), ('orchestra', '~/Development/coord-beads')):
     d = tomllib.loads((w / f'coord-{host}.toml').read_text())
-    # Only keys coord 0.1.0 knows: an unknown key fails its whole config. No [lease]: admission off.
+    # Only keys coord 0.2.0 knows: an unknown key fails its whole config. No [lease]: admission off.
     assert d == {'registry': {'beads_dir': beads}}, (host, d)
 PY
 
@@ -505,44 +505,32 @@ if [[ -n "${COORD_BIN:-}" ]]; then
         env -i HOME="$WORK" PATH="$WORK/bin:/usr/bin:/bin" COORD_CONFIG="$WORK/coord.toml" \
             COORD_STATE_DIR="$WORK/state" "$@" sh -c "$cmd" <"$payload"
     }
-    # Claude delegate from a T3 thread with the registry unreachable: fail closed, with a reason.
+    # Claude delegate from a top-level T3 thread: v0.2 never touches the registry on delegate, so it passes silently.
     delegate="$FIX/claude-pre-delegate.json"
     out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator)"
+    [[ -z "$out" ]] || fail "top-level Claude delegate spoke: $out"
+    # Claude delegate from a delegated child: denied from its T3 id alone, with a reason.
+    out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child)"
     python3 -c 'import json,sys; o=json.loads(sys.argv[1])["hookSpecificOutput"]; assert o["permissionDecision"]=="deny" and o["permissionDecisionReason"], o' "$out" \
-        || fail "Claude delegate didn't fail closed through the rendered hook: $out"
+        || fail "Claude delegated child wasn't denied through the rendered hook: $out"
     # Plain Claude Code outside T3: no thread id, so coord stays silent.
     out="$(run claude PreToolUse "$delegate")"
     [[ -z "$out" ]] || fail "coord spoke outside T3: $out"
-    # Kill switch, real binary: nothing at all.
-    out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator COORD_HOOKS_OFF=1)"
+    # Kill switch, real binary: silences the child deny.
+    out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child COORD_HOOKS_OFF=1)"
     [[ -z "$out" ]] || fail "COORD_HOOKS_OFF=1 didn't silence coord: $out"
     mkdir -p "$WORK/.config/coord" && touch "$WORK/.config/coord/hooks-off"
-    out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator)"
+    out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child)"
     [[ -z "$out" ]] || fail "~/.config/coord/hooks-off didn't silence coord: $out"
     rm "$WORK/.config/coord/hooks-off"
-    # Codex session with no `coord register` marker: denied with the fix.
-    python3 - "$FIX/codex-pre-delegate.json" "$WORK" >"$WORK/codex-pre.json" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1]))
-d['transcript_path'] = sys.argv[2] + '/empty-transcript.jsonl'
-print(json.dumps(d))
-PY
-    : >"$WORK/empty-transcript.jsonl"
-    out="$(run codex PreToolUse "$WORK/codex-pre.json")"
-    grep -q 'coord register' <<<"$out" || fail "Codex delegate without a marker wasn't told to run coord register: $out"
-    # A delegate result with the registry down: coord fails open (exit 0, nothing blocked) and tells the
-    # coordinator the child isn't bound yet.
+    # Codex session with no `coord register` session record: denied with the fix.
+    out="$(run codex PreToolUse "$FIX/codex-pre-delegate.json")"
+    grep -q 'coord register' <<<"$out" || fail "Codex delegate without coord register wasn't told to run coord register: $out"
+    # PostToolUse on delegate_task is a silent no-op in v0.2 (children aren't stored in beads).
     out="$(run claude PostToolUse "$FIX/claude-post-delegate.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
         || fail "Claude delegate result made coord exit non-zero"
-    python3 -c 'import json,sys; o=json.loads(sys.argv[1]); h=o["hookSpecificOutput"]; assert "decision" not in o and "permissionDecision" not in h and "bound as your child" in h["additionalContext"], o' "$out" \
-        || fail "Claude delegate result with the registry down didn't fail open with a warning: $out"
-    python3 - "$FIX/codex-post-delegate.json" "$WORK" >"$WORK/codex-post.json" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1]))
-d['transcript_path'] = sys.argv[2] + '/empty-transcript.jsonl'
-print(json.dumps(d))
-PY
-    out="$(run codex PostToolUse "$WORK/codex-post.json")" || fail "Codex delegate result made coord exit non-zero"
+    [[ -z "$out" ]] || fail "Claude delegate result printed: $out"
+    out="$(run codex PostToolUse "$FIX/codex-post-delegate.json")" || fail "Codex delegate result made coord exit non-zero"
     [[ -z "$out" ]] || fail "Codex delegate result printed: $out"
     echo "PASS: e2e through the rendered commands with $COORD_BIN"
 else
