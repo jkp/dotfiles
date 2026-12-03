@@ -40,6 +40,8 @@ the questions one by one, self-contained and recommendation first,
 critical path first, closing each as he answers. The same goes for a
 production trial, a draft to approve, or an outcome to acknowledge:
 ask through the question tool, since prose doesn't park the thread.
+Codex has no question tool: there, end the turn with the question as
+its last words, and Jamie answers in the thread.
 The one early question: after about 30 minutes of coord denials
 because something is down (not a 429, which only means the host is
 full), escalate with a question that starts with `[blocking]`.
@@ -232,8 +234,8 @@ question to Jamie. Edit the skill only on his approval.
 
 Update the record with the evidence, anything unmet and the handoff,
 and record every launch in the delegation log before closing.
-When Jamie must acknowledge, ask through the question tool and settle
-only after he does. Otherwise report completion and let it settle
+When Jamie must acknowledge, ask through the question tool (in Codex,
+end the turn with the question) and settle only after he does. Otherwise report completion and let it settle
 automatically. Never settle explicitly while an input request is
 pending; that bypasses T3's protection.
 
