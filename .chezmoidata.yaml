@@ -70,6 +70,7 @@ coord:
   hosts:
     tkol: "~/Work/personal/coord-beads"
     orchestra: "~/Development/coord-beads"
-  # Pending J-Dog (saved question 6): true makes a coord hook that crashes or times
-  # out block delegate_task and t3_thread_launch, in both Claude and Codex.
-  onFailureBlock: false
+  # J-Dog 12/3: fail loudly. A coord hook that crashes or times out blocks
+  # delegate_task and t3_thread_launch, in both Claude and Codex. Off switch:
+  # touch ~/.config/coord/hooks-off (no apply or restart).
+  onFailureBlock: true
