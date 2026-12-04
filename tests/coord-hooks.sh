@@ -52,13 +52,18 @@ base = json.load(open(sys.argv[1]))
 d = copy.deepcopy(base)
 d['hooks']['PostToolUse'] = [
     {'matcher': 'old', 'hooks': [{'type': 'command', 'command': 'coord hook PostToolUse', 'timeout': 9}]},
-    {'matcher': 'old-shim', 'hooks': [{'type': 'command', 'command': 'c="$HOME/.local/share/mise/shims/coord"; exec "$c" hook PostToolUse', 'timeout': 9}]},
+    {'matcher': 'old-shim', 'hooks': [{'type': 'command', 'command': 'c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook PostToolUse', 'timeout': 9}]},
 ]
 d['hooks']['UserPromptSubmit'][0]['hooks'].append({'type': 'command', 'command': 'coord hook UserPromptSubmit'})
 json.dump(d, open(sys.argv[2], 'w'))
-# A foreign hook that mentions mise/shims/coord without running `hook` must never be stripped.
+# Foreign hooks that mention mise/shims/coord (even with the word "hook") without running coord's managed hook command must survive.
 f = copy.deepcopy(base)
-f['hooks']['SessionStart'] = [{'hooks': [{'type': 'command', 'command': '$HOME/.local/share/mise/shims/coord --version', 'timeout': 5}]}]
+f['hooks']['SessionStart'] = [
+    {'hooks': [
+        {'type': 'command', 'command': '$HOME/.local/share/mise/shims/coord --version', 'timeout': 5},
+        {'type': 'command', 'command': '"$HOME/.local/share/mise/shims/coord" --version && echo "local hook check complete"', 'timeout': 5},
+    ]},
+]
 json.dump(f, open(sys.argv[3], 'w'))
 PY
 render on "$claude" <"$WORK/c-stale-in.json" >"$WORK/c-stale.json"
@@ -82,7 +87,8 @@ want = {
     'PreToolUse': [(PRE, 'PreToolUse')],
     'PostToolUse': [(POST, 'PostToolUse')],
 }
-is_coord = lambda cmd: 'coord hook ' in cmd or ('mise/shims/coord' in cmd and ' hook ' in cmd)
+SHIM_CMD = 'c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook '
+is_coord = lambda cmd: 'coord hook ' in cmd or SHIM_CMD in cmd
 want_cmd = lambda ev: f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook {ev}'
 def coord_groups(d):
     out = {}
@@ -125,10 +131,14 @@ assert 'hooks' not in load('c-off-empty.json')
 stale = load('c-stale.json')
 ups = [g for g in stale['hooks']['UserPromptSubmit'] if any('muxy' in h['command'] for h in g['hooks'])]
 assert len(ups) == 1 and len(ups[0]['hooks']) == 1, ups
-# A foreign hook invoking `$HOME/.local/share/mise/shims/coord --version` (not `hook`) survives both on and off.
+# Foreign hooks mentioning mise/shims/coord (even alongside "local hook check complete") survive both on and off.
+want_ss = [{'hooks': [
+    {'type': 'command', 'command': '$HOME/.local/share/mise/shims/coord --version', 'timeout': 5},
+    {'type': 'command', 'command': '"$HOME/.local/share/mise/shims/coord" --version && echo "local hook check complete"', 'timeout': 5},
+]}]
 for name in ('c-foreign-shim-on.json', 'c-foreign-shim-off.json'):
     ss = load(name)['hooks'].get('SessionStart', [])
-    assert ss == [{'hooks': [{'type': 'command', 'command': '$HOME/.local/share/mise/shims/coord --version', 'timeout': 5}]}], (name, ss)
+    assert ss == want_ss, (name, ss)
 PY
 
 # --- Codex config.toml --------------------------------------------------------
@@ -159,12 +169,56 @@ render on "$codex" <"$WORK/x-comment-in.toml" >"$WORK/x-comment-on.toml"
 render off "$codex" <"$WORK/x-comment-on.toml" >"$WORK/x-comment-off.toml"
 cmp -s "$WORK/x-comment-in.toml" "$WORK/x-comment-off.toml" \
     || fail "Codex comment mentioning mise/shims/coord didn't round-trip cleanly: $(diff "$WORK/x-comment-in.toml" "$WORK/x-comment-off.toml")"
-# A coord entry outside the managed block (markers lost) fails the apply rather than duplicating trust keys.
+# Foreign hooks mentioning mise/shims/coord + "hook" (single-quoted right after coord's block, and double-quoted elsewhere)
+# must NOT be absorbed into coord's block or rejected as stray coord hooks, on both host-on and host-off.
+python3 - "$WORK/x-live.toml" "$codex_toml" "$WORK/x-foreign-shim-in.toml" <<'PY'
+import pathlib, re, sys
+src, cfg = pathlib.Path(sys.argv[1]).read_text(), sys.argv[2]
+trust = re.findall(r'\n(\[hooks\.state\."' + re.escape(cfg) + r':[a-z_]+:0:0"\]\ntrusted_hash = "[^"]*"\n)', src)
+assert len(trust) == 2, trust
+for t in trust:
+    src = src.replace('\n' + t, '', 1)
+src = src.replace('[hooks.state]\n\n', '[hooks.state]\n\n' + '\n'.join(trust) + '\n', 1)
+foreign_hooks = (
+    '\n[[hooks.PreToolUse]]\nmatcher = "Bash"\n\n[[hooks.PreToolUse.hooks]]\ntype = "command"\n'
+    'command = \'"$HOME/.local/share/mise/shims/coord" --version && echo "local hook check complete"\'\n'
+    'timeout = 5\n\n'
+    '[[hooks.UserPromptSubmit]]\n\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\n'
+    'command = "\\"$HOME/.local/share/mise/shims/coord\\" --version && echo \\"local hook check complete\\""\n'
+    'timeout = 5\n'
+)
+pathlib.Path(sys.argv[3]).write_text(src + foreign_hooks)
+PY
+render on "$codex" <"$WORK/x-foreign-shim-in.toml" >"$WORK/x-foreign-shim-on.toml"
+cmp -s "$WORK/x-foreign-shim-in.toml" "$WORK/x-foreign-shim-on.toml" \
+    || fail "Codex foreign shim+hook command wasn't preserved on host-on: $(diff "$WORK/x-foreign-shim-in.toml" "$WORK/x-foreign-shim-on.toml")"
+render off "$codex" <"$WORK/x-foreign-shim-on.toml" >"$WORK/x-foreign-shim-off.toml"
+python3 - "$WORK/x-foreign-shim-off.toml" <<'PY'
+import pathlib, sys, tomllib
+d = tomllib.loads(pathlib.Path(sys.argv[1]).read_text())
+want = '"$HOME/.local/share/mise/shims/coord" --version && echo "local hook check complete"'
+assert d['hooks']['PreToolUse'][0]['hooks'][0]['command'] == want, d['hooks']
+assert d['hooks']['UserPromptSubmit'][0]['hooks'][0]['command'] == want, d['hooks']
+PY
+# A coord entry outside the managed block (markers lost, or multiline TOML strings '''...''' / """...""")
+# fails the apply on both host-on and host-off rather than duplicating or leaking trust keys.
 sed '/^# >>> coord hooks/d' "$WORK/x-live.toml" >"$WORK/x-lost.toml"
 if render on "$codex" <"$WORK/x-lost.toml" >/dev/null 2>"$WORK/x-lost.err"; then
     fail "Codex modify accepted coord entries outside its block"
 fi
 grep -q 'outside the managed block' "$WORK/x-lost.err" || fail "unclear error for lost markers: $(cat "$WORK/x-lost.err")"
+for ml in "single '''" 'double """'; do
+    read -r label q <<<"$ml"
+    { cat "$FIX/codex-config.toml"
+      printf '\n[[hooks.UserPromptSubmit]]\n\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = %s\nexec coord hook UserPromptSubmit\n%s\ntimeout = 5\n' "$q" "$q"; } >"$WORK/x-ml-$label.toml"
+    for mode in on off; do
+        if render "$mode" "$codex" <"$WORK/x-ml-$label.toml" >/dev/null 2>"$WORK/x-ml-$label-$mode.err"; then
+            fail "Codex modify ($mode) accepted stray multiline $label-quoted coord hook"
+        fi
+        grep -q 'outside the managed block' "$WORK/x-ml-$label-$mode.err" \
+            || fail "unclear error for stray multiline $label-quoted hook ($mode): $(cat "$WORK/x-ml-$label-$mode.err")"
+    done
+done
 # A host that applied the first wiring (codex-config-v1.toml: release matchers, a UserPromptSubmit group
 # and its trust table) gets exactly what a fresh apply gives, and host off still gives back the original.
 sed "s|/Users/me/.codex/config.toml|$codex_toml|" "$FIX/codex-config-v1.toml" >"$WORK/x-v1-in.toml"
@@ -408,7 +462,8 @@ import json, sys, tomllib
 c = json.load(open(sys.argv[1]))['hooks']
 x = tomllib.load(open(sys.argv[2], 'rb'))['hooks']
 a = json.load(open(sys.argv[3]))['coord']
-is_coord = lambda cmd: 'coord hook ' in cmd or ('mise/shims/coord' in cmd and ' hook ' in cmd)
+SHIM_CMD = 'c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook '
+is_coord = lambda cmd: 'coord hook ' in cmd or SHIM_CMD in cmd
 for harness, hooks in (('claude', c), ('codex', x), ('antigravity', a)):
     for ev in ('PreToolUse', 'PostToolUse'):
         for g in hooks[ev]:
@@ -465,7 +520,8 @@ harness = sys.argv[4]
 p = json.load(open(sys.argv[5]))
 event = p.get('hook_event_name') or p.get('hookEventName')
 tool = sys.argv[6] if len(sys.argv) > 6 else (p.get('tool_name') or (p.get('toolCall') or {}).get('name', ''))
-is_coord = lambda cmd: 'coord hook ' in cmd or ('mise/shims/coord' in cmd and ' hook ' in cmd)
+SHIM_CMD = 'c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook '
+is_coord = lambda cmd: 'coord hook ' in cmd or SHIM_CMD in cmd
 for g in {'claude': c, 'codex': x, 'antigravity': a}[harness].get(event, []):
     m = g.get('matcher')
     for h in g['hooks']:
@@ -601,7 +657,8 @@ if command -v codex >/dev/null && command -v node >/dev/null; then
         python3 -c '
 import json, sys
 hooks = json.load(sys.stdin)
-is_coord = lambda cmd: "coord hook " in cmd or ("mise/shims/coord" in cmd and " hook " in cmd)
+shim_cmd = "c=\"$HOME/.local/share/mise/shims/coord\"; [ -x \"$c\" ] || c=coord; exec \"$c\" hook "
+is_coord = lambda cmd: "coord hook " in cmd or shim_cmd in cmd
 coord = [h for h in hooks if is_coord(h["command"])]
 assert len(coord) == 2, coord
 bad = [(h["key"], h["trustStatus"], h["currentHash"]) for h in coord if h["trustStatus"] != "trusted"]

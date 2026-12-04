@@ -129,8 +129,10 @@ installed on a host, follow them as skill discipline).
   registering a different key while another is open is refused until
   the existing key is closed, which frees the slot in the CLI).
   `coord register --sub` requires `main:<initiative>` to be open and
-  refuses user-created or already-registered threads (unless `--force`
-  is passed on Jamie's explicit call).
+  refuses user-created or already-registered threads (`--force` only
+  bypasses the user-created-thread check on Jamie's explicit call; a
+  thread that already owns a different open key is still refused until
+  that open key is closed).
 - **Inspect:** `coord show <initiative>` shows the main initiative's
   owner and any open `sub:` streams under it; `coord status` shows your
   thread, the keys you own, bypass, and hooks state.

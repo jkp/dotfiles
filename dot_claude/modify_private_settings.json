@@ -20,6 +20,7 @@
 {{- $_ := set $out "cleanupPeriodDays" 36500 -}}
 {{- /* coord hook entries, owned: drop every handler that runs `coord hook`, keep all
        other hooks as they are, then add ours on a coord host (.chezmoidata.yaml: coord). */ -}}
+{{- $shimCmd := "c=\"$HOME/.local/share/mise/shims/coord\"; [ -x \"$c\" ] || c=coord; exec \"$c\" hook " -}}
 {{- $hooks := dict -}}
 {{- range $event, $groups := get $out "hooks" | default dict -}}
 {{-   $kept := list -}}
@@ -27,7 +28,7 @@
 {{-     $handlers := list -}}
 {{-     range get . "hooks" | default list -}}
 {{-       $cmd := get . "command" | default "" | toString -}}
-{{-       if not (or (contains "coord hook " $cmd) (and (contains "mise/shims/coord" $cmd) (contains " hook " $cmd))) }}{{ $handlers = append $handlers . }}{{ end -}}
+{{-       if not (or (contains "coord hook " $cmd) (contains $shimCmd $cmd)) }}{{ $handlers = append $handlers . }}{{ end -}}
 {{-     end -}}
 {{-     if eq (len $handlers) (len (get . "hooks" | default list)) }}{{ $kept = append $kept . -}}
 {{-     else if $handlers }}{{ $g := deepCopy . }}{{ $_ := set $g "hooks" $handlers }}{{ $kept = append $kept $g }}{{ end -}}

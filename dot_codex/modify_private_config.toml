@@ -28,11 +28,15 @@
 {{- $kv := "[A-Za-z_]+ = [^\n]*\n" -}}
 {{- /* UserPromptSubmit: the first wiring had one, so applying over it still finds (and drops) it. */ -}}
 {{- $ev := "(?:PreToolUse|PostToolUse|UserPromptSubmit)" -}}
-{{- $cmdPat := "(?:coord hook |mise/shims/coord[^'\n]* hook )" -}}
+{{- $shimCmd := "c=\"$HOME/.local/share/mise/shims/coord\"; [ -x \"$c\" ] || c=coord; exec \"$c\" hook " -}}
+{{- $cmdPat := printf "(?:coord hook |%s)" (regexQuoteMeta $shimCmd) -}}
 {{- $group := printf "\\[\\[hooks\\.%s\\]\\]\n(?:%s)*\n?\\[\\[hooks\\.%s\\.hooks\\]\\]\n(?:%s)*?command = '[^'\n]*%s[^'\n]*'\n(?:%s)*" $ev $kv $ev $kv $cmdPat $kv -}}
 {{- $cur := regexFind (printf "%s\n(?:\n?%s)*" (regexQuoteMeta $begin) $group) $out -}}
-{{- if regexMatch "(?m)^[ \t]*command[ \t]*=[ \t]*(?:'[^'\n]*(?:coord hook |mise/shims/coord[^'\n]* hook )|\"(?:[^\"\\\\\n]|\\\\.)*(?:coord hook |mise/shims/coord(?:[^\"\\\\\n]|\\\\.)* hook ))" (replace $cur "" $out) -}}
-{{-   fail "~/.codex/config.toml has coord hook entries outside the managed block (its marker comment was edited away or moved): delete them and apply again" -}}
+{{- range regexFindAll "(?m)^[ \t]*command[ \t]*=[ \t]*(?:'''(?s:.*?)'''|\"\"\"(?s:(?:\\\\.|[^\\\\])*?)\"\"\"|'[^'\n]*'|\"(?:\\\\.|[^\"\\\\\n])*\")" (replace $cur "" $out) -1 -}}
+{{-   $norm := replace "\\\"" "\"" . -}}
+{{-   if or (contains "coord hook " .) (contains $shimCmd .) (contains $shimCmd $norm) -}}
+{{-     fail "~/.codex/config.toml has coord hook entries outside the managed block (its marker comment was edited away or moved): delete them and apply again" -}}
+{{-   end -}}
 {{- end -}}
 {{- $on := hasKey .coord.hosts .chezmoi.hostname -}}
 {{- $sections := list -}}
