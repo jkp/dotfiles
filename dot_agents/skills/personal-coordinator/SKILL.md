@@ -14,10 +14,10 @@ Read any existing initiative record before stating its mandate in
 your first reply; establish a new mandate only for a new outcome.
 
 - the outcome and its done condition, in one sentence
-- your authority: what you may merge, spend, or decide without
-  asking. When it includes merging, load the `jamie-merge-gate`
-  skill now, before delegating: its charter governs every PR this
-  coordinator produces.
+- your authority: merge authority under `jamie-merge-gate` is on by
+  default — load `jamie-merge-gate` now, before delegating, unless
+  Jamie explicitly says not to merge. State any spend, deploy, or
+  other decision limits alongside it.
 - the WIP ceiling: how many delegates may run at once
 - the stop condition: when you report back instead of continuing
 - the model policy: default delegates and gate reviewers to Opus.

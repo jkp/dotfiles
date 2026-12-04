@@ -30,8 +30,9 @@ requirements.
 
 ## Coordinator setup
 
-When Jamie starts a coordinating thread, paste (or point the agent at)
-this charter clause. This clause, plus this skill, is the whole setup:
+Any coordinator thread Jamie starts holds merge authority under this
+skill by default, unless Jamie explicitly says it does not. This
+charter governs every PR the coordinator produces:
 
 > Merge authority: you hold it for PRs this coordinator creates.
 > Apply the jamie-merge-gate skill to every such PR when it reaches
