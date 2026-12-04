@@ -72,5 +72,5 @@ coord:
     orchestra: "~/Development/coord-beads"
   # J-Dog 12/3: fail loudly. A coord hook that crashes or times out blocks
   # delegate_task and t3_thread_launch, in both Claude and Codex. Off switch:
-  # touch ~/.config/coord/hooks-off (no apply or restart).
+  # `coord disable` / `coord enable` (no apply or restart).
   onFailureBlock: true
