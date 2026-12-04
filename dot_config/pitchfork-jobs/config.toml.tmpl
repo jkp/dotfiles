@@ -51,8 +51,7 @@ cron = "0 0 6 * * Sun"
 {{- end }}
 {{- if has "backup-exclusions" $jobs }}
 
-# Drains the queue verity's dependency hook fills (which also starts it at
-# once), and runs the nightly Asimov sweep in its 03:00 slot.
+# Drains requests to scan a checkout and runs the nightly Asimov sweep at 03:00.
 [daemons.backup-exclusions]
 run = "/usr/bin/python3 {{ .chezmoi.homeDir }}/.local/bin/backup-exclusions --run"
 cron = "0 */15 * * * *"

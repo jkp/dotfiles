@@ -32,10 +32,13 @@ def marker():
     return cf, cs
 
 
-def exclude(path):
+def exclude(path, checkout=None):
     started = time.monotonic()
     try:
-        if path.is_symlink() or not dependency(path.resolve(strict=True)):
+        resolved = path.resolve(strict=True)
+        allowed = (dependency(resolved) if checkout is None else
+                   resolved == path and checkout in path.parents)
+        if path.is_symlink() or not allowed:
             raise ValueError(f'Unsafe dependency path: {path}')
         cf, cs = marker()
         raw = os.fsencode(path)
@@ -84,19 +87,98 @@ def scan(root):
     return True
 
 
-def full_scan():
+def read_lines(file):
+    try:
+        return [line for raw in file.read_text().splitlines()
+                if (line := raw.strip()) and not line.startswith('#')]
+    except FileNotFoundError:
+        return []
+
+
+def git(checkout, *args):
+    env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+    return subprocess.run(['git', '-C', checkout, *args], env=env,
+                          capture_output=True, text=True, errors='surrogateescape', timeout=10)
+
+
+def registered_checkouts():
+    config = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
+    checkouts = set()
+    for entry in read_lines(config / 'backup-exclusions/repos'):
+        repo = Path(entry).expanduser()
+        if not repo.is_absolute() or not (repo / '.git').exists():
+            continue
+        try:
+            listing = git(repo, 'worktree', 'list', '--porcelain', '-z')
+        except subprocess.TimeoutExpired:
+            print(f'Worktree listing timed out: {repo}', file=sys.stderr)
+            continue
+        if listing.returncode:
+            print(f'Cannot list worktrees for {repo}: {listing.stderr.strip()}', file=sys.stderr)
+            continue
+        for field in listing.stdout.split('\0'):
+            if field.startswith('worktree '):
+                path = Path(field[9:]).resolve()
+                if (path / '.git').exists():
+                    checkouts.add(path)
+    return checkouts
+
+
+def scan_patterns(checkout):
+    rules = checkout / '.backup-exclusions'
+    if rules.is_symlink() or not rules.is_file():
+        return True
+    success = True
+    seen = set()
+    for pattern in read_lines(rules):
+        parts = Path(pattern).parts
+        if (not parts or Path(pattern).is_absolute() or {'.git', '..'}.intersection(parts)
+                or not any(char.isalnum() for char in parts[-1])):
+            continue
+        for path in checkout.glob(pattern):
+            if (path in seen or not path.is_dir() or path.resolve() != path
+                    or any((parent / '.git').exists()
+                           for parent in (path, *path.parents) if checkout in parent.parents)):
+                continue
+            seen.add(path)
+            relative = str(path.relative_to(checkout))
+            ignored = git(checkout, 'check-ignore', '-q', '--', './' + relative)
+            if ignored.returncode == 1:
+                continue
+            ignored.check_returncode()
+            tracked = git(checkout, 'ls-files', '-z', '--', ':(literal)' + relative)
+            tracked.check_returncode()
+            if not tracked.stdout:
+                success = exclude(path, checkout=checkout) and success
+    return success
+
+
+def full_scan(registered):
     roots = ('Work', '.t3/worktrees', '.t3/scratch', '.codex/worktrees', '.codex-workspaces/worktrees')
-    return [scan(str(Path.home() / root)) for root in roots if (Path.home() / root).is_dir()]
+    roots = [(Path.home() / name).resolve() for name in roots if (Path.home() / name).is_dir()]
+    results = [scan(str(root)) for root in roots]
+    for checkout in sorted(registered):
+        if not any(checkout.is_relative_to(root) for root in roots):
+            results.append(scan(str(checkout)))
+        results.append(scan_patterns(checkout))
+    return results
 
 
-def drain(db, attempted):
+def drain(db, attempted, registered):
     success = True
     for root, token in db.execute('SELECT root, token FROM jobs').fetchall():
         if (root, token) in attempted:
             continue
         attempted.add((root, token))
         path = Path(root)
-        done = exclude(path) if dependency(path) else not (path / '.git').exists() or scan(root)
+        if dependency(path):
+            done = exclude(path)
+        elif not (path / '.git').exists():
+            done = True
+        else:
+            done = scan(root)
+            if path in registered:
+                done = scan_patterns(path) and done
         if done:
             with db:
                 # Preserve a newer request for the same path.
@@ -152,17 +234,18 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return 0
+            registered = registered_checkouts()
             attempted = set()
-            success = drain(db, attempted)
+            success = drain(db, attempted, registered)
             now = time.localtime(time.time())
             completed = time.localtime(db.execute('SELECT completed FROM sweeps WHERE id = 1').fetchone()[0])
             if now.tm_hour == 3 and now[:3] != completed[:3]:
                 with ThreadPoolExecutor(max_workers=1) as pool:
-                    sweep = pool.submit(full_scan)
+                    sweep = pool.submit(full_scan, registered)
                     while not sweep.done():
-                        success = drain(db, attempted) and success
+                        success = drain(db, attempted, registered) and success
                         wait([sweep], timeout=1)
-                    success = drain(db, attempted) and success
+                    success = drain(db, attempted, registered) and success
                     results = sweep.result()
                 if all(results):
                     with db:
