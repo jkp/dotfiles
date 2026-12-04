@@ -108,12 +108,8 @@ used as the record until its handoff is recoverable elsewhere.
 ## 4. coord
 
 `coord` enforces core coordination invariants deterministically through
-PreToolUse/PostToolUse hooks and CLI checks. Beads holds work items
-(one bead per key, assignee = owning thread); lineage is T3's. The
-v0.3 guardrails below (`coord prune`, `--sub` user-thread refusal,
-plain-title launch denial, `sub:` send/ask blocks, delegated-child send
-block, and close-on-settle) require `coord` 0.3.0+ (until `v0.3.0` is
-installed on a host, follow them as skill discipline).
+PreToolUse/PostToolUse hooks and CLI checks (v0.3+). Beads holds work
+items (one bead per key, assignee = owning thread); lineage is T3's.
 
 ### CLI lifecycle
 
