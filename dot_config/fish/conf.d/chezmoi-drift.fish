@@ -1,8 +1,10 @@
-if not status is-interactive && test "$CI" != true
-    exit
-end
 if test "$CI" = true
     chezmoi-check -q
+    exit
+end
+# Require a real terminal: T3 Code probes PATH via `fish -ilc` with no TTY,
+# which is interactive by flag and must not print a banner or spawn a refresh.
+if not status is-interactive; or not isatty stdin
     exit
 end
 
