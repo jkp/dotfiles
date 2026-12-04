@@ -32,8 +32,8 @@ encryption = "age"
 [data.kanata]
     mode = {{ $kanataMode | quote }}
 {{ else -}}
-{{- /* No age key here, so plain status and diff skip what they can't decrypt.
-       apply has no config exclude: it still needs --exclude=encrypted. */ -}}
+{{- /* No age key here, so status/diff exclude encrypted and .chezmoiignore skips .age files
+       so plain chezmoi apply and chezmoi update work without --exclude=encrypted. */ -}}
 [status]
     exclude = ["encrypted"]
 [diff]

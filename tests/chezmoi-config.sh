@@ -1,6 +1,6 @@
 #!/bin/bash
 # .chezmoi.toml.tmpl: macOS gets age encryption (spotify-ctl is encrypted);
-# Linux gets none and applies with --exclude=encrypted.
+# Linux gets none and skips **/*.age via .chezmoiignore so plain apply/update work.
 #
 #   ./tests/chezmoi-config.sh
 set -euo pipefail
@@ -28,16 +28,17 @@ linux="$(render linux)"
 grep -qE 'encryption|age' <<<"$linux" && fail "linux config mentions encryption: $linux"
 echo "PASS: linux config has no encryption"
 
-# With that config, plain status and diff skip encrypted files instead of failing.
+# With that config, plain status, diff, and apply --dry-run skip encrypted files instead of failing.
 { render linux; printf '[warnings]\n    configFileTemplateHasChanged = false\n'; } > "$WORK/linux.toml"
 mkdir -p "$WORK/home"
-for cmd in status diff; do
+for cmd in status diff "apply --dry-run"; do
+    # shellcheck disable=SC2086 # "apply --dry-run" splits into two args
     out="$(chezmoi --source "$HERE" --config "$WORK/linux.toml" --destination "$WORK/home" \
         --persistent-state "$WORK/state.boltdb" --override-data '{"chezmoi":{"os":"linux"}}' \
-        "$cmd" </dev/null 2>&1)" || fail "linux chezmoi $cmd fails: $out"
+        $cmd </dev/null 2>&1)" || fail "linux chezmoi $cmd fails: $out"
     grep -q 'no encryption' <<<"$out" && fail "linux chezmoi $cmd touched encrypted files: $out"
 done
-echo "PASS: linux status and diff skip encrypted files"
+echo "PASS: linux status, diff, and apply --dry-run skip encrypted files"
 
 # kanata.mode: explicit KANATA_MODE wins, then stored data, then "always" for a
 # machine that already has the always-on daemon (tkol), else prompt (TTY, default always) or,

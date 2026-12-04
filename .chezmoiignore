@@ -59,8 +59,11 @@ hk.pkl
 # Hammerspoon Spoons (managed via .chezmoiexternal.toml)
 .hammerspoon/Spoons
 
-# macOS-only files (encryption requires 1Password)
+# macOS-only files (encryption requires 1Password). Without age encryption on
+# Linux, chezmoi keeps the .age suffix in the target name, so ignore **/*.age too
+# so plain `chezmoi update` and `chezmoi apply` work without --exclude=encrypted.
 {{ if ne .chezmoi.os "darwin" }}
+**/*.age
 .local/bin/spotify-ctl
 run_before_00-fetch-age-key.sh
 {{ end }}
