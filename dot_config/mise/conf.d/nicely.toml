@@ -7,4 +7,5 @@
 # Builds run under the shared nicely server instead of the moon gate.
 NICELY = "1"
 SUPERTEST_MOON_GATE = "0"
-NICELY_SERVE_ARGS = "--sched group --feedback"
+# --idle-exit 0: keep sampling between builds, so load outside nicely is recorded.
+NICELY_SERVE_ARGS = "--sched group --feedback --idle-exit 0"

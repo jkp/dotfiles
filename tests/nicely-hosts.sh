@@ -35,7 +35,7 @@ done
 
 src="$HERE/dot_config/mise/conf.d/nicely.toml"
 [ -f "$src" ] || fail "no $src"
-for line in 'NICELY = "1"' 'SUPERTEST_MOON_GATE = "0"' 'NICELY_SERVE_ARGS = "--sched group --feedback"' '"github:supertest-ai/nicely" = "'; do
+for line in 'NICELY = "1"' 'SUPERTEST_MOON_GATE = "0"' 'NICELY_SERVE_ARGS = "--sched group --feedback --idle-exit 0"' '"github:supertest-ai/nicely" = "'; do
     grep -qF "$line" "$src" || fail "$conf lacks: $line"
 done
 if grep -qi 'nicely' "$HERE/dot_config/mise/config.toml"; then fail "nicely is set for every machine in config.toml"; fi
