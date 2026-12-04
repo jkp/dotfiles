@@ -1,4 +1,4 @@
 # Only on coord hosts (.chezmoidata.yaml: coord.hosts): jkp/coord is private, so a
 # machine without a token that reads it, like CI, would fail `mise install`.
 [tools]
-"github:jkp/coord" = "0.2.2"
+"github:jkp/coord" = "0.2.3"

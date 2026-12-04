@@ -466,7 +466,7 @@ done
 grep -qF "credential_command = 'gh auth token --hostname \"\$MISE_CREDENTIAL_HOST\"'" "$HERE/dot_config/mise/config.toml" \
     || fail "mise credential_command must pass MISE_CREDENTIAL_HOST to gh"
 grep -q 'github:jkp/coord' "$HERE/dot_config/mise/config.toml" && fail "coord is pinned for every machine (CI can't read the private repo)"
-grep -qx '"github:jkp/coord" = "0.2.2"' "$HERE/dot_config/mise/conf.d/coord.toml" || fail "coord not pinned at 0.2.2"
+grep -qx '"github:jkp/coord" = "0.2.3"' "$HERE/dot_config/mise/conf.d/coord.toml" || fail "coord not pinned at 0.2.3"
 managed() { cz --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}}" managed --include files --exclude encrypted </dev/null; }
 for machine in "darwin tkol" "linux orchestra"; do
     # shellcheck disable=SC2086 # two words: os hostname
@@ -488,7 +488,7 @@ import pathlib, sys, tomllib
 w = pathlib.Path(sys.argv[1])
 for host, beads in (('tkol', '~/Work/personal/coord-beads'), ('orchestra', '~/Development/coord-beads')):
     d = tomllib.loads((w / f'coord-{host}.toml').read_text())
-    # Only keys coord 0.2.2 knows: an unknown key fails its whole config. No [lease]: admission off.
+    # Only keys coord 0.2.3 knows: an unknown key fails its whole config. No [lease]: admission off.
     assert d == {'registry': {'beads_dir': beads}}, (host, d)
 PY
 
