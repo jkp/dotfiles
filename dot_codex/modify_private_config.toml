@@ -28,10 +28,10 @@
 {{- $kv := "[A-Za-z_]+ = [^\n]*\n" -}}
 {{- /* UserPromptSubmit: the first wiring had one, so applying over it still finds (and drops) it. */ -}}
 {{- $ev := "(?:PreToolUse|PostToolUse|UserPromptSubmit)" -}}
-{{- $cmdPat := "(?:coord hook |mise/shims/coord)" -}}
+{{- $cmdPat := "(?:coord hook |mise/shims/coord[^'\n]* hook )" -}}
 {{- $group := printf "\\[\\[hooks\\.%s\\]\\]\n(?:%s)*\n?\\[\\[hooks\\.%s\\.hooks\\]\\]\n(?:%s)*?command = '[^'\n]*%s[^'\n]*'\n(?:%s)*" $ev $kv $ev $kv $cmdPat $kv -}}
 {{- $cur := regexFind (printf "%s\n(?:\n?%s)*" (regexQuoteMeta $begin) $group) $out -}}
-{{- if regexMatch $cmdPat (replace $cur "" $out) -}}
+{{- if regexMatch "(?m)^[ \t]*command[ \t]*=[ \t]*(?:'[^'\n]*(?:coord hook |mise/shims/coord[^'\n]* hook )|\"(?:[^\"\\\\\n]|\\\\.)*(?:coord hook |mise/shims/coord(?:[^\"\\\\\n]|\\\\.)* hook ))" (replace $cur "" $out) -}}
 {{-   fail "~/.codex/config.toml has coord hook entries outside the managed block (its marker comment was edited away or moved): delete them and apply again" -}}
 {{- end -}}
 {{- $on := hasKey .coord.hosts .chezmoi.hostname -}}
@@ -42,8 +42,8 @@
        and v0.2.x PreToolUse with onFailure + PostToolUse before the mise-shim wrapper): host off removes them too.
        Wirings before fd3f83e were never applied anywhere, so their hashes aren't listed. */ -}}
 {{- $retired := list "sha256:d2fad008455284b9ed230dc6df37dca2906ded8118e8e28062a1292fd35d4143" "sha256:7ae44c4c6579aa8e14b90c5f1bbf1c2913c5af21dea94cc2bf3e69bc8b9ffca8" "sha256:3ae0b700315bf5d4ea30c434c731d738d7e9a7253cd51c3561367fb08994b1e5" "sha256:a29ec8c61228b9cd17873a5842b3a77beef2726bacbc20ec91d0a19dbe2e6d32" -}}
-{{- $preMatcher := "mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads)" -}}
-{{- $postMatcher := "mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)" -}}
+{{- $preMatcher := "^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads)$" -}}
+{{- $postMatcher := "^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)$" -}}
 {{- /* Dropped hooks from earlier wirings: only their historical trust hash is tracked so that table can be removed
        without touching Jamie's own group if he later adds one for the same event. */ -}}
 {{- $legacy = append $legacy (list (printf "[hooks.state.%q]" (printf "%s/.codex/config.toml:user_prompt_submit:0:0" $.chezmoi.destDir)) "sha256:c2ce7a3b03f5d88cabc43fdac42e48d425531d5af96260500f4c56247917eb61") -}}
@@ -66,6 +66,15 @@
 {{-   end -}}
 {{-   $t := list (printf "[hooks.state.%q]" (printf "%s/.codex/config.toml:%s:0:0" $.chezmoi.destDir $label)) (printf "sha256:%s" (sha256sum (toJson $id | replace "\\u003c" "<" | replace "\\u003e" ">" | replace "\\u0026" "&"))) -}}
 {{-   $trust = append $trust $t -}}
+{{- /* Recognize the opposite onFailureBlock variant on host-off too, so toggling host-off
+       and onFailureBlock together still cleans up coord's PreToolUse trust table. */ -}}
+{{-   if eq $event "PreToolUse" -}}
+{{-     $altH := deepCopy $h -}}
+{{-     if $.coord.onFailureBlock }}{{ $_ := unset $altH "onFailure" }}{{ else }}{{ $_ := set $altH "onFailure" "block" }}{{ end -}}
+{{-     $altId := dict "event_name" $label "hooks" (list $altH) -}}
+{{-     if $m }}{{ $_ := set $altId "matcher" $m }}{{ end -}}
+{{-     $retired = append $retired (printf "sha256:%s" (sha256sum (toJson $altId | replace "\\u003c" "<" | replace "\\u003e" ">" | replace "\\u0026" "&"))) -}}
+{{-   end -}}
 {{- end -}}
 {{- $block := printf "%s\n%s" $begin (join "\n" $sections) -}}
 {{- /* The block: in place, else appended after one blank line; off, removed with that line. */ -}}

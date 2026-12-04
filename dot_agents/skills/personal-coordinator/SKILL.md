@@ -109,7 +109,11 @@ used as the record until its handoff is recoverable elsewhere.
 
 `coord` enforces core coordination invariants deterministically through
 PreToolUse/PostToolUse hooks and CLI checks. Beads holds work items
-(one bead per key, assignee = owning thread); lineage is T3's.
+(one bead per key, assignee = owning thread); lineage is T3's. The
+v0.3 guardrails below (`coord prune`, `--sub` user-thread refusal,
+plain-title launch denial, `sub:` send/ask blocks, delegated-child send
+block, and close-on-settle) require `coord` 0.3.0+ (until `v0.3.0` is
+installed on a host, follow them as skill discipline).
 
 ### CLI lifecycle
 
@@ -118,20 +122,24 @@ PreToolUse/PostToolUse hooks and CLI checks. Beads holds work items
   sub-stream with `coord register --sub <initiative>/<scope> --what "<one line>"`.
   In Codex, run `coord register` before your first delegate, launch, or
   `t3_thread_send`.
-- **Immutable thread roles:** a thread holds one role for its lifetime.
-  Re-registering the same key is idempotent; registering a different
-  key while another is open is refused until the existing key is
-  closed. `coord register --sub` requires `main:<initiative>` to be
-  open and refuses user-created or already-registered threads (unless
-  `--force` is passed on Jamie's explicit call).
+- **Single thread role:** by skill policy, each thread holds one role
+  for its lifetime — never recycle or repurpose a thread across
+  initiatives. Mechanically, the `coord` CLI enforces one open key at a
+  time per thread (re-registering the same key is idempotent;
+  registering a different key while another is open is refused until
+  the existing key is closed, which frees the slot in the CLI).
+  `coord register --sub` requires `main:<initiative>` to be open and
+  refuses user-created or already-registered threads (unless `--force`
+  is passed on Jamie's explicit call).
 - **Inspect:** `coord show <initiative>` shows the main initiative's
   owner and any open `sub:` streams under it; `coord status` shows your
   thread, the keys you own, bypass, and hooks state.
 - **Close before settle:** when a key's outcome is done, run
   `coord close <kind>:<key>`, `coord close <bead-id>`, or
-  `coord close --initiative <key|bead-id>` first, then
-  `t3_thread_organize(action="settle")` (which `coord close` reminds
-  you on stderr). Closing a `main:` initiative without `--force` is
+  `coord close --initiative <key|bead-id>` first. `coord close` does
+  not auto-settle the thread — it prints a `coord-action:` reminder on
+  stderr for the caller to run `t3_thread_organize(action="settle")`
+  once finished. Closing a `main:` initiative without `--force` is
   refused while `sub:` streams under it are still open.
 - **Prune zombies:** `coord prune [--dry-run] [--include-missing]`
   inspects open `coord-ini-*` beads via `t3 thread show` and closes

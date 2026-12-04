@@ -8,8 +8,8 @@
 {{- $out := deepCopy $s -}}
 {{- $_ := unset $out "coord" -}}
 {{- if hasKey .coord.hosts .chezmoi.hostname -}}
-{{-   $preMatcher := "mcp_t3-code_(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads|tool_call)|ask_question" -}}
-{{-   $postMatcher := "mcp_t3-code_(delegate_task|t3_thread_launch|tool_call)" -}}
+{{-   $preMatcher := "^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads|tool_call)$|^ask_question$" -}}
+{{-   $postMatcher := "^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(delegate_task|t3_thread_launch|tool_call)$" -}}
 {{-   $pre := list (dict "matcher" $preMatcher "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" "PreToolUse") "timeout" 5))) -}}
 {{-   $post := list (dict "matcher" $postMatcher "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" "PostToolUse") "timeout" 5))) -}}
 {{-   $_ := set $out "coord" (dict "PreToolUse" $pre "PostToolUse" $post) -}}
