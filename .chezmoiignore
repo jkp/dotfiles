@@ -131,6 +131,7 @@ load-pitchfork.sh
 # nicely only on the hosts listed in .chezmoidata.yaml (nicely.hosts).
 {{ if not (has .chezmoi.hostname .nicely.hosts) }}
 .config/mise/conf.d/nicely.toml
+.config/nicely
 {{ end }}
 
 # coord only on the hosts listed in .chezmoidata.yaml (coord.hosts).
