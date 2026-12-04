@@ -1,1 +1,1 @@
-if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${COORD_HOOKS_OFF:-}" = 1 ]; then exec cat >/dev/null; fi; exec coord hook {{ . }}
+if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${COORD_HOOKS_OFF:-}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook {{ . }}

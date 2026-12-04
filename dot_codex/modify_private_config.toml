@@ -28,30 +28,34 @@
 {{- $kv := "[A-Za-z_]+ = [^\n]*\n" -}}
 {{- /* UserPromptSubmit: the first wiring had one, so applying over it still finds (and drops) it. */ -}}
 {{- $ev := "(?:PreToolUse|PostToolUse|UserPromptSubmit)" -}}
-{{- $group := printf "\\[\\[hooks\\.%s\\]\\]\n(?:%s)*\n?\\[\\[hooks\\.%s\\.hooks\\]\\]\n(?:%s)*?command = '[^'\n]*coord hook [^'\n]*'\n(?:%s)*" $ev $kv $ev $kv $kv -}}
+{{- $cmdPat := "(?:coord hook |mise/shims/coord)" -}}
+{{- $group := printf "\\[\\[hooks\\.%s\\]\\]\n(?:%s)*\n?\\[\\[hooks\\.%s\\.hooks\\]\\]\n(?:%s)*?command = '[^'\n]*%s[^'\n]*'\n(?:%s)*" $ev $kv $ev $kv $cmdPat $kv -}}
 {{- $cur := regexFind (printf "%s\n(?:\n?%s)*" (regexQuoteMeta $begin) $group) $out -}}
-{{- if contains "coord hook " (replace $cur "" $out) -}}
+{{- if regexMatch $cmdPat (replace $cur "" $out) -}}
 {{-   fail "~/.codex/config.toml has coord hook entries outside the managed block (its marker comment was edited away or moved): delete them and apply again" -}}
 {{- end -}}
 {{- $on := hasKey .coord.hosts .chezmoi.hostname -}}
 {{- $sections := list -}}
 {{- $trust := list -}}
 {{- $legacy := list -}}
-{{- /* Hashes of coord groups from earlier wirings since fd3f83e (the 7248abf PostToolUse matcher, and PreToolUse without onFailure): host off removes
-       them too. Wirings before fd3f83e were never applied anywhere, so their hashes aren't listed. */ -}}
-{{- $retired := list "sha256:d2fad008455284b9ed230dc6df37dca2906ded8118e8e28062a1292fd35d4143" "sha256:7ae44c4c6579aa8e14b90c5f1bbf1c2913c5af21dea94cc2bf3e69bc8b9ffca8" -}}
-{{- $matcher := "mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)" -}}
-{{- /* The fourth field marks a hook the first wiring had and coord no longer needs: only its trust is
-       computed, so that table can be removed. */ -}}
-{{- range list (list "PreToolUse" "pre_tool_use" $matcher false) (list "PostToolUse" "post_tool_use" $matcher false) (list "UserPromptSubmit" "user_prompt_submit" "" true) -}}
-{{-   $event := index . 0 }}{{ $label := index . 1 }}{{ $m := index . 2 }}{{ $gone := index . 3 -}}
+{{- /* Hashes of coord groups from earlier wirings since fd3f83e (the 7248abf PostToolUse matcher, PreToolUse without onFailure,
+       and v0.2.x PreToolUse with onFailure + PostToolUse before the mise-shim wrapper): host off removes them too.
+       Wirings before fd3f83e were never applied anywhere, so their hashes aren't listed. */ -}}
+{{- $retired := list "sha256:d2fad008455284b9ed230dc6df37dca2906ded8118e8e28062a1292fd35d4143" "sha256:7ae44c4c6579aa8e14b90c5f1bbf1c2913c5af21dea94cc2bf3e69bc8b9ffca8" "sha256:3ae0b700315bf5d4ea30c434c731d738d7e9a7253cd51c3561367fb08994b1e5" "sha256:a29ec8c61228b9cd17873a5842b3a77beef2726bacbc20ec91d0a19dbe2e6d32" -}}
+{{- $preMatcher := "mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads)" -}}
+{{- $postMatcher := "mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)" -}}
+{{- /* Dropped hooks from earlier wirings: only their historical trust hash is tracked so that table can be removed
+       without touching Jamie's own group if he later adds one for the same event. */ -}}
+{{- $legacy = append $legacy (list (printf "[hooks.state.%q]" (printf "%s/.codex/config.toml:user_prompt_submit:0:0" $.chezmoi.destDir)) "sha256:c2ce7a3b03f5d88cabc43fdac42e48d425531d5af96260500f4c56247917eb61") -}}
+{{- range list (list "PreToolUse" "pre_tool_use" $preMatcher) (list "PostToolUse" "post_tool_use" $postMatcher) -}}
+{{-   $event := index . 0 }}{{ $label := index . 1 }}{{ $m := index . 2 -}}
 {{-   $h := dict "type" "command" "command" (includeTemplate "coord-hook-command" $event) "timeout" 5 "async" false -}}
 {{-   if and $.coord.onFailureBlock (eq $event "PreToolUse") }}{{ $_ := set $h "onFailure" "block" }}{{ end -}}
 {{-   $sec := printf "[[hooks.%s]]\n" $event -}}
 {{-   if $m }}{{ $sec = printf "%smatcher = %q\n" $sec $m }}{{ end -}}
 {{-   $sec = printf "%s\n[[hooks.%s.hooks]]\ntype = \"command\"\ncommand = '%s'\ntimeout = 5\n" $sec $event $h.command -}}
 {{-   if hasKey $h "onFailure" }}{{ $sec = printf "%sonFailure = \"block\"\n" $sec }}{{ end -}}
-{{-   if not $gone }}{{ $sections = append $sections $sec }}{{ end -}}
+{{-   $sections = append $sections $sec -}}
 {{- /* Codex's trust hash (codex-rs hooks discovery hook_hash): sha256 of the sorted, compact
        JSON of event, matcher and handler. Go's JSON escapes <>&, which serde's doesn't, so they're
        unescaped; with no backslash in the strings, nothing else can read as an escape. */ -}}
@@ -61,7 +65,7 @@
 {{-     fail "coord hook command or matcher has a single quote or backslash, which the TOML literal or the Codex hash can't carry" -}}
 {{-   end -}}
 {{-   $t := list (printf "[hooks.state.%q]" (printf "%s/.codex/config.toml:%s:0:0" $.chezmoi.destDir $label)) (printf "sha256:%s" (sha256sum (toJson $id | replace "\\u003c" "<" | replace "\\u003e" ">" | replace "\\u0026" "&"))) -}}
-{{-   if $gone }}{{ $legacy = append $legacy $t }}{{ else }}{{ $trust = append $trust $t }}{{ end -}}
+{{-   $trust = append $trust $t -}}
 {{- end -}}
 {{- $block := printf "%s\n%s" $begin (join "\n" $sections) -}}
 {{- /* The block: in place, else appended after one blank line; off, removed with that line. */ -}}

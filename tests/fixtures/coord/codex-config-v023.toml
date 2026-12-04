@@ -1,0 +1,47 @@
+model = "gpt-6-luna"
+model_reasoning_effort = "medium"
+
+[features]
+hooks = true
+
+[projects."/Users/me/Work/personal/coord"]
+trust_level = "trusted"
+
+[marketplaces.ponytail]
+source_type = "git"
+source = "https://github.com/DietrichGebert/ponytail.git"
+
+[plugins."ponytail@ponytail"]
+enabled = true
+
+[hooks.state]
+
+[hooks.state."/Users/me/.codex/hooks.json:stop:0:0"]
+trusted_hash = "sha256:576e9604d7f82418ee06bbb25dd98e30bfd6c44bddc46c8a0f3c060504e263ff"
+
+[hooks.state."/Users/me/.codex/hooks.json:user_prompt_submit:0:0"]
+trusted_hash = "sha256:41af852965c871cec4d936156071b6aa1da995f9a71210476ca2d251e383ff1c"
+
+# >>> coord hooks: managed by chezmoi (dot_codex/modify_private_config.toml)
+[[hooks.PreToolUse]]
+matcher = "mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = 'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${COORD_HOOKS_OFF:-}" = 1 ]; then exec cat >/dev/null; fi; exec coord hook PreToolUse'
+timeout = 5
+onFailure = "block"
+
+[[hooks.PostToolUse]]
+matcher = "mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)"
+
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = 'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${COORD_HOOKS_OFF:-}" = 1 ]; then exec cat >/dev/null; fi; exec coord hook PostToolUse'
+timeout = 5
+
+[hooks.state."/Users/me/.codex/config.toml:pre_tool_use:0:0"]
+trusted_hash = "sha256:3ae0b700315bf5d4ea30c434c731d738d7e9a7253cd51c3561367fb08994b1e5"
+
+[hooks.state."/Users/me/.codex/config.toml:post_tool_use:0:0"]
+trusted_hash = "sha256:a29ec8c61228b9cd17873a5842b3a77beef2726bacbc20ec91d0a19dbe2e6d32"

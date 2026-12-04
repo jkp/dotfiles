@@ -1,9 +1,10 @@
 #!/bin/bash
 # coord (jkp/coord) ships through chezmoi: the binary pin, its config, and the hook
-# entries in Claude's settings.json and Codex's config.toml (with their trust).
+# entries in Claude's settings.json, Codex's config.toml (with their trust), and
+# Antigravity's hooks.json.
 # Renders only into a temp destination; never touches the real home.
 #
-#   ./tests/coord-hooks.sh                 # render, merge, kill-switch and gating tests
+#   ./tests/coord-hooks.sh                 # render, merge, kill-switch, shim and gating tests
 #   COORD_BIN=/path/to/coord ./tests/coord-hooks.sh   # plus the e2e through a real coord
 # The Codex trust check runs when `codex` and `node` are installed.
 set -euo pipefail
@@ -43,12 +44,15 @@ cmp -s "$WORK/c-live.json" "$WORK/c-again.json" || fail "Claude coord hooks don'
 render off "$claude" <"$WORK/c-live.json" >"$WORK/c-off.json"
 render off "$claude" </dev/null >"$WORK/c-off-empty.json"
 render on "$claude" <"$FIX/claude-settings.json" true >"$WORK/c-block.json"
-# Stale coord entries (an older command, a handler sharing a group with a foreign one)
-# are replaced, never duplicated, and the foreign handler stays.
+# Stale coord entries (an older bare command, a stale shim command, a handler sharing a group
+# with a foreign one) are replaced, never duplicated, and the foreign handler stays.
 python3 - "$FIX/claude-settings.json" "$WORK/c-stale-in.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-d['hooks']['PostToolUse'] = [{'matcher': 'old', 'hooks': [{'type': 'command', 'command': 'coord hook PostToolUse', 'timeout': 9}]}]
+d['hooks']['PostToolUse'] = [
+    {'matcher': 'old', 'hooks': [{'type': 'command', 'command': 'coord hook PostToolUse', 'timeout': 9}]},
+    {'matcher': 'old-shim', 'hooks': [{'type': 'command', 'command': 'c="$HOME/.local/share/mise/shims/coord"; exec "$c" hook PostToolUse', 'timeout': 9}]},
+]
 d['hooks']['UserPromptSubmit'][0]['hooks'].append({'type': 'command', 'command': 'coord hook UserPromptSubmit'})
 json.dump(d, open(sys.argv[2], 'w'))
 PY
@@ -65,18 +69,20 @@ python3 - "$WORK" "$FIX" <<'PY'
 import json, pathlib, sys
 w, fix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 load = lambda n: json.loads((w / n).read_text())
-DELEGATE = 'mcp__t3-code__(delegate_task|t3_thread_launch)'
-# coord does no admission and holds no questions: only delegate and launch, before and after.
+PRE = 'mcp__t3-code__(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads)|AskUserQuestion'
+POST = 'mcp__t3-code__(delegate_task|t3_thread_launch)'
 want = {
-    'PreToolUse': [(DELEGATE, 'PreToolUse')],
-    'PostToolUse': [(DELEGATE, 'PostToolUse')],
+    'PreToolUse': [(PRE, 'PreToolUse')],
+    'PostToolUse': [(POST, 'PostToolUse')],
 }
+is_coord = lambda cmd: 'coord hook ' in cmd or 'mise/shims/coord' in cmd
+want_cmd = lambda ev: f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook {ev}'
 def coord_groups(d):
     out = {}
     for ev, groups in d.get('hooks', {}).items():
         for g in groups:
             for h in g['hooks']:
-                if 'coord hook ' in h['command']:
+                if is_coord(h['command']):
                     out.setdefault(ev, []).append((g.get('matcher'), h))
     return out
 def check_on(name, block=False):
@@ -86,14 +92,14 @@ def check_on(name, block=False):
         assert len(got[ev]) == len(entries), (name, ev, got[ev])
         for (matcher, h), (wm, event) in zip(got[ev], entries):
             assert matcher == wm, (name, ev, matcher)
-            assert h['command'] == f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; exec coord hook {event}', h
+            assert h['command'] == want_cmd(event), h
             assert h['type'] == 'command' and h['timeout'] == 5, h
             blocks = block and ev == 'PreToolUse'
             assert ('onFailure' in h) == blocks, (name, h)
             if blocks:
                 assert h['onFailure'] == 'block', h
 def foreign(d):
-    return {ev: [g for g in gs if not any('coord hook ' in h['command'] for h in g['hooks'])]
+    return {ev: [g for g in gs if not any(is_coord(h['command']) for h in g['hooks'])]
             for ev, gs in d.get('hooks', {}).items()}
 live_in = json.loads((fix / 'claude-settings.json').read_text())
 for name in ('c-empty.json', 'c-live.json', 'c-stale.json'):
@@ -143,13 +149,26 @@ render on "$codex" <"$WORK/x-v1-in.toml" >"$WORK/x-v1.toml"
 cmp -s "$WORK/x-live.toml" "$WORK/x-v1.toml" || fail "applying over the first Codex wiring left it behind: $(diff "$WORK/x-live.toml" "$WORK/x-v1.toml")"
 render off "$codex" <"$WORK/x-v1-in.toml" >"$WORK/x-v1-off.toml"
 cmp -s "$FIX/codex-config.toml" "$WORK/x-v1-off.toml" || fail "host off left the first Codex wiring behind: $(diff "$FIX/codex-config.toml" "$WORK/x-v1-off.toml")"
+# A host that applied the v0.2.3 wiring (onFailure = "block", old matchers, bare `exec coord hook`)
+# upgrades cleanly and host off removes both retired trust hashes byte-for-byte.
+sed "s|/Users/me/.codex/config.toml|$codex_toml|" "$FIX/codex-config-v023.toml" >"$WORK/x-v023-in.toml"
+render on "$codex" <"$WORK/x-v023-in.toml" true >"$WORK/x-v023-block.toml"
+cmp -s "$WORK/x-block.toml" "$WORK/x-v023-block.toml" || fail "applying over the v0.2.3 Codex wiring left it behind: $(diff "$WORK/x-block.toml" "$WORK/x-v023-block.toml")"
+render on "$codex" <"$WORK/x-v023-in.toml" >"$WORK/x-v023.toml"
+cmp -s "$WORK/x-live.toml" "$WORK/x-v023.toml" || fail "applying over v0.2.3 Codex wiring (onFailureBlock=false) differs: $(diff "$WORK/x-live.toml" "$WORK/x-v023.toml")"
+render off "$codex" <"$WORK/x-v023-in.toml" >"$WORK/x-v023-off.toml"
+cmp -s "$FIX/codex-config.toml" "$WORK/x-v023-off.toml" || fail "host off left the v0.2.3 Codex wiring behind: $(diff "$FIX/codex-config.toml" "$WORK/x-v023-off.toml")"
+render off "$codex" <"$WORK/x-v023-in.toml" true >"$WORK/x-v023-off-block.toml"
+cmp -s "$FIX/codex-config.toml" "$WORK/x-v023-off-block.toml" || fail "host off (onFailureBlock=true) left the v0.2.3 Codex wiring behind: $(diff "$FIX/codex-config.toml" "$WORK/x-v023-off-block.toml")"
 
 python3 - "$WORK" "$codex_toml" <<'PY'
 import hashlib, json, pathlib, sys, tomllib
 w, cfg = pathlib.Path(sys.argv[1]), sys.argv[2]
 load = lambda n: tomllib.loads((w / n).read_text())
-MATCHER = 'mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)'
-want = [('PreToolUse', 'pre_tool_use', MATCHER), ('PostToolUse', 'post_tool_use', MATCHER)]
+PRE = 'mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads)'
+POST = 'mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)'
+want = [('PreToolUse', 'pre_tool_use', PRE), ('PostToolUse', 'post_tool_use', POST)]
+want_cmd = lambda ev: f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook {ev}'
 # Codex's trust identity (codex-rs hooks/src/engine/discovery.rs hook_hash + config fingerprint.rs):
 # sha256 of the sorted, compact JSON of the event label, the matcher and the normalized handler.
 def codex_hash(label, matcher, handler):
@@ -165,16 +184,17 @@ def check_on(name, block=False):
         g = groups[0]
         assert g.get('matcher') == matcher, (name, g)
         [h] = g['hooks']
-        assert h['command'] == f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; exec coord hook {event}', h
+        assert h['command'] == want_cmd(event), h
         assert h['type'] == 'command' and h['timeout'] == 5, h
         assert ('onFailure' in h) == (block and event == 'PreToolUse'), (name, h)
         key = f'{cfg}:{label}:0:0'
         assert d['hooks']['state'][key]['trusted_hash'] == codex_hash(label, matcher, h), (name, key)
     assert 'UserPromptSubmit' not in d['hooks'], (name, d['hooks']['UserPromptSubmit'])
     assert f'{cfg}:user_prompt_submit:0:0' not in d['hooks']['state'], name
-for name in ('x-empty.toml', 'x-live.toml', 'x-later.toml', 'x-v1.toml'):
+for name in ('x-empty.toml', 'x-live.toml', 'x-later.toml', 'x-v1.toml', 'x-v023.toml'):
     check_on(name)
-check_on('x-block.toml', block=True)
+for name in ('x-block.toml', 'x-v023-block.toml'):
+    check_on(name, block=True)
 live = load('x-live.toml')
 assert live['hooks']['state']['/Users/me/.codex/hooks.json:stop:0:0']['trusted_hash'].startswith('sha256:576e9604')
 assert live['features']['hooks'] is True and live['plugins']['ponytail@ponytail']['enabled'] is True
@@ -182,7 +202,8 @@ off = load('x-off.toml')
 assert not any(k in off.get('hooks', {}) for k, _, _ in want), off['hooks']
 assert not any(k.startswith(cfg) for k in off['hooks']['state']), off['hooks']['state']
 assert off['projects']['/later']['trust_level'] == 'trusted'
-assert 'coord hook' not in (w / 'x-off.toml').read_text()
+off_text = (w / 'x-off.toml').read_text()
+assert 'coord hook' not in off_text and 'mise/shims/coord' not in off_text
 PY
 
 # Codex rewrites [hooks.state] itself (/hooks trust, config/batchWrite): it regroups every
@@ -317,7 +338,10 @@ python3 - "$WORK" "$FIX" <<'PY'
 import json, pathlib, sys
 w, fix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 load = lambda n: json.loads((w / n).read_text())
-MATCHER = 'mcp_t3-code_(delegate_task|t3_thread_launch|tool_call)'
+PRE = 'mcp_t3-code_(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads|tool_call)|ask_question'
+POST = 'mcp_t3-code_(delegate_task|t3_thread_launch|tool_call)'
+want_matchers = {'PreToolUse': PRE, 'PostToolUse': POST}
+want_cmd = lambda ev: f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook {ev}'
 live_in = json.loads((fix / 'antigravity-hooks.json').read_text())
 for name in ('a-empty.json', 'a-live.json', 'a-stale.json'):
     d = load(name)
@@ -325,10 +349,10 @@ for name in ('a-empty.json', 'a-live.json', 'a-stale.json'):
     assert set(coord) == {'PreToolUse', 'PostToolUse'}, (name, coord)
     for ev in ('PreToolUse', 'PostToolUse'):
         [g] = coord[ev]
-        assert g['matcher'] == MATCHER, (name, ev, g)
+        assert g['matcher'] == want_matchers[ev], (name, ev, g)
         [h] = g['hooks']
         assert h['type'] == 'command' and h['timeout'] == 5, (name, ev, h)
-        assert h['command'] == f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; exec coord hook {ev}', h
+        assert h['command'] == want_cmd(ev), h
         assert 'onFailure' not in h, (name, ev, h)
 live = load('a-live.json')
 assert live['lint-checker'] == live_in['lint-checker'], live
@@ -336,24 +360,36 @@ off = load('a-off.json')
 assert off == live_in, off
 PY
 
-# --- Kill switch, through the exact rendered command strings ----------------------
+# --- Kill switch & mise shim preference, through the exact rendered commands ---
 mkdir -p "$WORK/stub"
 cat >"$WORK/stub/coord" <<EOF
 #!/bin/sh
-printf '%s\n' "\$*" >>"$WORK/stub.log"
+printf 'path:%s\n' "\$*" >>"$WORK/stub.log"
 cat >>"$WORK/stub.log"
 EOF
 chmod +x "$WORK/stub/coord"
+mkdir -p "$WORK/shim-home/.local/share/mise/shims"
+cat >"$WORK/shim-home/.local/share/mise/shims/coord" <<EOF
+#!/bin/sh
+printf 'shim:%s\n' "\$*" >>"$WORK/stub.log"
+cat >>"$WORK/stub.log"
+EOF
+chmod +x "$WORK/shim-home/.local/share/mise/shims/coord"
+mkdir -p "$WORK/nonexec-shim-home/.local/share/mise/shims"
+printf '#!/bin/sh\necho should-not-run\n' >"$WORK/nonexec-shim-home/.local/share/mise/shims/coord"
+chmod 644 "$WORK/nonexec-shim-home/.local/share/mise/shims/coord"
+
 python3 - "$WORK/c-live.json" "$WORK/x-live.toml" "$WORK/a-live.json" >"$WORK/commands" <<'PY'
 import json, sys, tomllib
 c = json.load(open(sys.argv[1]))['hooks']
 x = tomllib.load(open(sys.argv[2], 'rb'))['hooks']
 a = json.load(open(sys.argv[3]))['coord']
+is_coord = lambda cmd: 'coord hook ' in cmd or 'mise/shims/coord' in cmd
 for harness, hooks in (('claude', c), ('codex', x), ('antigravity', a)):
     for ev in ('PreToolUse', 'PostToolUse'):
         for g in hooks[ev]:
             for h in g['hooks']:
-                if 'coord hook ' in h['command']:
+                if is_coord(h['command']):
                     print(f"{harness}\t{ev}\t{h['command']}")
 PY
 [[ "$(wc -l <"$WORK/commands")" -eq 6 ]] || fail "expected 6 coord commands, got: $(cat "$WORK/commands")"
@@ -374,10 +410,21 @@ switched_off() { # switched_off <label> <command> <env...>: coord must not run, 
 while IFS=$'\t' read -r _ event command; do
     switched_off "COORD_HOOKS_OFF=1" "$command" HOME="$WORK/on-home" COORD_HOOKS_OFF=1
     switched_off "~/.config/coord/hooks-off" "$command" HOME="$WORK/off-home"
+    # Without a mise shim in $HOME, the command falls back cleanly to `coord` on PATH.
     : >"$WORK/stub.log"
     env -u COORD_HOOKS_OFF HOME="$WORK/on-home" PATH="$WORK/stub:$PATH" sh -c "$command" <<<'{"probe":1}'
-    [[ "$(cat "$WORK/stub.log")" == "hook $event"$'\n''{"probe":1}' ]] \
-        || fail "$command didn't pass the event and payload: $(cat "$WORK/stub.log")"
+    [[ "$(cat "$WORK/stub.log")" == "path:hook $event"$'\n''{"probe":1}' ]] \
+        || fail "$command didn't fall back to PATH coord: $(cat "$WORK/stub.log")"
+    # A non-executable file at the shim path also falls back to PATH.
+    : >"$WORK/stub.log"
+    env -u COORD_HOOKS_OFF HOME="$WORK/nonexec-shim-home" PATH="$WORK/stub:$PATH" sh -c "$command" <<<'{"probe":1}'
+    [[ "$(cat "$WORK/stub.log")" == "path:hook $event"$'\n''{"probe":1}' ]] \
+        || fail "$command didn't skip non-executable shim: $(cat "$WORK/stub.log")"
+    # When $HOME/.local/share/mise/shims/coord exists and is executable, it wins over PATH.
+    : >"$WORK/stub.log"
+    env -u COORD_HOOKS_OFF HOME="$WORK/shim-home" PATH="$WORK/stub:$PATH" sh -c "$command" <<<'{"probe":1}'
+    [[ "$(cat "$WORK/stub.log")" == "shim:hook $event"$'\n''{"probe":1}' ]] \
+        || fail "$command didn't prefer the mise shim over PATH: $(cat "$WORK/stub.log")"
 done <"$WORK/commands"
 
 # --- Matchers: which payloads reach coord at all -----------------------------------
@@ -392,10 +439,11 @@ a = json.load(open(sys.argv[3]))['coord']
 p = json.load(open(sys.argv[5]))
 event = p.get('hook_event_name') or p.get('hookEventName')
 tool = sys.argv[6] if len(sys.argv) > 6 else (p.get('tool_name') or (p.get('toolCall') or {}).get('name', ''))
+is_coord = lambda cmd: 'coord hook ' in cmd or 'mise/shims/coord' in cmd
 for g in {'claude': c, 'codex': x, 'antigravity': a}[sys.argv[4]].get(event, []):
     m = g.get('matcher')
     for h in g['hooks']:
-        if 'coord hook ' not in h['command']:
+        if not is_coord(h['command']):
             continue
         hit = m is None or bool(re.search(m, tool))
         assert m is None or hit == bool(re.fullmatch(m, tool)), (m, tool)
@@ -409,10 +457,10 @@ reaches() { # reaches <claude|codex|antigravity> <payload> [tool_name]: coord ge
     [[ "$(wc -l <<<"$cmds")" -eq 1 && -n "$cmds" ]] || fail "$* should run exactly one coord command, got: $cmds"
     : >"$WORK/stub.log"
     env -u COORD_HOOKS_OFF HOME="$WORK/on-home" PATH="$WORK/stub:$PATH" sh -c "$cmds" <"$2"
-    [[ "$(head -1 "$WORK/stub.log")" == "hook $(python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(p.get("hook_event_name") or p["hookEventName"])' "$2")" ]] \
+    [[ "$(head -1 "$WORK/stub.log")" == "path:hook $(python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(p.get("hook_event_name") or p["hookEventName"])' "$2")" ]] \
         && cmp -s <(tail -n +2 "$WORK/stub.log") "$2" || fail "$* didn't reach coord with its payload"
 }
-misses() { # misses <claude|codex> <payload> [tool_name]: no coord command runs
+misses() { # misses <claude|codex|antigravity> <payload> [tool_name]: no coord command runs
     local cmds
     cmds="$(dispatch "$@")" || fail "dispatch failed: $*"
     [[ -z "$cmds" ]] || fail "$* reached coord: $cmds"
@@ -421,41 +469,53 @@ printf '{"hook_event_name":"UserPromptSubmit","prompt":"hi"}' >"$WORK/prompt.jso
 # Codex: T3's server is t3_code or t3_code_direct (the spike's 12/2 probe called mcp__t3_code_direct__*).
 reaches codex "$FIX/codex-pre-delegate.json"
 reaches codex "$FIX/codex-post-delegate.json"
-for tool in mcp__t3_code__delegate_task mcp__t3_code__t3_thread_launch mcp__t3_code_direct__t3_thread_launch; do
-    reaches codex "$FIX/codex-pre-delegate.json" "$tool"
-    reaches codex "$FIX/codex-post-delegate.json" "$tool"
+for server in t3_code t3_code_direct; do
+    for tool in delegate_task t3_thread_launch; do
+        reaches codex "$FIX/codex-pre-delegate.json" "mcp__${server}__$tool"
+        reaches codex "$FIX/codex-post-delegate.json" "mcp__${server}__$tool"
+    done
+    for tool in t3_thread_send t3_thread_organize create_threads; do
+        reaches codex "$FIX/codex-pre-delegate.json" "mcp__${server}__$tool"
+        misses codex "$FIX/codex-post-delegate.json" "mcp__${server}__$tool"
+    done
+    for tool in task_status t3_thread_read task_cancel t3_thread_wait t3_thread_list; do
+        misses codex "$FIX/codex-pre-delegate.json" "mcp__${server}__$tool"
+        misses codex "$FIX/codex-post-delegate.json" "mcp__${server}__$tool"
+    done
 done
+# Claude: v0.3 PreToolUse guards 5 T3 tools + AskUserQuestion; PostToolUse only delegate/launch.
 reaches claude "$FIX/claude-pre-delegate.json"
 reaches claude "$FIX/claude-post-delegate.json"
 reaches claude "$FIX/claude-pre-delegate.json" mcp__t3-code__t3_thread_launch
 reaches claude "$FIX/claude-post-delegate.json" mcp__t3-code__t3_thread_launch
-# coord does no admission: task results, other T3 tools, prompts and Bash never reach it.
-for server in t3_code t3_code_direct; do
-    for tool in task_status t3_thread_read task_cancel t3_thread_send t3_thread_wait t3_thread_list; do
-        misses codex "$FIX/codex-post-delegate.json" "mcp__${server}__$tool"
-        misses codex "$FIX/codex-pre-delegate.json" "mcp__${server}__$tool"
-    done
+for tool in mcp__t3-code__t3_thread_send mcp__t3-code__t3_thread_organize mcp__t3-code__create_threads AskUserQuestion; do
+    reaches claude "$FIX/claude-pre-delegate.json" "$tool"
+    misses claude "$FIX/claude-post-delegate.json" "$tool"
 done
-for tool in task_status t3_thread_read task_cancel t3_thread_send t3_thread_wait; do
-    misses claude "$FIX/claude-post-delegate.json" "mcp__t3-code__$tool"
+for tool in task_status t3_thread_read task_cancel t3_thread_wait; do
     misses claude "$FIX/claude-pre-delegate.json" "mcp__t3-code__$tool"
+    misses claude "$FIX/claude-post-delegate.json" "mcp__t3-code__$tool"
 done
 for tool in mcp__t3_code__delegate_task mcp__t3_code_direct__t3_thread_launch Bash; do
+    misses claude "$FIX/claude-pre-delegate.json" "$tool"
     misses claude "$FIX/claude-post-delegate.json" "$tool"
 done
 misses codex "$FIX/codex-post-delegate.json" Bash
 misses codex "$FIX/codex-pre-delegate.json" AskUserQuestion
-misses claude "$FIX/claude-post-delegate.json" AskUserQuestion
-misses claude "$FIX/claude-pre-delegate.json" AskUserQuestion
 misses claude "$WORK/prompt.json"
 misses codex "$WORK/prompt.json"
-# Antigravity: eager delegate/launch and deferred tool_call reach coord; other T3 and builtin tools miss.
+# Antigravity: PreToolUse guards direct T3 tools, deferred tool_call, and ask_question;
+# PostToolUse only delegate, launch, and tool_call.
 reaches antigravity "$FIX/antigravity-pre-delegate.json"
 reaches antigravity "$FIX/antigravity-post-delegate.json"
 reaches antigravity "$FIX/antigravity-pre-launch.json"
 for tool in mcp_t3-code_delegate_task mcp_t3-code_t3_thread_launch mcp_t3-code_tool_call; do
     reaches antigravity "$FIX/antigravity-pre-delegate.json" "$tool"
     reaches antigravity "$FIX/antigravity-post-delegate.json" "$tool"
+done
+for tool in mcp_t3-code_t3_thread_send mcp_t3-code_t3_thread_organize mcp_t3-code_create_threads ask_question; do
+    reaches antigravity "$FIX/antigravity-pre-delegate.json" "$tool"
+    misses antigravity "$FIX/antigravity-post-delegate.json" "$tool"
 done
 for tool in mcp_t3-code_orchestrator_capabilities mcp_t3-code_task_status mcp_t3-code_tool_search run_command read_file; do
     misses antigravity "$FIX/antigravity-pre-delegate.json" "$tool"
@@ -488,7 +548,7 @@ import pathlib, sys, tomllib
 w = pathlib.Path(sys.argv[1])
 for host, beads in (('tkol', '~/Work/personal/coord-beads'), ('orchestra', '~/Development/coord-beads')):
     d = tomllib.loads((w / f'coord-{host}.toml').read_text())
-    # Only keys coord 0.2.3 knows: an unknown key fails its whole config. No [lease]: admission off.
+    # Only keys coord knows: an unknown key fails its whole config. No [lease]: admission off.
     assert d == {'registry': {'beads_dir': beads}}, (host, d)
 PY
 
@@ -502,16 +562,22 @@ if command -v codex >/dev/null && command -v node >/dev/null; then
         python3 -c '
 import json, sys
 hooks = json.load(sys.stdin)
-coord = [h for h in hooks if "coord hook " in h["command"]]
+is_coord = lambda cmd: "coord hook " in cmd or "mise/shims/coord" in cmd
+coord = [h for h in hooks if is_coord(h["command"])]
 assert len(coord) == 2, coord
 bad = [(h["key"], h["trustStatus"], h["currentHash"]) for h in coord if h["trustStatus"] != "trusted"]
 assert not bad, bad
-foreign = sorted(h["key"].rsplit("/", 1)[1] for h in hooks if "coord hook " not in h["command"])
+foreign = sorted(h["key"].rsplit("/", 1)[1] for h in hooks if not is_coord(h["command"]))
 assert foreign == sorted(sys.argv[1].split()), foreign
 ' "$1"
     }
     hooks_list | trusted "hooks.json:pre_tool_use:0:0 hooks.json:user_prompt_submit:0:0" \
         || fail "Codex doesn't trust the rendered coord hooks"
+    # Also verify trust with onFailure = "block" (the live .chezmoidata.yaml setting).
+    cp "$WORK/x-block.toml" "$codex_toml"
+    hooks_list | trusted "hooks.json:pre_tool_use:0:0 hooks.json:user_prompt_submit:0:0" \
+        || fail "Codex doesn't trust the rendered coord hooks with onFailure=block"
+    cp "$WORK/x-live.toml" "$codex_toml"
     # Another tool adding hooks to hooks.json moves its own indices, never coord's trust keys.
     python3 - "$DEST/.codex/hooks.json" <<'PY'
 import json, sys
@@ -541,21 +607,139 @@ PY
         hooks_list | trusted "hooks.json:pre_tool_use:0:0 hooks.json:pre_tool_use:1:0 hooks.json:user_prompt_submit:0:0 $mine_keys" \
             || fail "coord untrusted after a Codex write and re-render: $edits"
     done
-    # Over the first wiring (regrouped by Codex, Jamie's hooks after it): coord's two hooks trusted,
-    # its old UserPromptSubmit hook gone.
+    # Over the first wiring (regrouped by Codex, Jamie's hooks after it) and over v0.2.3:
+    # coord's two hooks trusted, old UserPromptSubmit hook gone.
     cp "$WORK/x-v1-mine-out.toml" "$codex_toml"
     hooks_list | trusted "hooks.json:pre_tool_use:0:0 hooks.json:pre_tool_use:1:0 hooks.json:user_prompt_submit:0:0 $mine_keys" \
         || fail "coord untrusted after applying over the first wiring"
+    cp "$WORK/x-v023-block.toml" "$codex_toml"
+    hooks_list | trusted "hooks.json:pre_tool_use:0:0 hooks.json:pre_tool_use:1:0 hooks.json:user_prompt_submit:0:0" \
+        || fail "coord untrusted after upgrading over v0.2.3"
 else
     echo "SKIP: Codex trust check (needs codex and node)"
 fi
 
 # --- e2e: a real coord, through the rendered command strings (needs COORD_BIN) ----
 if [[ -n "${COORD_BIN:-}" ]]; then
-    mkdir -p "$WORK/bin" "$WORK/state"
+    mkdir -p "$WORK/bin" "$WORK/state/codex-sessions" "$WORK/beads/.beads" "$WORK/e2e-payloads"
     ln -sf "$COORD_BIN" "$WORK/bin/coord"
-    printf '[registry]\nbeads_dir = "%s/no-such-beads"\n' "$WORK" >"$WORK/coord.toml"
-    run() { # run <claude|codex> <event> <payload> [env...]: the rendered command, as the harness runs it
+    # Deterministic stub `bd` backed by a fixture JSON store in $WORK/beads/db.json so
+    # v0.3 registry-backed guardrails run cleanly without touching Dolt or ~/.local/state/coord.
+    cat >"$WORK/beads/.beads/metadata.json" <<'JSON'
+{"project_id":"coord-e2e-test","dolt_database":"coord","dolt_server_host":"127.0.0.1","dolt_server_port":3307}
+JSON
+    python3 - "$WORK/beads/db.json" <<'PY'
+import json, sys
+
+def fnv64(s: str) -> int:
+    h = 0xcbf29ce484222325
+    for b in s.encode('utf-8'):
+        h = ((h ^ b) * 0x100000001b3) & 0xffffffffffffffff
+    return h
+
+def key_id(kind: str, key: str) -> str:
+    return f"coord-ini-{fnv64(f'{kind}:{key}'):016x}"
+
+issues = [
+    {
+        "id": key_id("main", "alpha"),
+        "title": "main: alpha — e2e initiative",
+        "description": "",
+        "status": "open",
+        "assignee": "mcp:e2e-main",
+        "labels": ["coord:main"],
+        "metadata": {"key": "alpha", "kind": "main"},
+    },
+    {
+        "id": key_id("sub", "alpha/app"),
+        "title": "sub: alpha/app — e2e sub-stream",
+        "description": "",
+        "status": "open",
+        "assignee": "mcp:e2e-sub",
+        "labels": ["coord:sub"],
+        "metadata": {"key": "alpha/app", "kind": "sub", "parent": "alpha"},
+    },
+]
+with open(sys.argv[1], 'w') as f:
+    json.dump(issues, f)
+PY
+    cat >"$WORK/bin/bd" <<'PY'
+#!/usr/bin/env python3
+import json, pathlib, sys
+
+args = sys.argv[1:]
+beads_dir = None
+rest = []
+i = 0
+while i < len(args):
+    a = args[i]
+    if a == "-C":
+        beads_dir = args[i + 1]
+        i += 2
+    elif a == "--actor":
+        i += 2
+    elif a == "--json":
+        i += 1
+    else:
+        rest.append(a)
+        i += 1
+
+if not rest:
+    sys.exit(2)
+
+sub = rest[0]
+if sub == "version":
+    print(json.dumps({"version": "1.3.4"}))
+    sys.exit(0)
+
+db = json.loads((pathlib.Path(beads_dir) / "db.json").read_text())
+
+if sub == "show":
+    target = rest[1]
+    found = [x for x in db if x["id"] == target]
+    if not found:
+        print(json.dumps({"error": f"no issues found matching {target}"}))
+        sys.exit(1)
+    print(json.dumps(found))
+    sys.exit(0)
+
+if sub == "list":
+    assignee = None
+    labels_any = None
+    label = None
+    for a in rest[1:]:
+        if a.startswith("--assignee="):
+            assignee = a.split("=", 1)[1]
+        elif a.startswith("--label-any="):
+            labels_any = set(a.split("=", 1)[1].split(","))
+        elif a.startswith("--label="):
+            label = a.split("=", 1)[1]
+    out = []
+    for x in db:
+        if x.get("status") == "closed":
+            continue
+        if assignee is not None and x.get("assignee") != assignee:
+            continue
+        if labels_any is not None and not (labels_any & set(x.get("labels", []))):
+            continue
+        if label is not None and label not in x.get("labels", []):
+            continue
+        out.append(x)
+    print(json.dumps(out))
+    sys.exit(0)
+
+print(json.dumps({"error": f"unsupported stub bd subcommand: {sub}"}))
+sys.exit(1)
+PY
+    chmod +x "$WORK/bin/bd"
+    # Codex session records (matching `coord register` state/codex-sessions/<session_id>).
+    printf '"mcp:e2e-main"' >"$WORK/state/codex-sessions/e2e-codex-main"
+    printf '"mcp:e2e-sub"' >"$WORK/state/codex-sessions/e2e-codex-sub"
+    printf '"thread:delegated-task:e2e-child"' >"$WORK/state/codex-sessions/e2e-codex-child"
+    printf '"mcp:e2e-free"' >"$WORK/state/codex-sessions/e2e-codex-free"
+
+    printf '[registry]\nbeads_dir = "%s/beads"\n' "$WORK" >"$WORK/coord.toml"
+    run() { # run <claude|codex|antigravity> <event> <payload> [env...]: the rendered command, as the harness runs it
         local cmd
         cmd="$(awk -F'\t' -v h="$1" -v e="$2" '$1 == h && $2 == e { print $3 }' "$WORK/commands")"
         [[ -n "$cmd" ]] || fail "no rendered $1 $2 command"
@@ -564,34 +748,46 @@ if [[ -n "${COORD_BIN:-}" ]]; then
         env -i HOME="$WORK" PATH="$WORK/bin:/usr/bin:/bin" COORD_CONFIG="$WORK/coord.toml" \
             COORD_STATE_DIR="$WORK/state" "$@" sh -c "$cmd" <"$payload"
     }
-    # Claude delegate from a top-level T3 thread: v0.2 never touches the registry on delegate, so it passes silently.
+    assert_deny() { # assert_deny <claude|codex|antigravity> <output> [substring]
+        python3 - "$@" <<'PY'
+import json, sys
+harness, raw = sys.argv[1], sys.argv[2]
+needle = sys.argv[3] if len(sys.argv) > 3 else ""
+assert raw.strip(), f"expected deny for {harness}, got empty output"
+o = json.loads(raw)
+if harness == "antigravity":
+    assert o.get("decision") == "deny" and o.get("reason"), o
+    reason = o["reason"]
+else:
+    h = o["hookSpecificOutput"]
+    assert h.get("permissionDecision") == "deny" and h.get("permissionDecisionReason"), o
+    reason = h["permissionDecisionReason"]
+if needle:
+    assert needle in reason, (needle, reason)
+PY
+    }
+
+    # --- Existing v0.2 delegate / kill-switch / PostToolUse checks ---
     delegate="$FIX/claude-pre-delegate.json"
     out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator)"
     [[ -z "$out" ]] || fail "top-level Claude delegate spoke: $out"
-    # Claude delegate from a delegated child: denied from its T3 id alone, with a reason.
     out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child)"
-    python3 -c 'import json,sys; o=json.loads(sys.argv[1])["hookSpecificOutput"]; assert o["permissionDecision"]=="deny" and o["permissionDecisionReason"], o' "$out" \
-        || fail "Claude delegated child wasn't denied through the rendered hook: $out"
-    # Plain Claude Code outside T3: no thread id, so coord stays silent.
+    assert_deny claude "$out" || fail "Claude delegated child wasn't denied through the rendered hook: $out"
     out="$(run claude PreToolUse "$delegate")"
     [[ -z "$out" ]] || fail "coord spoke outside T3: $out"
-    # Kill switch, real binary: silences the child deny.
     out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child COORD_HOOKS_OFF=1)"
     [[ -z "$out" ]] || fail "COORD_HOOKS_OFF=1 didn't silence coord: $out"
     mkdir -p "$WORK/.config/coord" && touch "$WORK/.config/coord/hooks-off"
     out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child)"
     [[ -z "$out" ]] || fail "~/.config/coord/hooks-off didn't silence coord: $out"
     rm "$WORK/.config/coord/hooks-off"
-    # Codex session with no `coord register` session record: denied with the fix.
     out="$(run codex PreToolUse "$FIX/codex-pre-delegate.json")"
     grep -q 'coord register' <<<"$out" || fail "Codex delegate without coord register wasn't told to run coord register: $out"
-    # PostToolUse on delegate_task is a silent no-op in v0.2 (children aren't stored in beads).
     out="$(run claude PostToolUse "$FIX/claude-post-delegate.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
         || fail "Claude delegate result made coord exit non-zero"
     [[ -z "$out" ]] || fail "Claude delegate result printed: $out"
     out="$(run codex PostToolUse "$FIX/codex-post-delegate.json")" || fail "Codex delegate result made coord exit non-zero"
     [[ -z "$out" ]] || fail "Codex delegate result printed: $out"
-    # Antigravity: top-level delegate and outside-T3 pass silently; delegated child gets Antigravity deny JSON; kill switch silences it.
     agy_delegate="$FIX/antigravity-pre-delegate.json"
     out="$(run antigravity PreToolUse "$agy_delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator)"
     [[ -z "$out" ]] || fail "top-level Antigravity delegate spoke: $out"
@@ -599,8 +795,7 @@ if [[ -n "${COORD_BIN:-}" ]]; then
     [[ -z "$out" ]] || fail "Antigravity coord spoke outside T3: $out"
     for p in "$agy_delegate" "$FIX/antigravity-pre-launch.json"; do
         out="$(run antigravity PreToolUse "$p" T3CODE_THREAD_ID=thread:delegated-task:e2e-child)"
-        python3 -c 'import json,sys; o=json.loads(sys.argv[1]); assert o["decision"]=="deny" and o["reason"], o' "$out" \
-            || fail "Antigravity delegated child wasn't denied through the rendered hook ($p): $out"
+        assert_deny antigravity "$out" || fail "Antigravity delegated child wasn't denied through the rendered hook ($p): $out"
     done
     out="$(run antigravity PreToolUse "$agy_delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child COORD_HOOKS_OFF=1)"
     [[ -z "$out" ]] || fail "COORD_HOOKS_OFF=1 didn't silence Antigravity coord: $out"
@@ -611,9 +806,180 @@ if [[ -n "${COORD_BIN:-}" ]]; then
     out="$(run antigravity PostToolUse "$FIX/antigravity-post-delegate.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
         || fail "Antigravity delegate result made coord exit non-zero"
     [[ -z "$out" ]] || fail "Antigravity delegate result printed: $out"
+
+    # --- v0.3 guardrails e2e payloads across Claude, Codex, and Antigravity ---
+    EP="$WORK/e2e-payloads"
+    python3 - "$EP" <<'PY'
+import json, pathlib, sys
+ep = pathlib.Path(sys.argv[1])
+def write(name, obj):
+    (ep / name).write_text(json.dumps(obj))
+
+# 1. Plain-title launch
+write("claude-plain-launch.json", {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__t3-code__t3_thread_launch",
+    "tool_input": {"title": "Investigate flaky test", "message": "go"},
+})
+write("codex-plain-launch.json", {
+    "session_id": "e2e-codex-main",
+    "turn_id": "turn-1",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__t3_code__t3_thread_launch",
+    "tool_input": {"title": "Investigate flaky test", "message": "go"},
+})
+write("agy-plain-launch.json", {
+    "hookEventName": "PreToolUse",
+    "toolCall": {
+        "name": "mcp_t3-code_tool_call",
+        "args": {"name": "t3_thread_launch", "arguments": {"title": "Investigate flaky test", "message": "go"}},
+    },
+})
+
+# 2. AskUserQuestion / ask_question
+write("claude-ask.json", {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "tool_input": {"questions": [{"question": "Proceed?"}]},
+})
+write("agy-ask.json", {
+    "hookEventName": "PreToolUse",
+    "toolCall": {"name": "ask_question", "args": {"questions": [{"question": "Proceed?"}]}},
+})
+
+# 3 & 4. t3_thread_send (to owner vs other; plus Codex session variants)
+for suffix, target in (("to-owner", "mcp:e2e-main"), ("to-other", "mcp:e2e-other")):
+    write(f"claude-send-{suffix}.json", {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "mcp__t3-code__t3_thread_send",
+        "tool_input": {"threadId": target, "message": "update"},
+    })
+    write(f"codex-sub-send-{suffix}.json", {
+        "session_id": "e2e-codex-sub",
+        "turn_id": "turn-2",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "mcp__t3_code__t3_thread_send",
+        "tool_input": {"threadId": target, "message": "update"},
+    })
+    write(f"agy-send-{suffix}.json", {
+        "hookEventName": "PreToolUse",
+        "toolCall": {
+            "name": "mcp_t3-code_tool_call",
+            "args": {"name": "t3_thread_send", "arguments": {"threadId": target, "message": "update"}},
+        },
+    })
+write("codex-child-send.json", {
+    "session_id": "e2e-codex-child",
+    "turn_id": "turn-3",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__t3_code__t3_thread_send",
+    "tool_input": {"threadId": "mcp:e2e-main", "message": "hi"},
+})
+
+# 5. t3_thread_organize(action="settle"): self (omitted & explicit) vs other thread
+for suffix, args in (
+    ("self-omitted", {"action": "settle"}),
+    ("self-explicit", {"action": "settle", "threadId": "mcp:e2e-main"}),
+    ("other", {"action": "settle", "threadId": "mcp:e2e-other"}),
+):
+    write(f"claude-settle-{suffix}.json", {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "mcp__t3-code__t3_thread_organize",
+        "tool_input": args,
+    })
+    write(f"codex-main-settle-{suffix}.json", {
+        "session_id": "e2e-codex-main",
+        "turn_id": "turn-4",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "mcp__t3_code__t3_thread_organize",
+        "tool_input": args,
+    })
+    write(f"agy-settle-{suffix}.json", {
+        "hookEventName": "PreToolUse",
+        "toolCall": {
+            "name": "mcp_t3-code_tool_call",
+            "args": {"name": "t3_thread_organize", "arguments": args},
+        },
+    })
+write("codex-free-settle-self.json", {
+    "session_id": "e2e-codex-free",
+    "turn_id": "turn-5",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__t3_code__t3_thread_organize",
+    "tool_input": {"action": "settle"},
+})
+PY
+
+    # 1. Plain-title launch denial across Claude, Codex, and Antigravity
+    out="$(run claude PreToolUse "$EP/claude-plain-launch.json" T3CODE_THREAD_ID=mcp:e2e-main)"
+    assert_deny claude "$out" "structured key" || fail "Claude plain-title launch wasn't denied: $out"
+    out="$(run codex PreToolUse "$EP/codex-plain-launch.json")"
+    assert_deny codex "$out" "structured key" || fail "Codex plain-title launch wasn't denied: $out"
+    out="$(run antigravity PreToolUse "$EP/agy-plain-launch.json" T3CODE_THREAD_ID=mcp:e2e-main)"
+    assert_deny antigravity "$out" "structured key" || fail "Antigravity plain-title launch wasn't denied: $out"
+
+    # 2. sub: AskUserQuestion / ask_question denial; delegated child & main: pass silently
+    out="$(run claude PreToolUse "$EP/claude-ask.json" T3CODE_THREAD_ID=mcp:e2e-sub)"
+    assert_deny claude "$out" "mcp:e2e-main" || fail "Claude sub: AskUserQuestion wasn't denied naming main owner: $out"
+    assert_deny claude "$out" "t3_thread_send" || fail "Claude sub: AskUserQuestion didn't name t3_thread_send: $out"
+    out="$(run antigravity PreToolUse "$EP/agy-ask.json" T3CODE_THREAD_ID=mcp:e2e-sub)"
+    assert_deny antigravity "$out" "mcp:e2e-main" || fail "Antigravity sub: ask_question wasn't denied naming main owner: $out"
+    assert_deny antigravity "$out" "t3_thread_send" || fail "Antigravity sub: ask_question didn't name t3_thread_send: $out"
+    for tid in thread:delegated-task:e2e-child mcp:e2e-main; do
+        out="$(run claude PreToolUse "$EP/claude-ask.json" T3CODE_THREAD_ID="$tid")"
+        [[ -z "$out" ]] || fail "Claude AskUserQuestion should pass for $tid: $out"
+        out="$(run antigravity PreToolUse "$EP/agy-ask.json" T3CODE_THREAD_ID="$tid")"
+        [[ -z "$out" ]] || fail "Antigravity ask_question should pass for $tid: $out"
+    done
+
+    # 3. sub: t3_thread_send allowed to main: owner, denied to any other thread
+    out="$(run claude PreToolUse "$EP/claude-send-to-owner.json" T3CODE_THREAD_ID=mcp:e2e-sub)"
+    [[ -z "$out" ]] || fail "Claude sub: send to main owner was denied: $out"
+    out="$(run codex PreToolUse "$EP/codex-sub-send-to-owner.json")"
+    [[ -z "$out" ]] || fail "Codex sub: send to main owner was denied: $out"
+    out="$(run antigravity PreToolUse "$EP/agy-send-to-owner.json" T3CODE_THREAD_ID=mcp:e2e-sub)"
+    [[ -z "$out" ]] || fail "Antigravity sub: send to main owner was denied: $out"
+
+    out="$(run claude PreToolUse "$EP/claude-send-to-other.json" T3CODE_THREAD_ID=mcp:e2e-sub)"
+    assert_deny claude "$out" "mcp:e2e-main" || fail "Claude sub: send to other thread wasn't denied: $out"
+    out="$(run codex PreToolUse "$EP/codex-sub-send-to-other.json")"
+    assert_deny codex "$out" "mcp:e2e-main" || fail "Codex sub: send to other thread wasn't denied: $out"
+    out="$(run antigravity PreToolUse "$EP/agy-send-to-other.json" T3CODE_THREAD_ID=mcp:e2e-sub)"
+    assert_deny antigravity "$out" "mcp:e2e-main" || fail "Antigravity sub: send to other thread wasn't denied: $out"
+
+    # 4. Delegated child t3_thread_send denial across Claude, Codex, and Antigravity
+    out="$(run claude PreToolUse "$EP/claude-send-to-owner.json" T3CODE_THREAD_ID=thread:delegated-task:e2e-child)"
+    assert_deny claude "$out" "t3_thread_send" || fail "Claude delegated child send wasn't denied: $out"
+    out="$(run codex PreToolUse "$EP/codex-child-send.json")"
+    assert_deny codex "$out" "t3_thread_send" || fail "Codex delegated child send wasn't denied: $out"
+    out="$(run antigravity PreToolUse "$EP/agy-send-to-owner.json" T3CODE_THREAD_ID=thread:delegated-task:e2e-child)"
+    assert_deny antigravity "$out" "t3_thread_send" || fail "Antigravity delegated child send wasn't denied: $out"
+
+    # 5. Close-on-settle t3_thread_organize denial (self omitted & explicit), pass on other or no open keys
+    for suffix in self-omitted self-explicit; do
+        out="$(run claude PreToolUse "$EP/claude-settle-$suffix.json" T3CODE_THREAD_ID=mcp:e2e-main)"
+        assert_deny claude "$out" "coord close" || fail "Claude settle ($suffix) wasn't denied naming coord close: $out"
+        out="$(run codex PreToolUse "$EP/codex-main-settle-$suffix.json")"
+        assert_deny codex "$out" "coord close" || fail "Codex settle ($suffix) wasn't denied naming coord close: $out"
+        out="$(run antigravity PreToolUse "$EP/agy-settle-$suffix.json" T3CODE_THREAD_ID=mcp:e2e-main)"
+        assert_deny antigravity "$out" "coord close" || fail "Antigravity settle ($suffix) wasn't denied naming coord close: $out"
+    done
+    out="$(run claude PreToolUse "$EP/claude-settle-other.json" T3CODE_THREAD_ID=mcp:e2e-main)"
+    [[ -z "$out" ]] || fail "Claude settle targeting another thread was denied: $out"
+    out="$(run codex PreToolUse "$EP/codex-main-settle-other.json")"
+    [[ -z "$out" ]] || fail "Codex settle targeting another thread was denied: $out"
+    out="$(run antigravity PreToolUse "$EP/agy-settle-other.json" T3CODE_THREAD_ID=mcp:e2e-main)"
+    [[ -z "$out" ]] || fail "Antigravity settle targeting another thread was denied: $out"
+    out="$(run claude PreToolUse "$EP/claude-settle-self-omitted.json" T3CODE_THREAD_ID=mcp:e2e-free)"
+    [[ -z "$out" ]] || fail "Claude settle with no open keys was denied: $out"
+    out="$(run codex PreToolUse "$EP/codex-free-settle-self.json")"
+    [[ -z "$out" ]] || fail "Codex settle with no open keys was denied: $out"
+    out="$(run antigravity PreToolUse "$EP/agy-settle-self-omitted.json" T3CODE_THREAD_ID=mcp:e2e-free)"
+    [[ -z "$out" ]] || fail "Antigravity settle with no open keys was denied: $out"
+
     echo "PASS: e2e through the rendered commands with $COORD_BIN"
 else
     echo "SKIP: e2e with a real coord (set COORD_BIN)"
 fi
 
-echo "PASS: coord hooks render idempotently, keep foreign hooks, honour both kill switches; Codex trust matches"
+echo "PASS: coord hooks render idempotently, keep foreign hooks, honour kill switches & mise shim; Codex trust matches"
