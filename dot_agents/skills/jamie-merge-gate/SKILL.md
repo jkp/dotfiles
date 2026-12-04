@@ -71,16 +71,30 @@ If that workflow exists but its assessment is missing, stale or failing,
 do not substitute another assessment: obtain the required current evidence
 or ESCALATE with reason "no current risk assessment".
 
+**Locally-posted review-workflow reports.** In a repository without a CI
+review workflow, `review-workflow local post` publishes the same
+`<!-- claude-review-summary -->` comment (with
+`<!-- review-workflow-report-source: local -->`,
+`<!-- review-workflow-local-head: <sha> -->`, and
+`<!-- review-workflow-local-verdict: ... -->`) under the local `gh` user
+rather than `github-actions[bot]`. Because that login is shared with the
+implementing agent, do not trust the comment on authorship alone: accept it
+for the PR's exact current head only when backed by independent verification
+— either through the repository's `mise run gate-evidence -- <pr>` task
+(verifying the `review-workflow` packet/ledger) or because the independent
+gate evaluator ran `review-workflow` itself. Never accept a hand-authored
+comment from the implementing agent.
+
 **Local-evidence repos.** A repository that defines a `gate-evidence` mise
 task reviews and verifies locally instead of on GitHub. There, run
 `mise run gate-evidence -- <pr>` from a checkout of that repository: it
 checks the PR's exact current head for an approving local review, a
-clean-checkout build + test pass, and the Risk profile tier from the PR
-body (the rest of the profile is in the body too). Its output replaces the
-review comment and the required checks above; any MISSING or INVALID line is
-a missing input. Such a repository may have no branch protection or
-auto-merge: on PASS, merge with `gh pr merge <pr> --squash
---match-head-commit <reviewed head>` instead of arming auto-merge.
+clean-checkout build + test pass, and the Risk profile tier from the
+`review-workflow` report or PR body (the rest of the profile is there too).
+Its output replaces the review comment and the required checks above; any
+MISSING or INVALID line is a missing input. Such a repository may have no
+branch protection or auto-merge: on PASS, merge with `gh pr merge <pr>
+--squash --match-head-commit <reviewed head>` instead of arming auto-merge.
 
 **Repositories without either assessment mechanism.** First verify that the
 repository has neither a review-workflow Risk profile nor a `gate-evidence`
