@@ -24,3 +24,5 @@ Library/LaunchAgents/co.kirkconsulting.network-config-drift.plist
 Library/LaunchAgents/co.kirkconsulting.safari-tabs-export.plist
 .local/bin/safari-tabs-export
 .local/share/safari-tabs-export
+# 2026-12-04 (Fri): repository registration replaces the Verity-only backup hook.
+.config/mise/conf.d/backup-exclusions.toml
