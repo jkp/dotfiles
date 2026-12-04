@@ -1,0 +1,10 @@
+# Only on nicely hosts (.chezmoidata.yaml: nicely.hosts). A project's own pin
+# still wins inside that project.
+[tools]
+"github:supertest-ai/nicely" = "0.4.0"
+
+[env]
+# Builds run under the shared nicely server instead of the moon gate.
+NICELY = "1"
+SUPERTEST_MOON_GATE = "0"
+NICELY_SERVE_ARGS = "--sched group --feedback"

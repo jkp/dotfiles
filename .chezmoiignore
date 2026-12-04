@@ -128,6 +128,11 @@ load-pitchfork.sh
 .local/bin/docker-image-use
 {{ end }}
 
+# nicely only on the hosts listed in .chezmoidata.yaml (nicely.hosts).
+{{ if not (has .chezmoi.hostname .nicely.hosts) }}
+.config/mise/conf.d/nicely.toml
+{{ end }}
+
 # coord only on the hosts listed in .chezmoidata.yaml (coord.hosts).
 {{ if not (hasKey .coord.hosts .chezmoi.hostname) }}
 .config/coord
