@@ -36,6 +36,10 @@ hooks {
                 glob = List("dot_agents/skills/memory-staleness/**", "tests/memory-staleness.sh")
                 check = "bash tests/memory-staleness.sh"
             }
+            ["pre-tool-use"] {
+                glob = List("dot_claude/hooks/pre_tool_use.py", "tests/pre-tool-use.sh")
+                check = "bash tests/pre-tool-use.sh"
+            }
             // tests/: macOS-only (Swift, Safari) or stubbed; CI only runs the Docker test.
             ["test-macos"] {
                 glob = List("tests/**", "bootstrap.sh", ".chezmoi.toml.tmpl", "run_before_*")
