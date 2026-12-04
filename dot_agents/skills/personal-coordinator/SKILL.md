@@ -76,15 +76,20 @@ used as the record until its handoff is recoverable elsewhere.
 ## 3. coord
 
 Hooks deny a delegated child's delegates and launches, and refuse a
-launch whose `incident:` or `sidequest:` key another thread owns. Don't
-re-check either. Beads holds work items (one bead per key, assignee =
-owning thread); lineage is T3's.
+launch whose `incident:`, `sidequest:`, or `sub:` key another thread
+owns. Don't re-check either. Beads holds work items (one bead per key,
+assignee = owning thread); lineage is T3's.
 
 - Claim your main initiative with
-  `coord register --initiative <key> --what "<one line>"`. In Codex,
-  run `coord register` before your first delegate or launch.
-- When a key's outcome is done, `coord close <kind>:<key>` (or
-  `coord close --initiative <key>`) frees it.
+  `coord register --initiative <key> --what "<one line>"` (or a project
+  sub-stream with `coord register --sub <initiative>/<scope> --what "<one line>"`).
+  In Codex, run `coord register` before your first delegate or launch.
+- `coord show <initiative>` shows the main initiative's owner and any
+  open `sub:` streams under it.
+- When a key's outcome is done, `coord close <kind>:<key>`,
+  `coord close <bead-id>`, or `coord close --initiative <key|bead-id>`
+  frees it. Closing a `main:` initiative without `--force` is refused
+  while `sub:` streams under it are still open.
 - A denial is an instruction: do what its reason says, such as
   `t3_thread_send` to the coordinator or owner it names. Never retry
   around it. After an outage denial, retry after a minute. A message from coord
@@ -100,7 +105,14 @@ owning thread); lineage is T3's.
 
 Lineage follows who accepts the work, not who noticed it:
 
-- **Child** (`delegate_task`): bounded work whose result you accept.
+- **Child** (`delegate_task`): bounded work inside your own project
+  whose result you accept.
+- **Project sub-coordinator** (`t3_thread_launch` in another T3 project
+  titled `sub:<initiative>/<project> <what>`, no space after the colon):
+  work in another T3 project that belongs to your initiative's outcome.
+  Until T3 supports local cross-project `delegate_task`, any work in
+  another T3 project uses a sub-coordinator so delegates still get
+  isolated worktrees.
 - **Sibling** (`t3_thread_launch` titled `incident:<key> …` or
   `sidequest:<key> …`, no space after the colon; other titles aren't
   checked): its own outcome, shared like an incident, outlives
@@ -108,6 +120,37 @@ Lineage follows who accepts the work, not who noticed it:
   isn't yours to accept.
 - **Finding** (`coord finding add --key <key> "<title>"`): discovered
   work not done now; the default for a discovery off your path.
+
+### Cross-project initiatives (Player-Coach hierarchy)
+
+Never run peer coordinators. One **initiative coordinator** (the thread
+Jamie started talking to) stays on top: it owns `main:<initiative>`, the
+single initiative record, cross-repo sequencing, and **all communication
+and questions with Jamie**. It keeps running worktree delegates in its
+own project directly, and spawns a `sub:<initiative>/<project>`
+sub-coordinator in any other T3 project the initiative touches — so
+Jamie never has to switch threads when work expands across repos.
+
+Every project sub-coordinator brief sets this contract:
+
+- **Scope & WIP:** the project and deliverables it owns, its merge
+  authority (under `jamie-merge-gate`), and its WIP slice.
+- **Strict upward reporting:** never ask Jamie questions (`ask_question`
+  or prose) and never send status updates directly to Jamie. Route all
+  questions, blockers, escalations, and milestone reports (including
+  delegation-log rows) **only to the initiative coordinator** via
+  `t3_thread_send`, and keep working on unblocked slices.
+- **Single record writer:** the initiative coordinator writes the
+  initiative record and delegation log; sub-coordinators return evidence
+  and log rows unless the brief names a project-local checkpoint.
+- **Subordinating in place:** if two threads already exist for one
+  initiative, keep/reclaim `main:<initiative>` on the thread Jamie is
+  talking to, have the other thread adopt `coord register --sub
+  <initiative>/<project>`, and update its reporting route via
+  `t3_thread_send` without restarting its in-flight delegates.
+- **Close and settle:** once the initiative coordinator accepts its
+  slice, the sub-coordinator closes `sub:<initiative>/<project>` and
+  settles itself with `t3_thread_organize`.
 
 Every brief:
 

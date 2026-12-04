@@ -20,3 +20,13 @@ mise install "zoxide@$ZOXIDE"
 out="$(mise exec "zoxide@$ZOXIDE" -- fish --no-config -c 'zoxide init fish --cmd n | source; functions -q n; or echo "no n function"' 2>&1)"
 [[ -z "$out" ]] || fail "zoxide $ZOXIDE's fish init isn't silent on fish $(fish --version | awk '{print $NF}'): $out"
 echo "PASS: zoxide $ZOXIDE initialises silently on fish $(fish --version | awk '{print $NF}')"
+
+# Non-interactive fish (e.g. T3 Code's login-shell PATH snapshot) activates mise with --shims so
+# tool upgrades take effect immediately instead of freezing on versioned install directories.
+MISE_DIR="$(dirname "$(command -v mise)")"
+FISH_DIR="$(dirname "$(command -v fish)")"
+shim_path="$(env -u __MISE_DIFF -u __MISE_SESSION -u __MISE_ORIG_PATH PATH="$MISE_DIR:$FISH_DIR:/usr/bin:/bin" \
+    fish --no-config -c "source '$HERE/dot_config/fish/config.fish'; string join : \$PATH")"
+grep -q 'mise/shims' <<<"$shim_path" || fail "non-interactive config.fish didn't add mise/shims to PATH: $shim_path"
+grep -q 'mise/installs/' <<<"$shim_path" && fail "non-interactive config.fish froze versioned mise/installs/ on PATH: $shim_path"
+echo "PASS: non-interactive fish uses mise --shims"
