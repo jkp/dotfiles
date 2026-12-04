@@ -47,3 +47,14 @@ tty_path="$(env -u __MISE_DIFF -u __MISE_SESSION -u __MISE_ORIG_PATH PATH="$MISE
     "${tty_cmd[@]}" </dev/null | tr -d '\r')"
 grep -q 'mise/installs/' <<<"$tty_path" || fail "interactive fish on a TTY lost live mise activation: $tty_path"
 echo "PASS: interactive fish on a TTY uses live mise activation"
+
+# T3 Code's no-TTY interactive probe must also get zero output from chezmoi-drift.fish,
+# even when $XDG_CACHE_HOME/chezmoi-check already contains a cached drift banner.
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/cache"
+echo 'dotfiles drift detected' > "$WORK/cache/chezmoi-check"
+drift_out="$(env -u CI XDG_CACHE_HOME="$WORK/cache" \
+    fish --no-config -i -c "source '$HERE/dot_config/fish/conf.d/chezmoi-drift.fish'" </dev/null 2>&1)"
+[[ -z "$drift_out" ]] || fail "no-TTY interactive probe printed chezmoi-drift banner: $drift_out"
+echo "PASS: interactive fish without a TTY produces zero output from chezmoi-drift.fish"
