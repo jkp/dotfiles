@@ -40,6 +40,7 @@ PROTECTED_FEAT="$WORK/protected-feat-repo"
 MATCHING_FEAT="$WORK/matching-feat-repo"
 REFSPEC_FEAT="$WORK/refspec-feat-repo"
 TRACK_MAIN_FEAT="$WORK/track-main-feat-repo"
+MIRROR_FEAT="$WORK/mirror-feat-repo"
 SPACED="$WORK/allowed repo with spaces"
 PARENT="$WORK/parent"
 ALLOWED_SUB="$PARENT/allowed-sub"
@@ -65,6 +66,9 @@ init_repo "$TRACK_MAIN_FEAT" feat/x
 git -C "$TRACK_MAIN_FEAT" config push.default upstream
 git -C "$TRACK_MAIN_FEAT" config branch.feat/x.remote origin
 git -C "$TRACK_MAIN_FEAT" config branch.feat/x.merge refs/heads/main
+
+init_repo "$MIRROR_FEAT" feat/x
+git -C "$MIRROR_FEAT" config remote.origin.mirror true
 
 init_repo "$SPACED" main
 touch "$SPACED/.claude-allow-main-push"
@@ -245,6 +249,84 @@ expect_block "bare push blocked when remote.origin.push has wildcard even on fea
 expect_block "bare push blocked when feat/x tracks refs/heads/main under push.default=upstream" \
     "$TRACK_MAIN_FEAT" "git push"
 
+expect_block "bare push blocked when remote.origin.mirror=true on feat/x" \
+    "$MIRROR_FEAT" "git push"
+
+expect_block "git push origin blocked when remote.origin.mirror=true on feat/x" \
+    "$MIRROR_FEAT" "git push origin"
+
+# --- 3b. Inline git config overrides & alias overrides ---
+expect_block "git -c push.default=matching push blocked on feat/x" \
+    "$PROTECTED_FEAT" "git -c push.default=matching push"
+
+expect_block "git -c remote.origin.push=refs/heads/main:refs/heads/main push blocked on feat/x" \
+    "$PROTECTED_FEAT" "git -c remote.origin.push=refs/heads/main:refs/heads/main push"
+
+expect_block "GIT_CONFIG_COUNT=1 git push blocked on feat/x" \
+    "$PROTECTED_FEAT" "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=matching git push"
+
+expect_block "git -c alias.p=push p origin main blocked on protected repo" \
+    "$PROTECTED" "git -c alias.p=push p origin main"
+
+expect_allow "git -c alias.p=push -C <allowed> p origin main allowed" \
+    "$PROTECTED" "git -c alias.p=push -C '$ALLOWED' p origin main"
+
+expect_allow "benign git -c user.name=Test push origin feat/x allowed on main" \
+    "$PROTECTED" "git -c user.name=Test push origin feat/x"
+
+# --- 3c. Wrapped commands, eval, and command substitutions ---
+expect_block "timeout 30 git push origin main blocked" \
+    "$PROTECTED" "timeout 30 git push origin main"
+
+expect_block "gtimeout 30 git -C <protected> push origin main blocked from allowed cwd" \
+    "$ALLOWED" "gtimeout 30 git -C '$PROTECTED' push origin main"
+
+expect_allow "timeout 30 git -C <allowed> push origin main allowed from protected cwd" \
+    "$PROTECTED" "timeout 30 git -C '$ALLOWED' push origin main"
+
+expect_block "sudo git push origin main blocked" \
+    "$PROTECTED" "sudo git push origin main"
+
+expect_block "nice -n 10 git push origin main blocked" \
+    "$PROTECTED" "nice -n 10 git push origin main"
+
+expect_block "mise exec -- git push origin main blocked" \
+    "$PROTECTED" "mise exec -- git push origin main"
+
+expect_block "echo main | xargs git push origin blocked even on feat/x" \
+    "$PROTECTED_FEAT" "echo main | xargs git push origin"
+
+expect_block "eval git push origin main blocked" \
+    "$PROTECTED" 'eval "git push origin main"'
+
+expect_block "command substitution echo \$(git push origin main) blocked" \
+    "$PROTECTED" 'echo $(git push origin main)'
+
+expect_block "backtick substitution echo \`git push origin main\` blocked" \
+    "$PROTECTED" 'echo `git push origin main`'
+
+expect_block "assignment command substitution x=\$(git push origin main) blocked" \
+    "$PROTECTED" 'x=$(git push origin main)'
+
+expect_allow "command substitution in allowed repo allowed" \
+    "$ALLOWED" 'echo $(git push origin main)'
+
+# --- 3d. Adjacent quoted + unquoted pieces in one shell word ---
+expect_block "adjacent quoted var + path git -C \"\$HOME\"/repo push origin main blocked from allowed cwd" \
+    "$ALLOWED" 'git -C "$HOME"/repo push origin main'
+
+expect_block "adjacent quoted prefix + path git -C \"$PARENT\"/../protected-repo push origin main blocked" \
+    "$ALLOWED" "git -C \"$PARENT\"/../protected-repo push origin main"
+
+expect_block "adjacent quoted + unquoted refspec git push origin \"ma\"in blocked" \
+    "$PROTECTED_FEAT" 'git push origin "ma"in'
+
+expect_block "adjacent single-quoted chunks git push origin 'ma''in' blocked" \
+    "$PROTECTED_FEAT" "git push origin 'ma''in'"
+
+expect_block "adjacent quoted cd \"$PARENT\"/../protected-repo && git push origin main blocked from allowed cwd" \
+    "$ALLOWED" "cd \"$PARENT\"/../protected-repo && git push origin main"
+
 # --- 4. Compound commands, strict refspecs, wildcards, matching, delete ---
 expect_block "compound command: allowed push then protected push" \
     "$PROTECTED" "cd '$ALLOWED' && git push origin main && cd '$PROTECTED' && git push origin main"
@@ -336,6 +418,11 @@ PY
 )" || rc=$?
 [[ "$rc" -eq 2 ]] || fail "inspection error should fail closed (exit 2), got exit $rc: $err_out"
 grep -q "BLOCKED:" <<<"$err_out" || fail "inspection error should print BLOCKED diagnostic to stderr: $err_out"
+
+# Invalid JSON on stdin exits 0 gracefully
+rc=0
+bad_json_out="$(printf '{not-valid-json' | python3 "$HOOK" 2>&1)" || rc=$?
+[[ "$rc" -eq 0 ]] || fail "invalid JSON on stdin should exit 0, got exit $rc: $bad_json_out"
 
 # --- 6. Existing guards preserved ---
 expect_block "--no-verify blocked" \

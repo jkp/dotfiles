@@ -6,18 +6,25 @@
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 PROTECTED = {'main', 'master'}
-GIT_GLOBAL_VAL_FLAGS = {'-c', '--namespace', '--super-prefix', '--config-env', '--attr-source'}
+GIT_GLOBAL_VAL_FLAGS = {'--namespace', '--super-prefix', '--attr-source'}
 GIT_PUSH_VAL_FLAGS = {'--repo', '--receive-pack', '--exec', '-o', '--push-option', '--recurse-submodules'}
+PUSH_CFG_PREFIXES = ('push.', 'remote.', 'branch.', 'alias.')
+KNOWN_NON_PUSH_GIT = {
+    'add', 'am', 'apply', 'archive', 'bisect', 'blame', 'branch', 'bundle', 'cat-file', 'checkout',
+    'cherry-pick', 'clean', 'clone', 'commit', 'config', 'describe', 'diff', 'fetch', 'format-patch',
+    'fsck', 'gc', 'grep', 'hash-object', 'init', 'log', 'ls-files', 'ls-remote', 'ls-tree',
+    'maintenance', 'merge', 'mv', 'notes', 'prune', 'pull', 'range-diff', 'rebase', 'reflog',
+    'remote', 'repack', 'reset', 'restore', 'rev-list', 'rev-parse', 'revert', 'rm', 'shortlog',
+    'show', 'sparse-checkout', 'stash', 'status', 'submodule', 'switch', 'tag', 'verify-commit',
+    'verify-tag', 'worktree',
+}
 ENV_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=(.*)$', re.DOTALL)
-REDIR_RE = re.compile(r'^(?:>>?|<<?|[<>]&|&>>?|<>|<<<)$')
-PUNCT_RE = re.compile(r'&&|\|\||;;|>>|<<|[<>]&|&>>?|<<<|<>|[;&|()<>\n]')
-CTRL_OPS = {'&&', '||', ';', ';;', '\n', '|', '&', '(', ')'}
+REDIR_OP_RE = re.compile(r'^(?:\d+)?(?:>>?|<<?|[<>]&|&>>?|<>|<<<)$')
 CONTROL_FLOW_KW = {'if', 'for', 'while', 'until', 'case', 'then', 'do', 'else', 'elif', 'fi', 'done', 'esac'}
 _UNSET = object()
 
@@ -72,67 +79,162 @@ def _is_opted_out(cwd, git_dir, work_tree):
     return cand_id is not None and cand_id[0] == target_gd
 
 
-def _has_expansion(raw):
-    in_sq = in_dq = False
-    i = 0
-    while i < len(raw):
-        ch = raw[i]
-        if ch == '\\' and not in_sq and i + 1 < len(raw):
+def _scan_cmd_subst(s, idx):
+    """Scan `$(...)` starting at `$`; return (inner, next_idx, ok)."""
+    n, start, i, depth, q = len(s), idx + 2, idx + 2, 1, None
+    while i < n and depth > 0:
+        ch = s[i]
+        if q:
+            if q == '"' and ch == '\\' and i + 1 < n:
+                i += 2
+                continue
+            if ch == q:
+                q = None
+        elif ch == '\\' and i + 1 < n:
             i += 2
             continue
-        if ch == "'" and not in_dq:
-            in_sq = not in_sq
-        elif ch == '"' and not in_sq:
-            in_dq = not in_dq
-        elif ch in '$`' and not in_sq:
-            return True
+        elif ch in "'\"":
+            q = ch
+        elif ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
         i += 1
-    return False
+    return (s[start:i - 1], i, True) if (depth == 0 and q is None) else ('', n, False)
+
+
+def _scan_backtick(s, idx, in_dq):
+    """Scan `` `...` `` starting at opening backtick; return (inner, next_idx, ok)."""
+    n, i, out = len(s), idx + 1, []
+    esc = ('\\', '`', '$', '"') if in_dq else ('\\', '`', '$')
+    while i < n:
+        ch = s[i]
+        if ch == '\\' and i + 1 < n and s[i + 1] in esc:
+            out.append(s[i + 1])
+            i += 2
+            continue
+        if ch == '`':
+            return ''.join(out), i + 1, True
+        out.append(ch)
+        i += 1
+    return '', n, False
 
 
 def _tokenize(command):
-    """Tokenize into ('OP', op) and ('WORD', text, has_exp, tilde, is_redir); fail closed on syntax error."""
-    lx = shlex.shlex(command.replace('\\\n', ''), posix=False, punctuation_chars=';&|()<>\n')
-    lx.whitespace, lx.whitespace_split = ' \t\r', True
-    try:
-        raw_tokens = list(lx)
-    except ValueError:
-        return [], False
-
-    flat = []
-    for raw in raw_tokens:
-        if raw not in CTRL_OPS and not REDIR_RE.match(raw) and all(c in ';&|()<>\n' for c in raw):
-            parts = PUNCT_RE.findall(raw)
-            if ''.join(parts) != raw:
-                return [], False
-            flat.extend(parts)
-        else:
-            flat.append(raw)
-
-    tokens, k = [], 0
-    while k < len(flat):
-        raw = flat[k]
-        if raw.endswith('$') and _has_expansion(raw) and k + 1 < len(flat) and flat[k + 1] == '(':
-            depth, k = 1, k + 2
-            while k < len(flat) and depth > 0:
-                depth += (1 if flat[k] == '(' else -1 if flat[k] == ')' else 0)
-                k += 1
-            if depth != 0:
-                return [], False
-            tokens.append(('WORD', '$(...)', True, False, False))
+    """POSIX-style scanner joining adjacent quoted/unquoted chunks and capturing `$(...)`/backtick bodies."""
+    tokens, n, i, ok = [], len(command), 0, True
+    while i < n:
+        ch = command[i]
+        if ch in ' \t\r':
+            i += 1
             continue
-        if raw in CTRL_OPS:
-            tokens.append(('OP', raw))
-        elif REDIR_RE.match(raw):
-            tokens.append(('WORD', raw, False, False, True))
-        else:
-            try:
-                parts = shlex.split(raw)
-            except ValueError:
-                return [], False
-            tokens.append(('WORD', parts[0] if parts else '', _has_expansion(raw), raw.startswith('~'), False))
-        k += 1
-    return tokens, True
+        if ch == '\\' and i + 1 < n and command[i + 1] == '\n':
+            i += 2
+            continue
+        if ch == '#':
+            while i < n and command[i] != '\n':
+                i += 1
+            continue
+        if ch == '\n':
+            tokens.append(('OP', '\n'))
+            i += 1
+            continue
+        if command[i:i + 2] in ('&&', '||', ';;'):
+            tokens.append(('OP', command[i:i + 2]))
+            i += 2
+            continue
+        if ch in ';|()' or (ch == '&' and command[i:i + 2] != '&>'):
+            tokens.append(('OP', ch))
+            i += 1
+            continue
+
+        buf, substs, has_exp, tilde, quote, started = [], [], False, (ch == '~'), None, False
+        j = i
+        while j < n and command[j].isdigit():
+            j += 1
+        is_redir = ch in '><' or command[i:i + 2] == '&>' or (j > i and j < n and command[j] in '><')
+
+        while i < n:
+            ch = command[i]
+            if quote == "'":
+                if ch == "'":
+                    quote = None
+                else:
+                    buf.append(ch)
+                i += 1
+                continue
+            if quote == '"':
+                if ch == '"':
+                    quote, i = None, i + 1
+                elif ch == '\\' and i + 1 < n:
+                    nxt = command[i + 1]
+                    if nxt != '\n':
+                        buf.append(nxt if nxt in '"\\$`' else '\\' + nxt)
+                    i += 2
+                elif ch == '$' and command[i:i + 2] == '$(':
+                    has_exp = True
+                    inner, i, sub_ok = _scan_cmd_subst(command, i)
+                    ok &= sub_ok
+                    if sub_ok:
+                        substs.append(inner)
+                    buf.append('$(...)')
+                elif ch == '`':
+                    has_exp = True
+                    inner, i, sub_ok = _scan_backtick(command, i, True)
+                    ok &= sub_ok
+                    if sub_ok:
+                        substs.append(inner)
+                    buf.append('`...`')
+                else:
+                    if ch == '$':
+                        has_exp = True
+                    buf.append(ch)
+                    i += 1
+                continue
+
+            if ch in ' \t\r\n;|()':
+                break
+            if ch in '><' and started and not is_redir:
+                break
+            if ch == '&':
+                prev = buf[-1] if buf else ''
+                if prev in '><' or (not started and command[i:i + 2] == '&>'):
+                    buf.append(ch)
+                    started, i = True, i + 1
+                    continue
+                break
+
+            started = True
+            if ch in "'\"":
+                quote, i = ch, i + 1
+            elif ch == '\\' and i + 1 < n:
+                if command[i + 1] != '\n':
+                    buf.append(command[i + 1])
+                i += 2
+            elif ch == '$' and command[i:i + 2] == '$(':
+                has_exp = True
+                inner, i, sub_ok = _scan_cmd_subst(command, i)
+                ok &= sub_ok
+                if sub_ok:
+                    substs.append(inner)
+                buf.append('$(...)')
+            elif ch == '`':
+                has_exp = True
+                inner, i, sub_ok = _scan_backtick(command, i, False)
+                ok &= sub_ok
+                if sub_ok:
+                    substs.append(inner)
+                buf.append('`...`')
+            else:
+                if ch == '$':
+                    has_exp = True
+                buf.append(ch)
+                i += 1
+
+        if quote is not None:
+            ok = False
+        tokens.append(('WORD', ''.join(buf), has_exp, tilde, is_redir, tuple(substs)))
+    return tokens, ok
 
 
 def _resolve_path(base, text, has_exp, tilde):
@@ -193,6 +295,8 @@ def _bare_push_safe(remote_arg, cwd, git_dir, work_tree):
         or _run_git(['config', '--get', f'branch.{branch}.remote'], cwd, git_dir, work_tree)
         or 'origin'
     )
+    if _run_git(['config', '--bool', '--get', f'remote.{remote}.mirror'], cwd, git_dir, work_tree) == 'true':
+        return False
     cfg = _run_git(['config', '--get-all', f'remote.{remote}.push'], cwd, git_dir, work_tree)
     if cfg:
         return all(_is_refspec_safe(line.strip(), False, branch) for line in cfg.splitlines() if line.strip())
@@ -205,14 +309,24 @@ def _bare_push_safe(remote_arg, cwd, git_dir, work_tree):
     return False  # `matching` or unknown -> fail closed
 
 
-def _check_git_push(words, cwd, env_gd, env_wt):
-    """Return True if `words` is a `git ... push` command that must be BLOCKED."""
+def _check_git_push(words, cwd, env_gd, env_wt, env_cfg_override=False, from_xargs=False):
+    """Return True if `words` is a `git ... push` (or risky alias/override) that must be BLOCKED."""
     if not words or words[0][1] or os.path.basename(words[0][0]) != 'git':
         return False
 
     c_args, raw_gd, raw_wt, i, subcmd = [], env_gd, env_wt, 1, None
+    has_push_cfg = has_alias_cfg = False
+
+    def note_cfg(kv, exp):
+        nonlocal has_push_cfg, has_alias_cfg
+        key = kv.split('=', 1)[0].strip().lower()
+        if exp or key.startswith(PUSH_CFG_PREFIXES):
+            has_push_cfg = True
+        if exp or key.startswith('alias.'):
+            has_alias_cfg = True
+
     while i < len(words):
-        t, exp, _, _ = words[i]
+        t, exp = words[i][0], words[i][1]
         if t == '-C':
             c_args.append(words[i + 1][:3] if i + 1 < len(words) else (None, True, False))
             i += 2
@@ -220,6 +334,20 @@ def _check_git_push(words, cwd, env_gd, env_wt):
             val = (t.split('=', 1)[1], exp, False) if '=' in t else (words[i + 1][:3] if i + 1 < len(words) else (None, True, False))
             i += 1 if '=' in t else 2
             raw_gd, raw_wt = (val, raw_wt) if t.startswith('--git-dir') else (raw_gd, val)
+        elif t == '-c' or (t.startswith('-c') and len(t) > 2):
+            if t == '-c':
+                kv, kexp = (words[i + 1][0], words[i + 1][1]) if i + 1 < len(words) else ('', True)
+                i += 2
+            else:
+                kv, kexp, i = t[2:], exp, i + 1
+            note_cfg(kv, kexp)
+        elif t == '--config-env' or t.startswith('--config-env='):
+            if '=' in t:
+                kv, kexp, i = t.split('=', 1)[1], exp, i + 1
+            else:
+                kv, kexp = (words[i + 1][0], words[i + 1][1]) if i + 1 < len(words) else ('', True)
+                i += 2
+            note_cfg(kv, kexp)
         elif t in GIT_GLOBAL_VAL_FLAGS:
             i += 2
         elif t.startswith('-'):
@@ -227,8 +355,6 @@ def _check_git_push(words, cwd, env_gd, env_wt):
         else:
             subcmd, i = t, i + 1
             break
-    if subcmd != 'push':
-        return False
 
     # Git applies all -C flags before resolving relative --git-dir / --work-tree paths.
     eff_dir = cwd
@@ -238,13 +364,20 @@ def _check_git_push(words, cwd, env_gd, env_wt):
     work_tree = None if raw_wt is None else (None if raw_wt[0] is None else _resolve_path(eff_dir, *raw_wt))
     unresolved = (eff_dir is None) or (raw_gd is not None and git_dir is None) or (raw_wt is not None and work_tree is None)
 
+    if subcmd != 'push':
+        if (has_alias_cfg or env_cfg_override) and subcmd is not None and subcmd not in KNOWN_NON_PUSH_GIT:
+            return not (not unresolved and _is_opted_out(eff_dir, git_dir, work_tree))
+        return False
+
     if not unresolved and _is_opted_out(eff_dir, git_dir, work_tree):
         return False
+    if has_push_cfg or env_cfg_override or from_xargs:
+        return True
 
     has_repo = pushes_all = delete_mode = end_opts = False
     repo_val, pos, j = None, [], i
     while j < len(words):
-        t, exp, _, _ = words[j]
+        t, exp = words[j][0], words[j][1]
         if not end_opts and t == '--':
             end_opts, j = True, j + 1
         elif not end_opts and t.startswith('-'):
@@ -277,28 +410,31 @@ def _check_git_push(words, cwd, env_gd, env_wt):
 
 
 def _strip_segment(words, cwd):
-    """Strip redirections, keywords, env assignments, and simple wrappers."""
-    cleaned, i = [], 0
+    """Strip redirections, keywords, env assignments, and `env` wrapper; return segment metadata."""
+    cleaned, stdin_redir, i = [], False, 0
     while i < len(words):
         if words[i][3]:
-            if cleaned and cleaned[-1][0].isdigit() and not cleaned[-1][1]:
-                cleaned.pop()
-            i += 2
+            stdin_redir |= ('<' in words[i][0])
+            i += 2 if REDIR_OP_RE.match(words[i][0]) else 1
         else:
             cleaned.append(words[i])
             i += 1
 
-    eff_cwd, env_vars, saw_cf, i = cwd, {'GIT_DIR': None, 'GIT_WORK_TREE': None, 'OLDPWD': _UNSET}, False, 0
+    eff_cwd, saw_cf, env_cfg, i = cwd, False, False, 0
+    env_vars = {'GIT_DIR': None, 'GIT_WORK_TREE': None, 'OLDPWD': _UNSET}
 
     def rec_env(t, exp):
+        nonlocal env_cfg
         k, v = t.split('=', 1)
         if k in ('GIT_DIR', 'GIT_WORK_TREE'):
             env_vars[k] = (v, exp, False)
         elif k == 'OLDPWD':
             env_vars['OLDPWD'] = _resolve_path(eff_cwd, v, exp, False) if v else None
+        elif k in ('GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS'):
+            env_cfg = True
 
     while i < len(cleaned):
-        t, exp, _, _ = cleaned[i]
+        t, exp = cleaned[i][0], cleaned[i][1]
         if not exp and t in (CONTROL_FLOW_KW | {'{', '}', '!'}):
             saw_cf |= (t in CONTROL_FLOW_KW)
             i += 1
@@ -310,7 +446,7 @@ def _strip_segment(words, cwd):
         elif not exp and t == 'env':
             i += 1
             while i < len(cleaned):
-                et, eexp, _, _ = cleaned[i]
+                et, eexp = cleaned[i][0], cleaned[i][1]
                 if et == '--':
                     i += 1
                     break
@@ -333,7 +469,7 @@ def _strip_segment(words, cwd):
     while end > i and not cleaned[end - 1][1] and cleaned[end - 1][0] in ('}', 'fi', 'done', 'esac'):
         saw_cf |= (cleaned[end - 1][0] in CONTROL_FLOW_KW)
         end -= 1
-    return cleaned[i:end], eff_cwd, env_vars['GIT_DIR'], env_vars['GIT_WORK_TREE'], env_vars['OLDPWD'], saw_cf
+    return cleaned[i:end], eff_cwd, env_vars['GIT_DIR'], env_vars['GIT_WORK_TREE'], env_vars['OLDPWD'], env_cfg, saw_cf, stdin_redir
 
 
 def _apply_dir_cmd(cmd, args, cwd, oldpwd, dirstack):
@@ -351,7 +487,7 @@ def _apply_dir_cmd(cmd, args, cwd, oldpwd, dirstack):
             break
     if i >= len(args):
         return Path.home(), cwd
-    t, exp, tilde, _ = args[i]
+    t, exp, tilde = args[i][:3]
     if t == '-' and not exp:
         return oldpwd, cwd
     return (cwd, oldpwd) if (t == '' and not exp) else (_resolve_path(cwd, t, exp, tilde), cwd)
@@ -383,10 +519,17 @@ def check_protected_push(command, base_cwd=_UNSET, _depth=0):
     for words, op in segments:
         in_pipe = after_pipe or (op == '|')
         if words:
-            cleaned, seg_cwd, env_gd, env_wt, seg_old, saw_cf = _strip_segment(words, cwd)
+            # Inspect every `$(...)` and backtick command substitution in this segment first.
+            for w in words:
+                for sub in w[4]:
+                    if check_protected_push(sub, base_cwd=cwd, _depth=_depth + 1):
+                        return True
+
+            cleaned, seg_cwd, env_gd, env_wt, seg_old, env_cfg, saw_cf, stdin_redir = _strip_segment(words, cwd)
             dir_dirty |= saw_cf
             if cleaned:
                 cmd, cmd_exp = cleaned[0][0], cleaned[0][1]
+                base_cmd = os.path.basename(cmd) if not cmd_exp else ''
                 if not cmd_exp and cmd in ('cd', 'pushd', 'popd'):
                     if not in_pipe:
                         eff_old = oldpwd if seg_old is _UNSET else seg_old
@@ -399,15 +542,40 @@ def check_protected_push(command, base_cwd=_UNSET, _depth=0):
                         else:
                             cwd = new_cwd
                             dir_dirty |= list_has_prior or saw_cf
-                elif not cmd_exp and os.path.basename(cmd) in ('sh', 'bash', 'zsh', 'fish'):
+                elif not cmd_exp and cmd == 'eval':
+                    eval_args = cleaned[2:] if len(cleaned) > 1 and cleaned[1][0] == '--' else cleaned[1:]
+                    if eval_args and check_protected_push(' '.join(w[0] for w in eval_args), base_cwd=seg_cwd, _depth=_depth + 1):
+                        return True
+                elif base_cmd in ('sh', 'bash', 'zsh', 'fish'):
                     for k in range(1, len(cleaned) - 1):
                         f = cleaned[k][0]
                         if not cleaned[k][1] and f.startswith('-') and not f.startswith('--') and 'c' in f[1:]:
                             if check_protected_push(cleaned[k + 1][0], base_cwd=seg_cwd, _depth=_depth + 1):
                                 return True
                             break
-                elif _check_git_push(cleaned, seg_cwd, env_gd, env_wt):
-                    return True
+                elif base_cmd == 'git':
+                    if _check_git_push(cleaned, seg_cwd, env_gd, env_wt, env_cfg_override=env_cfg):
+                        return True
+                else:
+                    # Wrapped git or shell -c invocations (timeout, gtimeout, sudo, nice, mise exec --, xargs, ...).
+                    from_xargs = (base_cmd == 'xargs' and (after_pipe or stdin_redir))
+                    wrap_cfg = env_cfg
+                    for idx in range(1, len(cleaned)):
+                        wt, wexp = cleaned[idx][0], cleaned[idx][1]
+                        if ENV_RE.match(wt) and wt.split('=', 1)[0] in ('GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS'):
+                            wrap_cfg = True
+                        if not wexp and os.path.basename(wt) == 'git':
+                            if _check_git_push(cleaned[idx:], seg_cwd, env_gd, env_wt, env_cfg_override=wrap_cfg, from_xargs=from_xargs):
+                                return True
+                            break
+                        if not wexp and os.path.basename(wt) in ('sh', 'bash', 'zsh', 'fish'):
+                            for k in range(idx + 1, len(cleaned) - 1):
+                                f = cleaned[k][0]
+                                if not cleaned[k][1] and f.startswith('-') and not f.startswith('--') and 'c' in f[1:]:
+                                    if check_protected_push(cleaned[k + 1][0], base_cwd=seg_cwd, _depth=_depth + 1):
+                                        return True
+                                    break
+                            break
             elif not in_pipe and seg_old is not _UNSET and op != '||':
                 oldpwd = seg_old
 
