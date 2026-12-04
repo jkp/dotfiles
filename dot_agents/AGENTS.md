@@ -60,6 +60,7 @@ to initialise a tracker or change team policy. Repository requirements still app
   - Running servers or daemons for testing
   - Debugging scripts that might hang
   - Any command where you need to see initial output but don't need it to run forever
+- When `NICELY=1` is set, this machine shares CPU and memory through nicely. Before running a heavy build, test or check command (`cargo test`, `pytest`, `go test ./...`, a bundler), or writing a task that runs one, load the configuring-tasks skill and send the command through `nicely` unless its entrypoint already does.
 
 ## When Scripts Are Slow, Go Native
 

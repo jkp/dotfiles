@@ -59,6 +59,8 @@ bash -n "$WORK/install.sh"
 for repo in t3dotgg/tstack vercel-labs/skills mwunsch/termscope mattpocock/skills DietrichGebert/ponytail; do
     grep -q "$repo" "$WORK/install.sh" || fail "installer misses $repo"
 done
+grep -q 'skills supertest-ai/nicely configuring-tasks' "$WORK/install.sh" || fail "installer misses nicely's configuring-tasks skill"
+grep -q 'NICELY=1.*configuring-tasks' "$agents_md" || fail "AGENTS.md must send heavy commands through nicely when NICELY=1"
 
 # Claude settings: entries added, other keys kept, already-correct input untouched.
 claude="$HERE/dot_claude/modify_private_settings.json"
