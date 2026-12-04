@@ -1,0 +1,15 @@
+{
+  "conversationId": "00000000-0000-4000-8000-000000000001",
+  "cwd": "/tmp/example",
+  "hookEventName": "PreToolUse",
+  "modelName": "gemini-4-neon-high",
+  "stepIdx": 2,
+  "toolCall": {
+    "args": {
+      "task": "Reply pong",
+      "toolSummary": "Probe delegate"
+    },
+    "id": "call_1",
+    "name": "mcp_t3-code_delegate_task"
+  }
+}

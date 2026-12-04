@@ -32,6 +32,8 @@ render() { # render <on|off> <template> [onFailureBlock] < input
 }
 claude="$HERE/dot_claude/modify_private_settings.json"
 codex="$HERE/dot_codex/modify_private_config.toml"
+agy_rel=".t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/hooks.json"
+antigravity="$HERE/dot_t3/private_userdata/private_providers/private_antigravity/private_ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/modify_private_hooks.json"
 
 # --- Claude settings.json -----------------------------------------------------
 render on "$claude" </dev/null >"$WORK/c-empty.json"
@@ -292,6 +294,48 @@ assert off['hooks']['state']['/x/hooks.json:stop:1:0'] == {'trusted_hash': 'sha2
 assert not any(k.startswith(cfg) for k in off['hooks']['state']), off['hooks']['state']
 PY
 
+# --- Antigravity hooks.json ---------------------------------------------------
+render on "$antigravity" </dev/null >"$WORK/a-empty.json"
+render on "$antigravity" <"$FIX/antigravity-hooks.json" >"$WORK/a-live.json"
+render on "$antigravity" <"$WORK/a-live.json" >"$WORK/a-again.json"
+cmp -s "$WORK/a-live.json" "$WORK/a-again.json" || fail "Antigravity coord hooks don't re-render idempotently"
+render off "$antigravity" <"$WORK/a-live.json" >"$WORK/a-off.json"
+render off "$antigravity" <"$WORK/a-empty.json" >"$WORK/a-off-only.json"
+render off "$antigravity" </dev/null >"$WORK/a-off-empty.json"
+[[ ! -s "$WORK/a-off-only.json" ]] || fail "host off on coord-only Antigravity hooks.json didn't empty it: $(cat "$WORK/a-off-only.json")"
+[[ ! -s "$WORK/a-off-empty.json" ]] || fail "host off on empty Antigravity hooks.json didn't stay empty: $(cat "$WORK/a-off-empty.json")"
+python3 - "$FIX/antigravity-hooks.json" "$WORK/a-stale-in.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d['coord'] = {'PreToolUse': [{'matcher': 'old', 'hooks': [{'type': 'command', 'command': 'coord hook PreToolUse', 'timeout': 9}]}]}
+json.dump(d, open(sys.argv[2], 'w'))
+PY
+render on "$antigravity" <"$WORK/a-stale-in.json" >"$WORK/a-stale.json"
+cmp -s "$WORK/a-live.json" "$WORK/a-stale.json" || fail "stale Antigravity coord entry wasn't replaced cleanly"
+
+python3 - "$WORK" "$FIX" <<'PY'
+import json, pathlib, sys
+w, fix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+load = lambda n: json.loads((w / n).read_text())
+MATCHER = 'mcp_t3-code_(delegate_task|t3_thread_launch|tool_call)'
+live_in = json.loads((fix / 'antigravity-hooks.json').read_text())
+for name in ('a-empty.json', 'a-live.json', 'a-stale.json'):
+    d = load(name)
+    coord = d['coord']
+    assert set(coord) == {'PreToolUse', 'PostToolUse'}, (name, coord)
+    for ev in ('PreToolUse', 'PostToolUse'):
+        [g] = coord[ev]
+        assert g['matcher'] == MATCHER, (name, ev, g)
+        [h] = g['hooks']
+        assert h['type'] == 'command' and h['timeout'] == 5, (name, ev, h)
+        assert h['command'] == f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; exec coord hook {ev}', h
+        assert 'onFailure' not in h, (name, ev, h)
+live = load('a-live.json')
+assert live['lint-checker'] == live_in['lint-checker'], live
+off = load('a-off.json')
+assert off == live_in, off
+PY
+
 # --- Kill switch, through the exact rendered command strings ----------------------
 mkdir -p "$WORK/stub"
 cat >"$WORK/stub/coord" <<EOF
@@ -300,18 +344,19 @@ printf '%s\n' "\$*" >>"$WORK/stub.log"
 cat >>"$WORK/stub.log"
 EOF
 chmod +x "$WORK/stub/coord"
-python3 - "$WORK/c-live.json" "$WORK/x-live.toml" >"$WORK/commands" <<'PY'
+python3 - "$WORK/c-live.json" "$WORK/x-live.toml" "$WORK/a-live.json" >"$WORK/commands" <<'PY'
 import json, sys, tomllib
 c = json.load(open(sys.argv[1]))['hooks']
 x = tomllib.load(open(sys.argv[2], 'rb'))['hooks']
-for harness, hooks in (('claude', c), ('codex', x)):
+a = json.load(open(sys.argv[3]))['coord']
+for harness, hooks in (('claude', c), ('codex', x), ('antigravity', a)):
     for ev in ('PreToolUse', 'PostToolUse'):
         for g in hooks[ev]:
             for h in g['hooks']:
                 if 'coord hook ' in h['command']:
                     print(f"{harness}\t{ev}\t{h['command']}")
 PY
-[[ "$(wc -l <"$WORK/commands")" -eq 4 ]] || fail "expected 4 coord commands, got: $(cat "$WORK/commands")"
+[[ "$(wc -l <"$WORK/commands")" -eq 6 ]] || fail "expected 6 coord commands, got: $(cat "$WORK/commands")"
 # Two switches: the marker file (instant, no restart) and the env var (set where T3 starts).
 mkdir -p "$WORK/on-home" "$WORK/off-home/.config/coord"
 touch "$WORK/off-home/.config/coord/hooks-off"
@@ -338,14 +383,16 @@ done <"$WORK/commands"
 # --- Matchers: which payloads reach coord at all -----------------------------------
 # Every rendered command whose event and matcher fit a payload, as the harness picks them. Claude and
 # Codex differ on anchoring, so each coord matcher must give the same answer either way.
-dispatch() { # dispatch <claude|codex> <payload> [tool_name]
-    python3 - "$WORK/c-live.json" "$WORK/x-live.toml" "$@" <<'PY'
+dispatch() { # dispatch <claude|codex|antigravity> <payload> [tool_name]
+    python3 - "$WORK/c-live.json" "$WORK/x-live.toml" "$WORK/a-live.json" "$@" <<'PY'
 import json, re, sys, tomllib
 c = json.load(open(sys.argv[1]))['hooks']
 x = tomllib.load(open(sys.argv[2], 'rb'))['hooks']
-p = json.load(open(sys.argv[4]))
-tool = sys.argv[5] if len(sys.argv) > 5 else p.get('tool_name', '')
-for g in {'claude': c, 'codex': x}[sys.argv[3]].get(p['hook_event_name'], []):
+a = json.load(open(sys.argv[3]))['coord']
+p = json.load(open(sys.argv[5]))
+event = p.get('hook_event_name') or p.get('hookEventName')
+tool = sys.argv[6] if len(sys.argv) > 6 else (p.get('tool_name') or (p.get('toolCall') or {}).get('name', ''))
+for g in {'claude': c, 'codex': x, 'antigravity': a}[sys.argv[4]].get(event, []):
     m = g.get('matcher')
     for h in g['hooks']:
         if 'coord hook ' not in h['command']:
@@ -356,13 +403,13 @@ for g in {'claude': c, 'codex': x}[sys.argv[3]].get(p['hook_event_name'], []):
             print(h['command'])
 PY
 }
-reaches() { # reaches <claude|codex> <payload> [tool_name]: coord gets the event and the payload
+reaches() { # reaches <claude|codex|antigravity> <payload> [tool_name]: coord gets the event and the payload
     local cmds
     cmds="$(dispatch "$@")" || fail "dispatch failed: $*"
     [[ "$(wc -l <<<"$cmds")" -eq 1 && -n "$cmds" ]] || fail "$* should run exactly one coord command, got: $cmds"
     : >"$WORK/stub.log"
     env -u COORD_HOOKS_OFF HOME="$WORK/on-home" PATH="$WORK/stub:$PATH" sh -c "$cmds" <"$2"
-    [[ "$(head -1 "$WORK/stub.log")" == "hook $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hook_event_name"])' "$2")" ]] \
+    [[ "$(head -1 "$WORK/stub.log")" == "hook $(python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(p.get("hook_event_name") or p["hookEventName"])' "$2")" ]] \
         && cmp -s <(tail -n +2 "$WORK/stub.log") "$2" || fail "$* didn't reach coord with its payload"
 }
 misses() { # misses <claude|codex> <payload> [tool_name]: no coord command runs
@@ -402,6 +449,18 @@ misses claude "$FIX/claude-post-delegate.json" AskUserQuestion
 misses claude "$FIX/claude-pre-delegate.json" AskUserQuestion
 misses claude "$WORK/prompt.json"
 misses codex "$WORK/prompt.json"
+# Antigravity: eager delegate/launch and deferred tool_call reach coord; other T3 and builtin tools miss.
+reaches antigravity "$FIX/antigravity-pre-delegate.json"
+reaches antigravity "$FIX/antigravity-post-delegate.json"
+reaches antigravity "$FIX/antigravity-pre-launch.json"
+for tool in mcp_t3-code_delegate_task mcp_t3-code_t3_thread_launch mcp_t3-code_tool_call; do
+    reaches antigravity "$FIX/antigravity-pre-delegate.json" "$tool"
+    reaches antigravity "$FIX/antigravity-post-delegate.json" "$tool"
+done
+for tool in mcp_t3-code_orchestrator_capabilities mcp_t3-code_task_status mcp_t3-code_tool_search run_command read_file; do
+    misses antigravity "$FIX/antigravity-pre-delegate.json" "$tool"
+    misses antigravity "$FIX/antigravity-post-delegate.json" "$tool"
+done
 
 # --- mise pin, credentials, coord config, host gating -----------------------------
 grep -qF "credential_command = 'gh auth token --hostname \"\$MISE_CREDENTIAL_HOST\"'" "$HERE/dot_config/mise/config.toml" \
@@ -412,13 +471,13 @@ managed() { cz --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}
 for machine in "darwin tkol" "linux orchestra"; do
     # shellcheck disable=SC2086 # two words: os hostname
     m="$(managed $machine)"
-    for f in .config/coord/config.toml .config/mise/conf.d/coord.toml; do
+    for f in .config/coord/config.toml .config/mise/conf.d/coord.toml "$agy_rel"; do
         grep -qx "$f" <<<"$m" || fail "$machine doesn't get $f"
     done
 done
 for machine in "darwin agatas-mac" "linux some-box"; do
     # shellcheck disable=SC2086
-    if managed $machine | grep -E '^\.config/(coord/|mise/conf\.d/coord)'; then fail "$machine gets coord"; fi
+    if managed $machine | grep -E '^(\.config/(coord/|mise/conf\.d/coord)|\.t3/)'; then fail "$machine gets coord"; fi
 done
 cfg_tmpl="$HERE/dot_config/coord/config.toml.tmpl"
 for host in tkol orchestra; do
@@ -532,6 +591,26 @@ if [[ -n "${COORD_BIN:-}" ]]; then
     [[ -z "$out" ]] || fail "Claude delegate result printed: $out"
     out="$(run codex PostToolUse "$FIX/codex-post-delegate.json")" || fail "Codex delegate result made coord exit non-zero"
     [[ -z "$out" ]] || fail "Codex delegate result printed: $out"
+    # Antigravity: top-level delegate and outside-T3 pass silently; delegated child gets Antigravity deny JSON; kill switch silences it.
+    agy_delegate="$FIX/antigravity-pre-delegate.json"
+    out="$(run antigravity PreToolUse "$agy_delegate" T3CODE_THREAD_ID=mcp:e2e-coordinator)"
+    [[ -z "$out" ]] || fail "top-level Antigravity delegate spoke: $out"
+    out="$(run antigravity PreToolUse "$agy_delegate")"
+    [[ -z "$out" ]] || fail "Antigravity coord spoke outside T3: $out"
+    for p in "$agy_delegate" "$FIX/antigravity-pre-launch.json"; do
+        out="$(run antigravity PreToolUse "$p" T3CODE_THREAD_ID=thread:delegated-task:e2e-child)"
+        python3 -c 'import json,sys; o=json.loads(sys.argv[1]); assert o["decision"]=="deny" and o["reason"], o' "$out" \
+            || fail "Antigravity delegated child wasn't denied through the rendered hook ($p): $out"
+    done
+    out="$(run antigravity PreToolUse "$agy_delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child COORD_HOOKS_OFF=1)"
+    [[ -z "$out" ]] || fail "COORD_HOOKS_OFF=1 didn't silence Antigravity coord: $out"
+    mkdir -p "$WORK/.config/coord" && touch "$WORK/.config/coord/hooks-off"
+    out="$(run antigravity PreToolUse "$agy_delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child)"
+    [[ -z "$out" ]] || fail "~/.config/coord/hooks-off didn't silence Antigravity coord: $out"
+    rm "$WORK/.config/coord/hooks-off"
+    out="$(run antigravity PostToolUse "$FIX/antigravity-post-delegate.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
+        || fail "Antigravity delegate result made coord exit non-zero"
+    [[ -z "$out" ]] || fail "Antigravity delegate result printed: $out"
     echo "PASS: e2e through the rendered commands with $COORD_BIN"
 else
     echo "SKIP: e2e with a real coord (set COORD_BIN)"

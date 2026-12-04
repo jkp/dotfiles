@@ -12,3 +12,6 @@
   `tests/fixtures/hooks/` at `10be5d84` (feat/hooks), which recorded them from the hooks spike.
 - `claude-post-delegate.json`, `codex-post-delegate.json` (a `mcp__t3_code_direct__delegate_task` result): copied
   unchanged from jkp/coord `tests/fixtures/hooks/` at `5e8a656` (feat/hooks), whose README gives their sources.
+- `antigravity-hooks.json`, `antigravity-pre-delegate.json`, `antigravity-pre-launch.json`,
+  `antigravity-post-delegate.json`: shaped like Antigravity's `hooks.json` and camelCase `toolCall` payloads
+  (eager `mcp_t3-code_delegate_task` and deferred `mcp_t3-code_tool_call` for `t3_thread_launch`) observed in T3 Code.

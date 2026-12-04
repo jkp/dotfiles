@@ -1,0 +1,17 @@
+{
+  "conversationId": "00000000-0000-4000-8000-000000000001",
+  "cwd": "/tmp/example",
+  "error": "",
+  "hookEventName": "PostToolUse",
+  "modelName": "gemini-4-neon-high",
+  "result": "Created At: 2026-12-04T01:18:03Z\nCompleted At: 2026-12-04T01:18:04Z\n{\"taskId\":\"node:delegated-task:1\",\"status\":\"starting\"}",
+  "stepIdx": 2,
+  "toolCall": {
+    "args": {
+      "task": "Reply pong",
+      "toolSummary": "Probe delegate"
+    },
+    "id": "call_1",
+    "name": "mcp_t3-code_delegate_task"
+  }
+}

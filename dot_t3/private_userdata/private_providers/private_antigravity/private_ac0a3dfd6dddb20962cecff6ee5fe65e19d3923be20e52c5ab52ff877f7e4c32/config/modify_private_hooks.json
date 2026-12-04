@@ -1,0 +1,21 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /* Antigravity hooks under T3 Code's isolated GEMINI_HOME (~/.t3/userdata/providers/antigravity/sha256("antigravity")/config/hooks.json).
+       T3 symlinks AGENTS.md, GEMINI.md, skills.json, and mcp_config.json from ~/.gemini, but intentionally excludes hooks.json.
+       Owns only the top-level "coord" hook entry on coord hosts (.chezmoidata.yaml: coord.hosts), keeping all foreign entries as they are. */ -}}
+{{- $in := .chezmoi.stdin -}}
+{{- $s := dict -}}
+{{- if trim $in }}{{ $s = fromJson $in }}{{ end -}}
+{{- $out := deepCopy $s -}}
+{{- $_ := unset $out "coord" -}}
+{{- if hasKey .coord.hosts .chezmoi.hostname -}}
+{{-   $matcher := "mcp_t3-code_(delegate_task|t3_thread_launch|tool_call)" -}}
+{{-   $pre := list (dict "matcher" $matcher "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" "PreToolUse") "timeout" 5))) -}}
+{{-   $post := list (dict "matcher" $matcher "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" "PostToolUse") "timeout" 5))) -}}
+{{-   $_ := set $out "coord" (dict "PreToolUse" $pre "PostToolUse" $post) -}}
+{{- end -}}
+{{- if not $out -}}
+{{- else if and (trim $in) (eq (toJson $s) (toJson $out)) -}}
+{{- $in -}}
+{{- else -}}
+{{- toPrettyJson "  " $out }}
+{{ end -}}
