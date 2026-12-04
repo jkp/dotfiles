@@ -25,8 +25,16 @@ if status is-interactive
     abbr --add gc gib commit
 end
 
-# Activate mise if available
-command -v mise &>/dev/null && mise activate fish | source
+# Activate mise if available: interactive shells get direct PATH activation (live
+# updates on each prompt); non-interactive shells (e.g. T3 Code's login-shell PATH
+# snapshot) get shims so tool upgrades take effect without restarting the app.
+if command -q mise
+    if status is-interactive
+        mise activate fish | source
+    else
+        mise activate fish --shims | source
+    end
+end
 
 # Initialize zoxide if available
 command -v zoxide &>/dev/null && zoxide init fish --cmd n | source
