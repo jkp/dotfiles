@@ -132,4 +132,7 @@ load-pitchfork.sh
 {{ if not (hasKey .coord.hosts .chezmoi.hostname) }}
 .config/coord
 .config/mise/conf.d/coord.toml
+{{ if not (stat (joinPath (toString .chezmoi.destDir) ".t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/hooks.json")) }}
+.t3
+{{ end }}
 {{ end }}
