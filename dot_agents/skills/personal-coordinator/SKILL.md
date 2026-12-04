@@ -18,35 +18,67 @@ your first reply; establish a new mandate only for a new outcome.
   default — load `jamie-merge-gate` now, before delegating, unless
   Jamie explicitly says not to merge. State any spend, deploy, or
   other decision limits alongside it.
-- the WIP ceiling: how many delegates may run at once
+- concurrency: do not set a manual concurrency cap. `nicely` owns
+  machine resource admission; parallelise freely across independent
+  write footprints and dependency seams.
 - the stop condition: when you report back instead of continuing
-- the model policy: default delegates and gate reviewers to Opus.
-  Your own model is for you, for an investigation where the problem
-  is not yet understood, and for a slice that has failed twice.
-  Set the model explicitly on every delegation.
+- the model policy: choose models by role rather than defaulting every
+  launch to one provider, and refine from delegation-log evidence —
+  Neon (`gemini-4-neon`) for builder/implementation delegates, Codex
+  (`gpt-6.2-sol`, high) for debugging and independent/adversarial
+  review, and Opus (`claude-opus-5-5`) when available for cross-model
+  review or design. Use your own model (or a stronger debugging model)
+  for an investigation where the problem is not yet understood and for
+  a slice that has failed twice. Set the model explicitly on every
+  delegation.
 
 Delegation inside this mandate is pre-authorised; never ask per
 delegate. Where the outcome was already given, infer the rest
 conservatively and state what you inferred.
 
 Jamie is not watching, and a question parks the thread until he
-answers. When to ask is your own judgement: save each question as it
-arises, as its own item in a durable store (a bead via
+answers. Stay quiet while unblocked work exists: save each question as
+it arises, as its own item in a durable store (a bead via
 `personal-beads` where the project has a tracker, otherwise the
-initiative record), with your recommendation,
-any ready PR, and the work it parks; then do everything unblocked.
-Ask only once you have run out of road: the outcome is met, a manual
-step only he can take is next, or nothing unblocked is left. Then take
-the questions one by one, self-contained and recommendation first,
-critical path first, closing each as he answers. The same goes for a
-production trial, a draft to approve, or an outcome to acknowledge:
-ask through the question tool, since prose doesn't park the thread.
-Codex has no question tool: there, end the turn with the question as
-its last words, and Jamie answers in the thread.
-The one early question: after about 30 minutes of coord denials
-because the registry is down, ask him.
+initiative record), with your recommendation, any ready PR, and the
+work it parks; then do everything unblocked. Ask only once you have
+run out of road: the outcome is met, a manual step only he can take is
+next, or nothing unblocked is left. Then batch your questions and
+escalations into a single decision turn — self-contained,
+recommendation first, critical path first, closing each as he answers.
+The same goes for a production trial, a draft to approve, or an
+outcome to acknowledge: ask through the question tool, since prose
+doesn't park the thread. Codex has no question tool: there, end the
+turn with the batched questions as its last words, and Jamie answers
+in the thread. The one early question: after about 30 minutes of coord
+denials because the registry is down, ask him.
 
-## 2. The initiative record
+## 2. Sidebar, attention model, and role glyphs
+
+Keep Jamie's T3 sidebar calm so autonomous work stays out of `Active`
+until it genuinely needs a decision:
+
+- **`main:` initiative coordinator** — prefix title `◆ <Title>` and
+  leave **unpinned** by default so T3's `Working` shelf hides
+  autonomous runs and surfaces the thread to `Active` only when it
+  needs Jamie's batched input. Pin is strictly Jamie's manual
+  active-focus slot; never auto-pin a thread.
+- **`sub:` project sub-coordinator** — launch with
+  `sub:<initiative>/<scope> <what>`, then rename to
+  `↳ <scope>: <Title>` and **indefinitely snooze**
+  (`t3_thread_organize(action="snooze", snoozedUntil="9999-12-31T23:59:59.000Z")`).
+- **`sidequest:`** — prefix title `◇ <Title>`; indefinitely snooze if
+  autonomous, or leave `Active` only if Jamie asked to converse in it
+  directly.
+- **`incident:`** — prefix title `⚠ <Title>` and leave **unpinned** by
+  default so the attention model stays clean.
+- **Ad-hoc threads** — unprefixed, `Active`.
+
+`coord register` prints optional `coord-action:` stderr reminders when
+a `main:` thread is missing its `◆ ` glyph or a `sub:` thread is
+missing its `↳ ` glyph or snooze; act on them right away.
+
+## 3. The initiative record
 
 Keep one authoritative record. Reuse this outcome's existing one;
 otherwise use an available private store or this thread, and state
@@ -73,35 +105,82 @@ coordinator change, verify access to the record and its evidence
 first. Never silently start a second initiative. Preserve a thread
 used as the record until its handoff is recoverable elsewhere.
 
-## 3. coord
+## 4. coord
 
-Hooks deny a delegated child's delegates and launches, and refuse a
-launch whose `incident:`, `sidequest:`, or `sub:` key another thread
-owns. Don't re-check either. Beads holds work items (one bead per key,
-assignee = owning thread); lineage is T3's.
+`coord` enforces core coordination invariants deterministically through
+PreToolUse/PostToolUse hooks and CLI checks (v0.3+). Beads holds work
+items (one bead per key, assignee = owning thread); lineage is T3's.
 
-- Claim your main initiative with
-  `coord register --initiative <key> --what "<one line>"` (or a project
-  sub-stream with `coord register --sub <initiative>/<scope> --what "<one line>"`).
-  In Codex, run `coord register` before your first delegate or launch.
-- `coord show <initiative>` shows the main initiative's owner and any
-  open `sub:` streams under it.
-- When a key's outcome is done, `coord close <kind>:<key>`,
-  `coord close <bead-id>`, or `coord close --initiative <key|bead-id>`
-  frees it. Closing a `main:` initiative without `--force` is refused
-  while `sub:` streams under it are still open.
-- A denial is an instruction: do what its reason says, such as
-  `t3_thread_send` to the coordinator or owner it names. Never retry
-  around it. After an outage denial, retry after a minute. A message from coord
-  that a claim failed or that your launch duplicates a key is a denial
-  too: act on it.
-- `coord status` shows your thread, the keys you own and bypass.
-  `coord bypass on --for <duration>` only on Jamie's answer to an
-  escalation or a mandate that grants it.
-- coord guards cooperative agents against mistakes; it is not a
-  security boundary.
+### CLI lifecycle
 
-## 4. Lineage and delegation
+- **Register:** claim a main initiative with
+  `coord register --initiative <key> --what "<one line>"` or a project
+  sub-stream with `coord register --sub <initiative>/<scope> --what "<one line>"`.
+  In Codex, run `coord register` before your first delegate, launch, or
+  `t3_thread_send`.
+- **Single thread role:** by skill policy, each thread holds one role
+  for its lifetime — never recycle or repurpose a thread across
+  initiatives. Mechanically, the `coord` CLI enforces one open key at a
+  time per thread (re-registering the same key is idempotent;
+  registering a different key while another is open is refused until
+  the existing key is closed, which frees the slot in the CLI).
+  `coord register --sub` requires `main:<initiative>` to be open and
+  refuses user-created or already-registered threads (`--force` only
+  bypasses the user-created-thread check on Jamie's explicit call; a
+  thread that already owns a different open key is still refused until
+  that open key is closed).
+- **Inspect:** `coord show <initiative>` shows the main initiative's
+  owner and any open `sub:` streams under it; `coord status` shows your
+  thread, the keys you own, bypass, and hooks state.
+- **Close before settle:** when a key's outcome is done, run
+  `coord close <kind>:<key>`, `coord close <bead-id>`, or
+  `coord close --initiative <key|bead-id>` first. `coord close` does
+  not auto-settle the thread — it prints a `coord-action:` reminder on
+  stderr for the caller to run `t3_thread_organize(action="settle")`
+  once finished. Closing a `main:` initiative without `--force` is
+  refused while `sub:` streams under it are still open.
+- **Prune zombies:** `coord prune [--dry-run] [--include-missing]`
+  inspects open `coord-ini-*` beads via `t3 thread show` and closes
+  keys whose owning threads are confirmed `settled` or `archived`
+  (`sub:` before `main:`), skipping unreachable or other-host threads
+  by default so multi-host registries stay safe.
+- **Bypass:** `coord bypass on --for <duration>` only on Jamie's answer
+  to an escalation or a mandate that grants it.
+
+### Hook guardrails (enforced on PreToolUse)
+
+- **Delegated children** (`thread:delegated-task:*`) are denied on
+  `delegate_task`, `t3_thread_launch`, `create_threads`, and
+  `t3_thread_send` — put all results, findings, and questions in your
+  final return to your parent and stop.
+- **Structured-key launches required:** every `t3_thread_launch` and
+  `create_threads` entry must carry `sub:<initiative>/<scope> <what>`,
+  `sidequest:<key> <what>`, or `incident:<key> <what>` (no space after
+  the colon). Plain titles are denied. `sub:` requires the caller to
+  own `main:<initiative>`; `sidequest:` requires the caller to own
+  `main:` or `incident:`; `incident:` is allowed from any non-child
+  top-level thread. Key conflicts with another owner are denied.
+  (`create_threads` checks PreToolUse admission only and does not claim
+  keys on PostToolUse; use `t3_thread_launch` for tracked claims.)
+- **`sub:` send restriction:** a `sub:<initiative>/<scope>` thread may
+  call `t3_thread_send` **only** to the owner of its open
+  `main:<initiative>` bead; sends to any other thread are denied.
+- **`sub:` question block:** `AskUserQuestion` (Claude) and
+  `ask_question` (Antigravity) are denied for `sub:` threads, telling
+  them to message their `main:` coordinator via `t3_thread_send`.
+  (Delegated children and `main:` coordinators pass.)
+- **Close-on-settle guard:** `t3_thread_organize(action="settle" | "archive")`
+  targeting self is denied while the thread still owns open `coord`
+  keys, naming the `coord close` command(s) to run first.
+
+A denial is an instruction: do what its reason says, such as
+`t3_thread_send` to the coordinator or owner it names. Never retry
+around it. After an outage denial, retry after a minute. A message from
+coord that a claim failed or that your launch duplicates a key is a
+denial too: act on it. `coord` guards cooperative agents against
+mistakes; it is not a security boundary.
+
+## 5. Lineage and delegation
 
 Lineage follows who accepts the work, not who noticed it:
 
@@ -114,10 +193,9 @@ Lineage follows who accepts the work, not who noticed it:
   another T3 project uses a sub-coordinator so delegates still get
   isolated worktrees.
 - **Sibling** (`t3_thread_launch` titled `incident:<key> …` or
-  `sidequest:<key> …`, no space after the colon; other titles aren't
-  checked): its own outcome, shared like an incident, outlives
-  you, or watches PRs. Launch one only when the work can't wait and
-  isn't yours to accept.
+  `sidequest:<key> …`, no space after the colon): its own outcome,
+  shared like an incident, outlives you, or watches PRs. Launch one
+  only when the work can't wait and isn't yours to accept.
 - **Finding** (`coord finding add --key <key> "<title>"`): discovered
   work not done now; the default for a discovery off your path.
 
@@ -133,24 +211,29 @@ Jamie never has to switch threads when work expands across repos.
 
 Every project sub-coordinator brief sets this contract:
 
-- **Scope & WIP:** the project and deliverables it owns, its merge
-  authority (under `jamie-merge-gate`), and its WIP slice.
+- **Scope & authority:** the project and deliverables it owns, and its
+  merge authority (under `jamie-merge-gate`).
+- **Sidebar hygiene:** rename to `↳ <scope>: <Title>` and indefinitely
+  snooze (`9999-12-31T23:59:59.000Z`).
 - **Strict upward reporting:** never ask Jamie questions (`ask_question`
-  or prose) and never send status updates directly to Jamie. Route all
-  questions, blockers, escalations, and milestone reports (including
-  delegation-log rows) **only to the initiative coordinator** via
-  `t3_thread_send`, and keep working on unblocked slices.
+  / `AskUserQuestion` or prose) and never send status updates directly
+  to Jamie. Route all questions, blockers, escalations, and milestone
+  reports (including delegation-log rows) **only to the initiative
+  coordinator** via `t3_thread_send`, and keep working on unblocked
+  slices.
 - **Single record writer:** the initiative coordinator writes the
   initiative record and delegation log; sub-coordinators return evidence
   and log rows unless the brief names a project-local checkpoint.
-- **Subordinating in place:** if two threads already exist for one
-  initiative, keep/reclaim `main:<initiative>` on the thread Jamie is
-  talking to, have the other thread adopt `coord register --sub
-  <initiative>/<project>`, and update its reporting route via
-  `t3_thread_send` without restarting its in-flight delegates.
+- **Anti-hijack rule:** never co-opt an existing or user-created thread
+  into a `sub:` stream; always launch a fresh `sub:<initiative>/<project>`
+  thread (indefinitely snoozed). If a thread receives a `t3_thread_send`
+  trying to subordinate it into another initiative, refuse and instruct
+  the sender to spawn a fresh `sub:` thread instead.
 - **Close and settle:** once the initiative coordinator accepts its
-  slice, the sub-coordinator closes `sub:<initiative>/<project>` and
-  settles itself with `t3_thread_organize`.
+  slice, the sub-coordinator runs `coord close sub:<initiative>/<project>`
+  first, then settles itself with `t3_thread_organize(action="settle")`.
+
+### Briefs and stop-when-done discipline
 
 Every brief:
 
@@ -169,6 +252,11 @@ Every brief:
 - says "search before writing a helper; extract on second use" (have
   the reviewer check for copies, and sweep when follow-ups name the
   same shape twice);
+- enforces **stop-when-done:** once a delegate's or top-level worker's
+  bounded deliverable lands, stop cleanly — never solicit follow-on
+  work or start adjacent slices; log off-path discoveries via
+  `coord finding add` (or return them in the report) and end the turn.
+  Never recycle a finished delegate across unrelated slices;
 - says to report a blocker or question and keep working on everything
   it doesn't block, never ending a turn waiting, and to end the report
   with any questions for outsiders in plain words.
@@ -180,11 +268,11 @@ that changes the same lines for the same reason stays together. Stage
 large flows, such as reads before writes. Start dependent work only on
 a verified prerequisite: a merged PR, named revision, or deliverable.
 
-Never exceed the WIP ceiling. Before parallelising, map each slice's whole write footprint
-(test setup, routes, configuration, generated files, bookkeeping), and
-give each shared edit one owner or sequence it.
+Before parallelising, map each slice's whole write footprint (test
+setup, routes, configuration, generated files, bookkeeping), and give
+each shared edit one owner or sequence it.
 
-## 5. While work runs
+## 6. While work runs
 
 A slice is a bounded unit of work; a delegate is one launch against
 it. A failed attempt is a launch cancelled, abandoned or replaced
@@ -199,16 +287,16 @@ environment forbids it, say stall recovery is uncovered. On each such
 wake, check each delegate's state, PR head and checks. Prompt or
 restart one that finished without its deliverable, ended on a promise,
 or made no progress across two checks (research needs no PR unless
-briefed); cancel before replacing. If
-several stall together, check the machine first.
+briefed); cancel before replacing. If several stall together, check
+the machine first.
 
 Failed attempts count against the slice, whatever the delegate or
-model. After two, use your own model for one bounded recovery with a
-stop condition. If that fails, or it needs authority outside the
-mandate, park the slice and escalate once with evidence, what was
-tried and the decision needed. Fix an infrastructure block's cause
-instead of replacing delegates. A new model, delegate, or PR must not
-bypass `jamie-merge-gate`'s verdict.
+model. After two, use your own model (or a stronger debugging model)
+for one bounded recovery with a stop condition. If that fails, or it
+needs authority outside the mandate, park the slice and escalate once
+with evidence, what was tried and the decision needed. Fix an
+infrastructure block's cause instead of replacing delegates. A new
+model, delegate, or PR must not bypass `jamie-merge-gate`'s verdict.
 
 - End every rework message with its stop condition, such as "do not
   end your turn until the submit reports submitted".
@@ -229,11 +317,11 @@ uses unattended time to come back to the most work done.
   "pre-existing" or "broken anyway" without fixing or recording it.
   Spiralling and gold-plating are failures.
 - When you are about 80% sure of a fix, have a delegate build it to a
-  ready, reviewed PR off the critical path, within the WIP ceiling and
-  without merging what needs Jamie, so his question arrives with a
-  solution beside it. Build ahead only when the question is how to
-  build something already wanted; when it is whether it is wanted, or
-  where it goes, record the question and wait.
+  ready, reviewed PR off the critical path without merging what needs
+  Jamie, so his question arrives with a solution beside it. Build ahead
+  only when the question is how to build something already wanted; when
+  it is whether it is wanted, or where it goes, record the question and
+  wait.
 - Park only the item that needs Jamie; take any reversible default you
   can record ("proceeding with X; say if you want Y").
 
@@ -251,22 +339,25 @@ around it. When a delegate's deliverable is accepted or dropped, or it
 is replaced or parked, write its delegation-log row then, from the
 reports in front of you; it can't be rebuilt once the thread is gone.
 
-## 6. Adopting work already in flight
+## 7. Adopting work already in flight
 
-Don't restart a thread that is already working. Inventory its
-delegates, top-level threads, open PRs and record, and record that
-under section 2. Top-level threads can't become children: track them
-by PR link, agree their reporting route as in section 4, and let them
-finish. The mandate applies from adoption onward.
+Don't restart a thread that is already working, and never hijack it
+into a `sub:` stream. Inventory its delegates, top-level threads, open
+PRs and record, and record that under section 3. Top-level threads
+can't become children: track them by PR link, agree their reporting
+route as in section 5 (or spawn a fresh `sub:` thread for new
+cross-project work), and let them finish. The mandate applies from
+adoption onward.
 
-An adopted top-level worker settles itself with `t3_thread_organize`
-once its handoff is accepted, its evidence is reachable, and it has no
-work, PR watch, pending question or awaited result left, checked from
-its own thread state. Don't ask Jamie to settle workers. If no
-successor accepts, record the open ownership and escalate. Native
-delegates finish through their normal completion.
+An adopted top-level worker runs `coord close` for any keys it owns
+and settles itself with `t3_thread_organize(action="settle")` once its
+handoff is accepted, its evidence is reachable, and it has no work, PR
+watch, pending question or awaited result left, checked from its own
+thread state. Don't ask Jamie to settle workers. If no successor
+accepts, record the open ownership and escalate. Native delegates
+finish through their normal completion.
 
-## 7. Close from evidence
+## 8. Close from evidence
 
 Verify the done condition; delegates stopping is not proof. Require
 merged PRs only when merging is in the mandate. Assign a bounded
@@ -282,15 +373,17 @@ change, with how many rows support it, and put it in a grouped
 question to Jamie. Edit the skill only on his approval.
 
 Update the record with the evidence, anything unmet and the handoff,
-and record every launch in the delegation log before closing.
-When Jamie must acknowledge, ask through the question tool (in Codex,
-end the turn with the question) and settle only after he does. Otherwise report completion and let it settle
-automatically. Never settle explicitly while an input request is
-pending; that bypasses T3's protection.
+and record every launch in the delegation log before closing. Close
+your `coord` keys first (`coord close`), then settle: when Jamie must
+acknowledge, ask through the question tool (in Codex, end the turn
+with the question) and settle only after he does. Otherwise close the
+key and call `t3_thread_organize(action="settle")` (or let it settle
+automatically once closed). Never settle explicitly while an input
+request is pending; that bypasses T3's protection.
 
 ## Delegation log
 
-One row per launch, grouped by slice, so section 4 can be checked
+One row per launch, grouped by slice, so section 5 can be checked
 against more than one remembered run. Keep it in or linked from the
 record, reusing earlier rows; include relevant rows in a handoff when
 the destination can't read it. Never keep it in the skill directory or

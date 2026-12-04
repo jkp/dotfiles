@@ -25,7 +25,7 @@ hooks {
                 check = "bash tests/agent-skills.sh"
             }
             ["coord-hooks"] {
-                glob = List(".chezmoidata.yaml", ".chezmoiignore", ".chezmoitemplates/coord-*", "dot_claude/modify_private_settings.json", "dot_codex/modify_private_config.toml", "dot_config/coord/**", "dot_config/mise/**", "tests/coord-hooks.sh", "tests/codex-hooks-list.mjs", "tests/fixtures/coord/**")
+                glob = List(".chezmoidata.yaml", ".chezmoiignore", ".chezmoitemplates/coord-*", "dot_claude/modify_private_settings.json", "dot_codex/modify_private_config.toml", "dot_config/coord/**", "dot_config/mise/**", "dot_t3/**", "tests/coord-hooks.sh", "tests/codex-hooks-list.mjs", "tests/fixtures/coord/**")
                 check = "bash tests/coord-hooks.sh"
             }
             ["nicely-hosts"] {

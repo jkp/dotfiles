@@ -20,13 +20,15 @@
 {{- $_ := set $out "cleanupPeriodDays" 36500 -}}
 {{- /* coord hook entries, owned: drop every handler that runs `coord hook`, keep all
        other hooks as they are, then add ours on a coord host (.chezmoidata.yaml: coord). */ -}}
+{{- $shimCmd := "c=\"$HOME/.local/share/mise/shims/coord\"; [ -x \"$c\" ] || c=coord; exec \"$c\" hook " -}}
 {{- $hooks := dict -}}
 {{- range $event, $groups := get $out "hooks" | default dict -}}
 {{-   $kept := list -}}
 {{-   range $groups -}}
 {{-     $handlers := list -}}
 {{-     range get . "hooks" | default list -}}
-{{-       if not (contains "coord hook " (get . "command" | default "" | toString)) }}{{ $handlers = append $handlers . }}{{ end -}}
+{{-       $cmd := get . "command" | default "" | toString -}}
+{{-       if not (or (contains "coord hook " $cmd) (contains $shimCmd $cmd)) }}{{ $handlers = append $handlers . }}{{ end -}}
 {{-     end -}}
 {{-     if eq (len $handlers) (len (get . "hooks" | default list)) }}{{ $kept = append $kept . -}}
 {{-     else if $handlers }}{{ $g := deepCopy . }}{{ $_ := set $g "hooks" $handlers }}{{ $kept = append $kept $g }}{{ end -}}
@@ -36,9 +38,9 @@
 {{- if hasKey .coord.hosts .chezmoi.hostname -}}
 {{-   $entry := dict "type" "command" "command" (includeTemplate "coord-hook-command" "PreToolUse") "timeout" 5 -}}
 {{-   if .coord.onFailureBlock }}{{ $_ := set $entry "onFailure" "block" }}{{ end -}}
-{{-   $pre := list (dict "matcher" "mcp__t3-code__(delegate_task|t3_thread_launch)" "hooks" (list $entry)) -}}
+{{-   $pre := list (dict "matcher" "mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__t3_thread_send|mcp__t3-code__t3_thread_organize|mcp__t3-code__create_threads|AskUserQuestion" "hooks" (list $entry)) -}}
 {{-   $_ := set $hooks "PreToolUse" (concat (get $hooks "PreToolUse" | default list) $pre) -}}
-{{-   $post := dict "matcher" "mcp__t3-code__(delegate_task|t3_thread_launch)" "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" "PostToolUse") "timeout" 5)) -}}
+{{-   $post := dict "matcher" "mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch" "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" "PostToolUse") "timeout" 5)) -}}
 {{-   $_ := set $hooks "PostToolUse" (append (get $hooks "PostToolUse" | default list) $post) -}}
 {{- end -}}
 {{- if or $hooks (hasKey $out "hooks") }}{{ $_ := set $out "hooks" $hooks }}{{ end -}}
