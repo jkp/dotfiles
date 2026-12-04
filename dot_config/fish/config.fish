@@ -25,11 +25,12 @@ if status is-interactive
     abbr --add gc gib commit
 end
 
-# Activate mise if available: interactive shells get direct PATH activation (live
-# updates on each prompt); non-interactive shells (e.g. T3 Code's login-shell PATH
-# snapshot) get shims so tool upgrades take effect without restarting the app.
+# Activate mise if available: a real terminal gets direct PATH activation (live
+# updates on each prompt); everything else gets shims so tool upgrades take effect
+# without a restart. T3 Code snapshots PATH via `fish -ilc` with no TTY, which is
+# interactive by flag, so is-interactive alone would freeze versioned install dirs.
 if command -q mise
-    if status is-interactive
+    if status is-interactive; and isatty stdin
         mise activate fish | source
     else
         mise activate fish --shims | source
