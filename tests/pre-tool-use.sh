@@ -1,8 +1,10 @@
 #!/bin/bash
 # Tests for dot_claude/hooks/pre_tool_use.py:
-#   - target-repo resolution via `git -C`, `cd`, `pushd`/`popd`, subshells, and compound commands
-#   - `.claude-allow-main-push` opt-out and current-branch check scoped to the target repo
-#   - fail-safe handling for unresolved variables / nonexistent paths
+#   - target-repo resolution via `git -C`, `--git-dir`/`--work-tree`, `cd`, `pushd`/`popd`, subshells
+#   - `.claude-allow-main-push` same-repo verification and target-repo branch/config checks
+#   - inherited/inline OLDPWD and fail-closed handling for conditional `cd` and unresolved paths
+#   - strict refspec checking (matching `:`, wildcards, `--all`, `--mirror`, `--delete`, `push.default`)
+#   - fail-closed exit 2 on push-inspection exceptions
 #   - preservation of existing guards (--no-verify, .claude-allow-main-push, .env, .git/hooks)
 #
 #   ./tests/pre-tool-use.sh
@@ -31,14 +33,20 @@ init_repo() {
     git -C "$dir" commit --allow-empty -q -m "init"
 }
 
-# Build real temporary git repositories with distinct branches and opt-out states.
+# Build real temporary git repositories with distinct branches, configs, and opt-out states.
 ALLOWED="$WORK/allowed-repo"
 PROTECTED="$WORK/protected-repo"
 PROTECTED_FEAT="$WORK/protected-feat-repo"
+MATCHING_FEAT="$WORK/matching-feat-repo"
+REFSPEC_FEAT="$WORK/refspec-feat-repo"
+TRACK_MAIN_FEAT="$WORK/track-main-feat-repo"
 SPACED="$WORK/allowed repo with spaces"
 PARENT="$WORK/parent"
 ALLOWED_SUB="$PARENT/allowed-sub"
 PROTECTED_SUB="$PARENT/protected-sub"
+NON_REPO="$WORK/outside-any-repo"
+
+mkdir -p "$NON_REPO"
 
 init_repo "$ALLOWED" main
 touch "$ALLOWED/.claude-allow-main-push"
@@ -46,6 +54,17 @@ mkdir -p "$ALLOWED/nested/dir"
 
 init_repo "$PROTECTED" main
 init_repo "$PROTECTED_FEAT" feat/x
+
+init_repo "$MATCHING_FEAT" feat/x
+git -C "$MATCHING_FEAT" config push.default matching
+
+init_repo "$REFSPEC_FEAT" feat/x
+git -C "$REFSPEC_FEAT" config remote.origin.push '+refs/heads/*:refs/heads/*'
+
+init_repo "$TRACK_MAIN_FEAT" feat/x
+git -C "$TRACK_MAIN_FEAT" config push.default upstream
+git -C "$TRACK_MAIN_FEAT" config branch.feat/x.remote origin
+git -C "$TRACK_MAIN_FEAT" config branch.feat/x.merge refs/heads/main
 
 init_repo "$SPACED" main
 touch "$SPACED/.claude-allow-main-push"
@@ -98,15 +117,12 @@ expect_tool_allow() {
     [[ "$rc" -eq 0 ]] || fail "$desc: expected allow (exit 0), got exit $rc: $LAST_OUT"
 }
 
-# --- 1. Cross-repo git -C targeting ---
+# --- 1. Cross-repo git -C and --git-dir / --work-tree targeting ---
 expect_allow "git -C allowed from protected cwd" \
     "$PROTECTED" "git -C '$ALLOWED' push origin main"
 
 expect_block "git -C protected from allowed cwd" \
     "$ALLOWED" "git -C '$PROTECTED' push origin main"
-
-expect_allow "attached git -C<allowed> from protected cwd" \
-    "$PROTECTED" "git -C'$ALLOWED' push origin main"
 
 expect_allow "multiple -C flags to allowed subrepo" \
     "$PROTECTED" "git -C '$PARENT' -C allowed-sub push origin main"
@@ -114,7 +130,22 @@ expect_allow "multiple -C flags to allowed subrepo" \
 expect_block "multiple -C flags to protected subrepo from allowed cwd" \
     "$ALLOWED" "git -C '$PARENT' -C protected-sub push origin main"
 
-# --- 2. cd / pushd / popd / subshells / spaces / tilde ---
+expect_allow "git --git-dir=<allowed>/.git from outside any git repo" \
+    "$NON_REPO" "git --git-dir='$ALLOWED/.git' push origin main"
+
+expect_block "git --git-dir=<protected>/.git from inside allowed repo" \
+    "$ALLOWED" "git --git-dir='$PROTECTED/.git' push origin main"
+
+expect_block "git --git-dir=<protected>/.git --work-tree=<allowed> rejects unrelated marker" \
+    "$NON_REPO" "git --git-dir='$PROTECTED/.git' --work-tree='$ALLOWED' push origin main"
+
+expect_block "relative --git-dir=.git resolves after -C <protected> (git option order)" \
+    "$ALLOWED" "git --git-dir=.git -C '$PROTECTED' push origin main"
+
+expect_allow "relative --git-dir=.git resolves after -C <allowed> (git option order)" \
+    "$PROTECTED" "git --git-dir=.git -C '$ALLOWED' push origin main"
+
+# --- 2. cd / pushd / popd / subshells / spaces / tilde / OLDPWD / conditional cd ---
 expect_allow "cd allowed && git push main from protected cwd" \
     "$PROTECTED" "cd '$ALLOWED' && git push origin main"
 
@@ -145,6 +176,38 @@ expect_block "subshell cd protected from allowed cwd is blocked" \
 expect_block "pushd allowed then popd back to protected blocks second push" \
     "$PROTECTED" "pushd '$ALLOWED' && git push origin main && popd && git push origin main"
 
+# Inherited OLDPWD via process env
+rc=0
+out="$(
+    cd "$PROTECTED"
+    python3 -c 'import json; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "cd - && git push origin main"}}))' \
+    | OLDPWD="$ALLOWED" python3 "$HOOK" 2>&1
+)" || rc=$?
+[[ "$rc" -eq 0 ]] || fail "inherited OLDPWD=<allowed> cd - && git push origin main: expected allow (exit 0), got $rc: $out"
+
+# Inline OLDPWD assignment on cd -
+expect_allow "inline OLDPWD=<allowed> cd - && git push origin main" \
+    "$PROTECTED" "OLDPWD='$ALLOWED' cd - && git push origin main"
+
+# Unset OLDPWD fails closed
+rc=0
+out="$(
+    cd "$ALLOWED"
+    python3 -c 'import json; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "cd - && git push origin main"}}))' \
+    | env -u OLDPWD python3 "$HOOK" 2>&1
+)" || rc=$?
+[[ "$rc" -eq 2 ]] || fail "unset OLDPWD cd - && git push origin main: expected block (exit 2), got $rc: $out"
+
+# Conditional / failed cd must not be trusted across uncertain control flow
+expect_block "conditional cd <allowed> || true; git push main from protected cwd" \
+    "$PROTECTED" "cd '$ALLOWED' || true; git push origin main"
+
+expect_block "conditional false && cd <allowed>; git push main from protected cwd" \
+    "$PROTECTED" "false && cd '$ALLOWED'; git push origin main"
+
+expect_block "failed cd <nonexistent> || git push main from allowed cwd" \
+    "$ALLOWED" "cd '$WORK/does-not-exist' || git push origin main"
+
 # Tilde expansion against HOME
 rc=0
 out="$(
@@ -154,7 +217,7 @@ out="$(
 )" || rc=$?
 [[ "$rc" -eq 0 ]] || fail "tilde expansion git -C ~/allowed-repo: expected allow (exit 0), got $rc: $out"
 
-# --- 3. Bare push & HEAD checks target repo branch, not hook cwd branch ---
+# --- 3. Bare push & HEAD checks target repo branch and git push config ---
 expect_block "bare push to protected repo on main (while cwd is on feat/x)" \
     "$PROTECTED_FEAT" "git -C '$PROTECTED' push"
 
@@ -173,9 +236,36 @@ expect_block "git -C protected(main) push origin HEAD (while cwd is on feat/x)" 
 expect_allow "git -C protected(feat/x) push origin HEAD (while cwd is on main)" \
     "$PROTECTED" "git -C '$PROTECTED_FEAT' push origin HEAD"
 
-# --- 4. Compound commands & refspecs ---
+expect_block "bare push blocked when push.default=matching even on feat/x" \
+    "$MATCHING_FEAT" "git push"
+
+expect_block "bare push blocked when remote.origin.push has wildcard even on feat/x" \
+    "$REFSPEC_FEAT" "git push"
+
+expect_block "bare push blocked when feat/x tracks refs/heads/main under push.default=upstream" \
+    "$TRACK_MAIN_FEAT" "git push"
+
+# --- 4. Compound commands, strict refspecs, wildcards, matching, delete ---
 expect_block "compound command: allowed push then protected push" \
     "$PROTECTED" "cd '$ALLOWED' && git push origin main && cd '$PROTECTED' && git push origin main"
+
+expect_block "matching push refspec ':' blocked on feat/x" \
+    "$PROTECTED_FEAT" "git push origin :"
+
+expect_block "wildcard refspec 'refs/heads/*' blocked on feat/x" \
+    "$PROTECTED_FEAT" "git push origin 'refs/heads/*'"
+
+expect_block "git push --all blocked on feat/x" \
+    "$PROTECTED_FEAT" "git push --all"
+
+expect_block "git push --mirror blocked on feat/x" \
+    "$PROTECTED_FEAT" "git push --mirror"
+
+expect_block "git push --delete origin main blocked on feat/x" \
+    "$PROTECTED_FEAT" "git push --delete origin main"
+
+expect_allow "git push --delete origin feat/x allowed on main" \
+    "$PROTECTED" "git push --delete origin feat/x"
 
 expect_block "refspec HEAD:main on feat/x repo" \
     "$PROTECTED_FEAT" "git push origin HEAD:main"
@@ -192,8 +282,8 @@ expect_block "refspec HEAD:refs/heads/master on feat/x repo" \
 expect_block "refspec :main (delete remote main) on feat/x repo" \
     "$PROTECTED_FEAT" "git push origin :main"
 
-expect_allow "explicit feature branch push from main" \
-    "$PROTECTED" "git push origin feat/x"
+expect_allow "git push -u origin feat/x allowed from main" \
+    "$PROTECTED" "git push -u origin feat/x"
 
 expect_allow "explicit HEAD:feat/x push from main" \
     "$PROTECTED" "git push origin HEAD:feat/x"
@@ -207,12 +297,18 @@ expect_block "redirection attached without space does not bypass main check" \
 expect_block "bare push with stderr redirection on protected main repo" \
     "$PROTECTED" "git push 2>&1"
 
-# --- 5. Fail-safe on unresolved variable / nonexistent path ---
+# --- 5. Fail-safe on unresolved variable / command substitution / nonexistent path / errors ---
 expect_block "unresolved variable cd \$DIR && git push main from allowed cwd" \
     "$ALLOWED" 'cd "$DIR" && git push origin main'
 
 expect_block "unresolved variable git -C \$DIR push main from allowed cwd" \
     "$ALLOWED" 'git -C "$DIR" push origin main'
+
+expect_block "unquoted command substitution git -C \$(pwd) push main from allowed cwd" \
+    "$ALLOWED" 'git -C $(pwd) push origin main'
+
+expect_block "bash -c with unresolved variable and push main from allowed cwd" \
+    "$ALLOWED" 'bash -c "cd $DIR && git push origin main"'
 
 expect_block "unresolved variable cd \$DIR && bare git push from allowed cwd" \
     "$ALLOWED" 'cd "$DIR" && git push'
@@ -222,6 +318,24 @@ expect_allow "unresolved variable cd \$DIR && explicit feature push" \
 
 expect_block "nonexistent dir git -C /nonexistent push main from allowed cwd" \
     "$ALLOWED" "git -C '$WORK/does-not-exist' push origin main"
+
+# Push-inspection exception must fail closed (exit 2 + BLOCKED diagnostic on stderr)
+rc=0
+err_out="$(
+    python3 - "$HOOK" <<'PY' 2>&1
+import importlib.util, io, json, sys
+spec = importlib.util.spec_from_file_location("pre_tool_use", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+def boom(*_args, **_kwargs):
+    raise RuntimeError("simulated parser crash")
+mod.check_protected_push = boom
+sys.stdin = io.StringIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push origin feat/x"}}))
+mod.main()
+PY
+)" || rc=$?
+[[ "$rc" -eq 2 ]] || fail "inspection error should fail closed (exit 2), got exit $rc: $err_out"
+grep -q "BLOCKED:" <<<"$err_out" || fail "inspection error should print BLOCKED diagnostic to stderr: $err_out"
 
 # --- 6. Existing guards preserved ---
 expect_block "--no-verify blocked" \

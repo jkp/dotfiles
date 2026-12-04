@@ -6,1021 +6,493 @@
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 
-PROTECTED_BRANCHES = {'main', 'master'}
-
-# Git global options (before subcommand) that consume the following token as a value.
-GIT_GLOBAL_VALUE_FLAGS = {
-    '-c',
-    '--namespace',
-    '--super-prefix',
-    '--config-env',
-    '--attr-source',
-}
-
-# `git push` options that consume the following token as a value (when not using `=`).
-GIT_PUSH_VALUE_FLAGS = {
-    '--repo',
-    '--receive-pack',
-    '--exec',
-    '-o',
-    '--push-option',
-    '--recurse-submodules',
-}
-
-ENV_ASSIGN_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=(.*)$', re.DOTALL)
-SHELL_KEYWORDS = {'{', '}', 'then', 'do', 'else', 'elif', '!', 'if', 'while', 'until'}
-SIMPLE_WRAPPERS = {'command', 'builtin', 'time', 'nohup', 'exec'}
+PROTECTED = {'main', 'master'}
+GIT_GLOBAL_VAL_FLAGS = {'-c', '--namespace', '--super-prefix', '--config-env', '--attr-source'}
+GIT_PUSH_VAL_FLAGS = {'--repo', '--receive-pack', '--exec', '-o', '--push-option', '--recurse-submodules'}
+ENV_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=(.*)$', re.DOTALL)
+REDIR_RE = re.compile(r'^(?:>>?|<<?|[<>]&|&>>?|<>|<<<)$')
+PUNCT_RE = re.compile(r'&&|\|\||;;|>>|<<|[<>]&|&>>?|<<<|<>|[;&|()<>\n]')
+CTRL_OPS = {'&&', '||', ';', ';;', '\n', '|', '&', '(', ')'}
+CONTROL_FLOW_KW = {'if', 'for', 'while', 'until', 'case', 'then', 'do', 'else', 'elif', 'fi', 'done', 'esac'}
 _UNSET = object()
 
 
 def _run_git(args, cwd=None, git_dir=None, work_tree=None):
-    """Run a git command against the target directory/repo and return stripped stdout, or None."""
+    """Run a bounded git subprocess against the target repo; return stripped stdout or None."""
     if cwd is None and git_dir is None:
         return None
     cmd = ['git']
     if cwd is not None:
         if not cwd.exists():
             return None
-        cmd.extend(['-C', str(cwd)])
+        cmd += ['-C', str(cwd)]
     if git_dir is not None:
-        cmd.extend(['--git-dir', str(git_dir)])
+        cmd += ['--git-dir', str(git_dir)]
     if work_tree is not None:
-        cmd.extend(['--work-tree', str(work_tree)])
-    cmd.extend(args)
+        cmd += ['--work-tree', str(work_tree)]
     try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return result.stdout.strip()
+        return subprocess.run(cmd + args, capture_output=True, text=True, check=True, timeout=5).stdout.strip()
     except (subprocess.SubprocessError, OSError):
         return None
 
 
-def find_git_root(cwd=None, git_dir=None, work_tree=None):
-    """
-    Find the git repository root directory for the target working directory.
-
-    Returns:
-        Path | None: The git repo top-level directory, or None if not in a git repo / unresolved.
-    """
-    if cwd is None and git_dir is None:
-        return None
-    out = _run_git(['rev-parse', '--show-toplevel'], cwd=cwd, git_dir=git_dir, work_tree=work_tree)
-    return Path(out) if out else None
+def _git_identity(cwd=None, git_dir=None, work_tree=None):
+    out = _run_git(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'], cwd, git_dir, work_tree)
+    lines = out.splitlines() if out else []
+    return (Path(lines[0]).resolve(), Path(lines[1]).resolve()) if len(lines) >= 2 else None
 
 
-def get_current_branch(cwd=None, git_dir=None, work_tree=None):
-    """Get the current git branch name for the target directory, or None if unavailable."""
-    if cwd is None and git_dir is None:
-        return None
-    return _run_git(['rev-parse', '--abbrev-ref', 'HEAD'], cwd=cwd, git_dir=git_dir, work_tree=work_tree)
+def _is_opted_out(cwd, git_dir, work_tree):
+    """Honor `.claude-allow-main-push` only on a worktree belonging to the SAME target git repo."""
+    target_id = _git_identity(cwd, git_dir, work_tree)
+    if target_id is None:
+        return False
+    target_gd = target_id[0]
+    candidate = None
+    if git_dir is None:
+        top = _run_git(['rev-parse', '--show-toplevel'], cwd=cwd, work_tree=work_tree)
+        candidate = Path(top) if top else None
+    elif work_tree is not None:
+        candidate = work_tree
+    elif target_gd.name == '.git':
+        candidate = target_gd.parent
+    elif (target_gd / 'gitdir').is_file():
+        try:
+            candidate = Path((target_gd / 'gitdir').read_text().strip()).parent
+        except OSError:
+            candidate = None
+    if candidate is None or not (candidate / '.claude-allow-main-push').exists():
+        return False
+    cand_id = _git_identity(cwd=candidate)
+    return cand_id is not None and cand_id[0] == target_gd
 
 
-def has_no_verify_flag(command):
-    """
-    Check if a command contains the --no-verify flag.
-
-    Args:
-        command: The command string to check
-
-    Returns:
-        bool: True if the command contains --no-verify, False otherwise
-    """
-    normalized = ' '.join(command.split())
-    return '--no-verify' in normalized
-
-
-def _consume_cmd_subst(command, idx):
-    """Consume `$( ... )` starting at `idx` (pointing at `$`), returning `(text, next_idx)`."""
-    n = len(command)
-    out = ['$']
-    idx += 1
-    if idx >= n or command[idx] != '(':
-        return ''.join(out), idx
-    out.append('(')
-    idx += 1
-    depth = 1
-    quote = None
-    while idx < n and depth > 0:
-        ch = command[idx]
-        if quote == "'":
-            out.append(ch)
-            if ch == "'":
-                quote = None
-            idx += 1
-            continue
-        if quote == '"':
-            if ch == '\\' and idx + 1 < n:
-                out.append(ch)
-                out.append(command[idx + 1])
-                idx += 2
-                continue
-            out.append(ch)
-            if ch == '"':
-                quote = None
-            idx += 1
-            continue
-        if ch == '\\' and idx + 1 < n:
-            out.append(ch)
-            out.append(command[idx + 1])
-            idx += 2
-            continue
-        if ch in ("'", '"'):
-            quote = ch
-            out.append(ch)
-            idx += 1
-            continue
-        if ch == '(':
-            depth += 1
-        elif ch == ')':
-            depth -= 1
-        out.append(ch)
-        idx += 1
-    return ''.join(out), idx
-
-
-def tokenize_shell(command):
-    """
-    Tokenize a shell command into operators and word tuples without raising on malformed syntax.
-
-    Returns a list of:
-        ('OP', op_str)
-        ('WORD', text, has_expansion, unquoted_leading_tilde, is_redirection)
-    """
-    tokens = []
-    n = len(command)
+def _has_expansion(raw):
+    in_sq = in_dq = False
     i = 0
-
-    while i < n:
-        ch = command[i]
-
-        # Skip horizontal whitespace
-        if ch in (' ', '\t', '\r'):
-            i += 1
-            continue
-
-        # Line continuation outside a word
-        if ch == '\\' and i + 1 < n and command[i + 1] == '\n':
+    while i < len(raw):
+        ch = raw[i]
+        if ch == '\\' and not in_sq and i + 1 < len(raw):
             i += 2
             continue
-
-        # Comment to end of line
-        if ch == '#':
-            while i < n and command[i] != '\n':
-                i += 1
-            continue
-
-        # Newline operator
-        if ch == '\n':
-            tokens.append(('OP', '\n'))
-            i += 1
-            continue
-
-        # Control operators (excluding &>/&>> redirections)
-        if command[i:i + 2] in ('&&', '||', ';;'):
-            tokens.append(('OP', command[i:i + 2]))
-            i += 2
-            continue
-        if ch in (';', '|', '(', ')'):
-            tokens.append(('OP', ch))
-            i += 1
-            continue
-        if ch == '&' and command[i:i + 2] != '&>':
-            tokens.append(('OP', '&'))
-            i += 1
-            continue
-
-        # Parse a word
-        buf = []
-        has_expansion = False
-        unquoted_leading_tilde = (ch == '~')
-        unquoted_redir_start = False
-        quote = None
-        started = False
-
-        # Detect unquoted redirection prefix: >, <, &>, or <digits>> / <digits><
-        if ch in ('>', '<') or command[i:i + 2] == '&>':
-            unquoted_redir_start = True
-        elif ch.isdigit():
-            j = i
-            while j < n and command[j].isdigit():
-                j += 1
-            if j < n and command[j] in ('>', '<'):
-                unquoted_redir_start = True
-
-        while i < n:
-            ch = command[i]
-
-            if quote == "'":
-                if ch == "'":
-                    quote = None
-                else:
-                    buf.append(ch)
-                i += 1
-                continue
-
-            if quote == '"':
-                if ch == '"':
-                    quote = None
-                    i += 1
-                    continue
-                if ch == '\\' and i + 1 < n:
-                    nxt = command[i + 1]
-                    if nxt == '\n':
-                        i += 2
-                        continue
-                    if nxt in ('"', '\\', '$', '`'):
-                        buf.append(nxt)
-                        i += 2
-                        continue
-                    buf.append('\\')
-                    buf.append(nxt)
-                    i += 2
-                    continue
-                if ch == '$':
-                    has_expansion = True
-                    if i + 1 < n and command[i + 1] == '(':
-                        sub, i = _consume_cmd_subst(command, i)
-                        buf.append(sub)
-                        continue
-                    buf.append(ch)
-                    i += 1
-                    continue
-                if ch == '`':
-                    has_expansion = True
-                    buf.append(ch)
-                    i += 1
-                    while i < n:
-                        c2 = command[i]
-                        if c2 == '\\' and i + 1 < n:
-                            buf.append(c2)
-                            buf.append(command[i + 1])
-                            i += 2
-                            continue
-                        buf.append(c2)
-                        i += 1
-                        if c2 == '`':
-                            break
-                    continue
-                buf.append(ch)
-                i += 1
-                continue
-
-            # Unquoted state
-            if ch in (' ', '\t', '\r', '\n', ';', '|', '(', ')'):
-                break
-            if ch in ('>', '<') and started and not unquoted_redir_start:
-                break
-            if ch == '&':
-                # Allow >&, <&, and &> inside redirections (e.g. 2>&1, &>/dev/null)
-                prev = buf[-1] if buf else ''
-                if prev in ('>', '<') or (not started and command[i:i + 2] == '&>'):
-                    buf.append(ch)
-                    started = True
-                    i += 1
-                    continue
-                break
-
-            started = True
-            if ch in ("'", '"'):
-                quote = ch
-                i += 1
-                continue
-            if ch == '\\' and i + 1 < n:
-                nxt = command[i + 1]
-                if nxt == '\n':
-                    i += 2
-                    continue
-                buf.append(nxt)
-                i += 2
-                continue
-            if ch == '$':
-                has_expansion = True
-                if i + 1 < n and command[i + 1] == '(':
-                    sub, i = _consume_cmd_subst(command, i)
-                    buf.append(sub)
-                    continue
-                buf.append(ch)
-                i += 1
-                continue
-            if ch == '`':
-                has_expansion = True
-                buf.append(ch)
-                i += 1
-                while i < n:
-                    c2 = command[i]
-                    if c2 == '\\' and i + 1 < n:
-                        buf.append(c2)
-                        buf.append(command[i + 1])
-                        i += 2
-                        continue
-                    buf.append(c2)
-                    i += 1
-                    if c2 == '`':
-                        break
-                continue
-            buf.append(ch)
-            i += 1
-
-        tokens.append(('WORD', ''.join(buf), has_expansion, unquoted_leading_tilde, unquoted_redir_start))
-
-    return tokens
-
-
-def _strip_redirections(words):
-    """Remove shell redirection tokens (and their filename arguments) from a word list."""
-    standalone_redir = re.compile(r'^(?:\d+)?(?:>>?|<<?|[<>]&|&>>?|<>|<<<)$')
-    cleaned = []
-    i = 0
-    while i < len(words):
-        text, _exp, _tilde, is_redir = words[i]
-        if is_redir:
-            if standalone_redir.match(text):
-                i += 2  # skip operator + target word
-            else:
-                i += 1  # skip attached redirection like 2>&1 or >/dev/null
-            continue
-        cleaned.append(words[i])
+        if ch == "'" and not in_dq:
+            in_sq = not in_sq
+        elif ch == '"' and not in_sq:
+            in_dq = not in_dq
+        elif ch in '$`' and not in_sq:
+            return True
         i += 1
-    return cleaned
+    return False
 
 
-def _resolve_path(current_cwd, path_text, has_expansion, unquoted_leading_tilde):
-    """
-    Resolve a target directory path relative to current_cwd.
+def _tokenize(command):
+    """Tokenize into ('OP', op) and ('WORD', text, has_exp, tilde, is_redir); fail closed on syntax error."""
+    lx = shlex.shlex(command.replace('\\\n', ''), posix=False, punctuation_chars=';&|()<>\n')
+    lx.whitespace, lx.whitespace_split = ' \t\r', True
+    try:
+        raw_tokens = list(lx)
+    except ValueError:
+        return [], False
 
-    Returns:
-        Path | None: Resolved Path, or None if the path cannot be resolved statically
-                     (e.g. contains shell variable expansion or relative to an unresolved cwd).
-    """
-    if has_expansion:
+    flat = []
+    for raw in raw_tokens:
+        if raw not in CTRL_OPS and not REDIR_RE.match(raw) and all(c in ';&|()<>\n' for c in raw):
+            parts = PUNCT_RE.findall(raw)
+            if ''.join(parts) != raw:
+                return [], False
+            flat.extend(parts)
+        else:
+            flat.append(raw)
+
+    tokens, k = [], 0
+    while k < len(flat):
+        raw = flat[k]
+        if raw.endswith('$') and _has_expansion(raw) and k + 1 < len(flat) and flat[k + 1] == '(':
+            depth, k = 1, k + 2
+            while k < len(flat) and depth > 0:
+                depth += (1 if flat[k] == '(' else -1 if flat[k] == ')' else 0)
+                k += 1
+            if depth != 0:
+                return [], False
+            tokens.append(('WORD', '$(...)', True, False, False))
+            continue
+        if raw in CTRL_OPS:
+            tokens.append(('OP', raw))
+        elif REDIR_RE.match(raw):
+            tokens.append(('WORD', raw, False, False, True))
+        else:
+            try:
+                parts = shlex.split(raw)
+            except ValueError:
+                return [], False
+            tokens.append(('WORD', parts[0] if parts else '', _has_expansion(raw), raw.startswith('~'), False))
+        k += 1
+    return tokens, True
+
+
+def _resolve_path(base, text, has_exp, tilde):
+    if has_exp:
         return None
-    if path_text == '':
-        return current_cwd
-    if unquoted_leading_tilde and path_text.startswith('~'):
-        expanded = os.path.expanduser(path_text)
-        # If ~user couldn't be expanded, treat as unresolved rather than relative
-        if expanded.startswith('~'):
-            return None
-        return Path(os.path.normpath(expanded))
-    p = Path(path_text)
+    if text == '':
+        return base
+    if tilde and text.startswith('~'):
+        exp = os.path.expanduser(text)
+        return None if exp.startswith('~') else Path(os.path.normpath(exp))
+    p = Path(text)
     if p.is_absolute():
         return Path(os.path.normpath(str(p)))
-    if current_cwd is None:
-        return None
-    return Path(os.path.normpath(os.path.join(str(current_cwd), path_text)))
+    return None if base is None else Path(os.path.normpath(os.path.join(str(base), text)))
 
 
-def _normalize_branch_ref(ref):
+def _norm_branch(ref):
     ref = ref.lstrip('+')
-    if ref.startswith('refs/heads/'):
-        return ref[len('refs/heads/'):]
-    return ref
+    return ref[len('refs/heads/'):] if ref.startswith('refs/heads/') else ref
 
 
-def _classify_refspec(refspec, has_expansion):
-    """
-    Classify a git push refspec as:
-        'protected'      - explicitly targets main or master (e.g. main, HEAD:main, refs/heads/main)
-        'current_branch' - pushes current branch (HEAD, @, HEAD:HEAD)
-        'unknown'        - contains shell expansion in the destination
-        'safe'           - explicitly targets a non-protected branch/ref
-    """
-    rs = refspec.lstrip('+')
-    if ':' in rs:
-        _src, dst = rs.split(':', 1)
-        dst_norm = _normalize_branch_ref(dst)
-        if dst_norm in PROTECTED_BRANCHES:
-            return 'protected'
-        if dst_norm in ('HEAD', '@'):
-            return 'current_branch'
-        if has_expansion and ('$' in dst or '`' in dst):
-            return 'unknown'
-        return 'safe'
+def _is_refspec_safe(rs, has_exp, branch, delete_mode=False):
+    """Return True only when refspec is proven not to target main/master."""
+    if not rs or rs in (':', '+:') or '*' in rs:
+        return False
+    if delete_mode:
+        if has_exp or ':' in rs:
+            return False
+        dst = rs.lstrip('+')
+    elif ':' in rs:
+        _, dst = rs.split(':', 1)
+        if not dst or (has_exp and ('$' in dst or '`' in dst)):
+            return False
+    elif has_exp:
+        return False
+    else:
+        dst = rs.lstrip('+')
 
-    norm = _normalize_branch_ref(rs)
-    if norm in PROTECTED_BRANCHES:
-        return 'protected'
-    if norm in ('HEAD', '@'):
-        return 'current_branch'
-    if has_expansion:
-        return 'unknown'
-    return 'safe'
+    dst = dst.lstrip('+')
+    if dst.startswith('refs/') and not dst.startswith('refs/heads/'):
+        return True
+    name = _norm_branch(dst)
+    if name in PROTECTED:
+        return False
+    if name in ('HEAD', '@'):
+        return bool(branch and branch not in PROTECTED and branch != 'HEAD')
+    return True
 
 
-def _parse_git_push(words, current_cwd, env_git_dir=None, env_work_tree=None):
-    """
-    If `words` is a `git ... push ...` invocation, return a dict describing the push target:
-        {
-            'target_dir': Path | None,
-            'git_dir': Path | None,
-            'work_tree': Path | None,
-            'unresolved': bool,
-            'push_args': list[word_tuple],
-        }
-    Otherwise return None.
-    """
-    if not words:
-        return None
-    cmd_text, cmd_exp, _cmd_tilde, _cmd_redir = words[0]
-    if cmd_exp or os.path.basename(cmd_text) != 'git':
-        return None
+def _bare_push_safe(remote_arg, cwd, git_dir, work_tree):
+    """Return True only when a bare `git push` / `git push <remote>` cannot hit main/master."""
+    branch = _run_git(['rev-parse', '--abbrev-ref', 'HEAD'], cwd, git_dir, work_tree)
+    if not branch or branch in PROTECTED or branch == 'HEAD':
+        return False
+    remote = remote_arg or (
+        _run_git(['config', '--get', f'branch.{branch}.pushRemote'], cwd, git_dir, work_tree)
+        or _run_git(['config', '--get', 'remote.pushDefault'], cwd, git_dir, work_tree)
+        or _run_git(['config', '--get', f'branch.{branch}.remote'], cwd, git_dir, work_tree)
+        or 'origin'
+    )
+    cfg = _run_git(['config', '--get-all', f'remote.{remote}.push'], cwd, git_dir, work_tree)
+    if cfg:
+        return all(_is_refspec_safe(line.strip(), False, branch) for line in cfg.splitlines() if line.strip())
+    default = _run_git(['config', '--get', 'push.default'], cwd, git_dir, work_tree) or 'simple'
+    if default in ('current', 'nothing'):
+        return True
+    if default in ('simple', 'upstream', 'tracking'):
+        merge = _run_git(['config', '--get', f'branch.{branch}.merge'], cwd, git_dir, work_tree)
+        return not (merge and _norm_branch(merge) in PROTECTED)
+    return False  # `matching` or unknown -> fail closed
 
-    effective_dir = current_cwd
-    has_git_dir = env_git_dir is not None
-    git_dir = env_git_dir[0] if env_git_dir is not None else None
-    git_dir_unresolved = (env_git_dir is not None and not env_git_dir[1])
-    has_work_tree = env_work_tree is not None
-    work_tree = env_work_tree[0] if env_work_tree is not None else None
-    work_tree_unresolved = (env_work_tree is not None and not env_work_tree[1])
 
-    i = 1
-    subcommand = None
+def _check_git_push(words, cwd, env_gd, env_wt):
+    """Return True if `words` is a `git ... push` command that must be BLOCKED."""
+    if not words or words[0][1] or os.path.basename(words[0][0]) != 'git':
+        return False
+
+    c_args, raw_gd, raw_wt, i, subcmd = [], env_gd, env_wt, 1, None
     while i < len(words):
-        text, has_exp, tilde, _redir = words[i]
-
-        if text == '-C':
-            if i + 1 < len(words):
-                ntext, nexp, ntilde, _nredir = words[i + 1]
-                effective_dir = _resolve_path(effective_dir, ntext, nexp, ntilde)
-                i += 2
-                continue
-            effective_dir = None
-            i += 1
-            continue
-
-        if text.startswith('-C') and len(text) > 2:
-            effective_dir = _resolve_path(effective_dir, text[2:], has_exp, False)
-            i += 1
-            continue
-
-        if text == '--git-dir':
-            has_git_dir = True
-            if i + 1 < len(words):
-                ntext, nexp, ntilde, _nredir = words[i + 1]
-                git_dir = _resolve_path(effective_dir, ntext, nexp, ntilde)
-                git_dir_unresolved = (git_dir is None)
-                i += 2
-                continue
-            git_dir = None
-            git_dir_unresolved = True
-            i += 1
-            continue
-
-        if text.startswith('--git-dir='):
-            has_git_dir = True
-            val = text[len('--git-dir='):]
-            git_dir = _resolve_path(effective_dir, val, has_exp, False)
-            git_dir_unresolved = (git_dir is None)
-            i += 1
-            continue
-
-        if text == '--work-tree':
-            has_work_tree = True
-            if i + 1 < len(words):
-                ntext, nexp, ntilde, _nredir = words[i + 1]
-                work_tree = _resolve_path(effective_dir, ntext, nexp, ntilde)
-                work_tree_unresolved = (work_tree is None)
-                i += 2
-                continue
-            work_tree = None
-            work_tree_unresolved = True
-            i += 1
-            continue
-
-        if text.startswith('--work-tree='):
-            has_work_tree = True
-            val = text[len('--work-tree='):]
-            work_tree = _resolve_path(effective_dir, val, has_exp, False)
-            work_tree_unresolved = (work_tree is None)
-            i += 1
-            continue
-
-        if text in GIT_GLOBAL_VALUE_FLAGS:
+        t, exp, _, _ = words[i]
+        if t == '-C':
+            c_args.append(words[i + 1][:3] if i + 1 < len(words) else (None, True, False))
             i += 2
-            continue
-
-        if text.startswith('-'):
+        elif t in ('--git-dir', '--work-tree') or t.startswith(('--git-dir=', '--work-tree=')):
+            val = (t.split('=', 1)[1], exp, False) if '=' in t else (words[i + 1][:3] if i + 1 < len(words) else (None, True, False))
+            i += 1 if '=' in t else 2
+            raw_gd, raw_wt = (val, raw_wt) if t.startswith('--git-dir') else (raw_gd, val)
+        elif t in GIT_GLOBAL_VAL_FLAGS:
+            i += 2
+        elif t.startswith('-'):
             i += 1
-            continue
+        else:
+            subcmd, i = t, i + 1
+            break
+    if subcmd != 'push':
+        return False
 
-        subcommand = text
-        i += 1
-        break
+    # Git applies all -C flags before resolving relative --git-dir / --work-tree paths.
+    eff_dir = cwd
+    for ct, ce, cti in c_args:
+        eff_dir = None if ct is None else _resolve_path(eff_dir, ct, ce, cti)
+    git_dir = None if raw_gd is None else (None if raw_gd[0] is None else _resolve_path(eff_dir, *raw_gd))
+    work_tree = None if raw_wt is None else (None if raw_wt[0] is None else _resolve_path(eff_dir, *raw_wt))
+    unresolved = (eff_dir is None) or (raw_gd is not None and git_dir is None) or (raw_wt is not None and work_tree is None)
 
-    if subcommand != 'push':
-        return None
+    if not unresolved and _is_opted_out(eff_dir, git_dir, work_tree):
+        return False
 
-    unresolved = (effective_dir is None) or git_dir_unresolved or work_tree_unresolved
-    return {
-        'target_dir': effective_dir,
-        'git_dir': git_dir if has_git_dir else None,
-        'work_tree': work_tree if has_work_tree else None,
-        'unresolved': unresolved,
-        'push_args': words[i:],
-    }
-
-
-def _is_parsed_push_protected(push_info):
-    """
-    Check whether a parsed `git push` targets main or master.
-
-    Two-layer check:
-    1. Explicit protected target in refspecs (`main`, `master`, `HEAD:main`, `feat:main`,
-       `refs/heads/main`, `:main`, `--all`, `--branches`, `--mirror`).
-    2. Current branch check on the target repo if no explicit safe refspec is given
-       (bare push, `git push origin`, `git push origin HEAD`, etc.).
-    """
-    push_args = push_info['push_args']
-    has_repo_flag = False
-    pushes_all = False
-    positional = []
-
-    i = 0
-    end_of_opts = False
-    while i < len(push_args):
-        text, has_exp, _tilde, _redir = push_args[i]
-        if not end_of_opts and text == '--':
-            end_of_opts = True
-            i += 1
-            continue
-        if not end_of_opts and text.startswith('-'):
-            if text in ('--all', '--branches', '--mirror'):
-                pushes_all = True
-                i += 1
-                continue
-            if text == '--repo':
-                has_repo_flag = True
-                i += 2
-                continue
-            if text.startswith('--repo='):
-                has_repo_flag = True
-                i += 1
-                continue
-            if text in GIT_PUSH_VALUE_FLAGS:
-                i += 2
-                continue
-            i += 1
-            continue
-        positional.append((text, has_exp))
-        i += 1
+    has_repo = pushes_all = delete_mode = end_opts = False
+    repo_val, pos, j = None, [], i
+    while j < len(words):
+        t, exp, _, _ = words[j]
+        if not end_opts and t == '--':
+            end_opts, j = True, j + 1
+        elif not end_opts and t.startswith('-'):
+            if t in ('--all', '--branches', '--mirror'):
+                pushes_all, j = True, j + 1
+            elif t in ('-d', '--delete'):
+                delete_mode, j = True, j + 1
+            elif t == '--repo' or t.startswith('--repo='):
+                has_repo = True
+                repo_val = (t.split('=', 1)[1], exp) if '=' in t else (words[j + 1][:2] if j + 1 < len(words) else ('', True))
+                j += 1 if '=' in t else 2
+            else:
+                j += 2 if t in GIT_PUSH_VAL_FLAGS else 1
+        else:
+            pos.append((t, exp))
+            j += 1
 
     if pushes_all:
         return True
-
-    if has_repo_flag:
-        remote = None
-        refspecs = positional
-    elif len(positional) >= 2:
-        remote = positional[0]
-        refspecs = positional[1:]
-    elif len(positional) == 1:
-        remote = positional[0]
-        refspecs = []
-    else:
-        remote = None
-        refspecs = []
-
-    # Layer 1: explicit protected branch / refspec
-    needs_branch_check = False
+    remote = repo_val if has_repo else (pos[0] if pos else None)
+    refspecs = pos if has_repo else pos[1:]
     if refspecs:
-        for rs_text, rs_exp in refspecs:
-            kind = _classify_refspec(rs_text, rs_exp)
-            if kind == 'protected':
-                return True
-            if kind in ('current_branch', 'unknown'):
-                needs_branch_check = True
-    else:
-        # e.g. `git push main` (missing remote) or bare `git push` / `git push origin`
-        if remote is not None and _normalize_branch_ref(remote[0]) in PROTECTED_BRANCHES:
-            return True
-        needs_branch_check = True
-
-    if not needs_branch_check:
-        return False
-
-    # Layer 2: check target repo's current branch
-    if push_info['unresolved']:
-        # Fail safe: target directory cannot be resolved statically, and no explicit
-        # non-protected refspec was given.
+        branch = None if unresolved else _run_git(['rev-parse', '--abbrev-ref', 'HEAD'], eff_dir, git_dir, work_tree)
+        return any(not _is_refspec_safe(rs, exp, branch, delete_mode=delete_mode) for rs, exp in refspecs)
+    if delete_mode or unresolved:
         return True
-
-    branch = get_current_branch(
-        cwd=push_info['target_dir'],
-        git_dir=push_info['git_dir'],
-        work_tree=push_info['work_tree'],
-    )
-    if branch in PROTECTED_BRANCHES:
+    if remote is not None and (remote[1] or _norm_branch(remote[0]) in PROTECTED):
         return True
+    return not _bare_push_safe(remote[0] if remote else None, eff_dir, git_dir, work_tree)
 
-    return False
 
-
-def _strip_prefixes(words, current_cwd):
-    """
-    Strip leading shell keywords, env assignments, and command wrappers.
-
-    Returns `(remaining_words, effective_cwd, env_git_dir, env_work_tree)` where
-    `env_git_dir` and `env_work_tree` are either `None` (not set) or `(resolved_path, resolved_ok)`.
-    """
-    effective_cwd = current_cwd
-    env_git_dir = None
-    env_work_tree = None
-    i = 0
-
+def _strip_segment(words, cwd):
+    """Strip redirections, keywords, env assignments, and simple wrappers."""
+    cleaned, i = [], 0
     while i < len(words):
-        text, has_exp, _tilde, _redir = words[i]
-
-        if not has_exp and text in SHELL_KEYWORDS:
+        if words[i][3]:
+            if cleaned and cleaned[-1][0].isdigit() and not cleaned[-1][1]:
+                cleaned.pop()
+            i += 2
+        else:
+            cleaned.append(words[i])
             i += 1
-            continue
 
-        m = ENV_ASSIGN_RE.match(text)
-        if m:
-            name, val = text.split('=', 1)
-            if name == 'GIT_DIR':
-                resolved = _resolve_path(effective_cwd, val, has_exp, False)
-                env_git_dir = (resolved, resolved is not None)
-            elif name == 'GIT_WORK_TREE':
-                resolved = _resolve_path(effective_cwd, val, has_exp, False)
-                env_work_tree = (resolved, resolved is not None)
-            i += 1
-            continue
+    eff_cwd, env_vars, saw_cf, i = cwd, {'GIT_DIR': None, 'GIT_WORK_TREE': None, 'OLDPWD': _UNSET}, False, 0
 
-        if not has_exp and text in SIMPLE_WRAPPERS:
-            i += 1
-            if text == 'command':
-                while i < len(words) and words[i][0] in ('-p', '-v', '-V', '--'):
-                    flag = words[i][0]
-                    i += 1
-                    if flag == '--':
-                        break
-            continue
+    def rec_env(t, exp):
+        k, v = t.split('=', 1)
+        if k in ('GIT_DIR', 'GIT_WORK_TREE'):
+            env_vars[k] = (v, exp, False)
+        elif k == 'OLDPWD':
+            env_vars['OLDPWD'] = _resolve_path(eff_cwd, v, exp, False) if v else None
 
-        if not has_exp and text == 'env':
+    while i < len(cleaned):
+        t, exp, _, _ = cleaned[i]
+        if not exp and t in (CONTROL_FLOW_KW | {'{', '}', '!'}):
+            saw_cf |= (t in CONTROL_FLOW_KW)
             i += 1
-            while i < len(words):
-                t, he, _ti, _re = words[i]
-                if t == '--':
+        elif ENV_RE.match(t):
+            rec_env(t, exp)
+            i += 1
+        elif not exp and t in ('command', 'builtin', 'time', 'nohup', 'exec'):
+            i += 1
+        elif not exp and t == 'env':
+            i += 1
+            while i < len(cleaned):
+                et, eexp, _, _ = cleaned[i]
+                if et == '--':
                     i += 1
                     break
-                if t in ('-u', '--unset'):
+                if et in ('-u', '--unset'):
                     i += 2
-                    continue
-                if t in ('-C', '--chdir'):
-                    if i + 1 < len(words):
-                        nt, nhe, nti, _nre = words[i + 1]
-                        effective_cwd = _resolve_path(effective_cwd, nt, nhe, nti)
-                        i += 2
-                        continue
-                    effective_cwd = None
+                elif et in ('-C', '--chdir') or et.startswith('--chdir='):
+                    eff_cwd = _resolve_path(eff_cwd, et.split('=', 1)[1], eexp, False) if '=' in et else (_resolve_path(eff_cwd, *cleaned[i + 1][:3]) if i + 1 < len(cleaned) else None)
+                    i += 1 if '=' in et else 2
+                elif et.startswith('-'):
                     i += 1
-                    continue
-                if t.startswith('--chdir='):
-                    effective_cwd = _resolve_path(effective_cwd, t[len('--chdir='):], he, False)
+                elif ENV_RE.match(et):
+                    rec_env(et, eexp)
                     i += 1
-                    continue
-                if t.startswith('-'):
-                    i += 1
-                    continue
-                if ENV_ASSIGN_RE.match(t):
-                    name, val = t.split('=', 1)
-                    if name == 'GIT_DIR':
-                        resolved = _resolve_path(effective_cwd, val, he, False)
-                        env_git_dir = (resolved, resolved is not None)
-                    elif name == 'GIT_WORK_TREE':
-                        resolved = _resolve_path(effective_cwd, val, he, False)
-                        env_work_tree = (resolved, resolved is not None)
-                    i += 1
-                    continue
-                break
-            continue
-
-        if not has_exp and text == 'nice':
-            i += 1
-            if i < len(words) and words[i][0] == '-n':
-                i += 2
-            elif i < len(words) and words[i][0].startswith('-'):
-                i += 1
-            continue
-
-        if not has_exp and text == 'sudo':
-            i += 1
-            while i < len(words) and words[i][0].startswith('-'):
-                flag = words[i][0]
-                if flag == '--':
-                    i += 1
-                    break
-                if flag in ('-u', '-g', '-C', '-D', '-h', '-p', '-r', '-t', '-U'):
-                    i += 2
                 else:
-                    i += 1
-            continue
-
-        break
-
-    # Strip trailing standalone `}`
-    end = len(words)
-    while end > i and not words[end - 1][1] and words[end - 1][0] == '}':
-        end -= 1
-
-    return words[i:end], effective_cwd, env_git_dir, env_work_tree
-
-
-def _apply_cd(args, cwd, oldpwd):
-    """Apply a `cd` command to `(cwd, oldpwd)` and return updated `(cwd, oldpwd)`."""
-    i = 0
-    while i < len(args):
-        t = args[i][0]
-        if t == '--':
-            i += 1
+                    break
+        else:
             break
-        if t in ('-L', '-P', '-e', '-@'):
-            i += 1
-            continue
-        break
 
+    end = len(cleaned)
+    while end > i and not cleaned[end - 1][1] and cleaned[end - 1][0] in ('}', 'fi', 'done', 'esac'):
+        saw_cf |= (cleaned[end - 1][0] in CONTROL_FLOW_KW)
+        end -= 1
+    return cleaned[i:end], eff_cwd, env_vars['GIT_DIR'], env_vars['GIT_WORK_TREE'], env_vars['OLDPWD'], saw_cf
+
+
+def _apply_dir_cmd(cmd, args, cwd, oldpwd, dirstack):
+    if cmd == 'popd':
+        return (dirstack.pop(), cwd) if dirstack else (None, cwd)
+    if cmd == 'pushd':
+        if not args or args[0][0].startswith('-'):
+            return None, cwd
+        dirstack.append(cwd)
+        return _resolve_path(cwd, *args[0][:3]), cwd
+    i = 0
+    while i < len(args) and args[i][0] in ('-L', '-P', '--'):
+        flag, i = args[i][0], i + 1
+        if flag == '--':
+            break
     if i >= len(args):
         return Path.home(), cwd
-
-    target_text, has_exp, tilde, _redir = args[i]
-    if target_text == '-' and not has_exp:
+    t, exp, tilde, _ = args[i]
+    if t == '-' and not exp:
         return oldpwd, cwd
-    if target_text == '' and not has_exp:
-        return cwd, oldpwd
-
-    new_cwd = _resolve_path(cwd, target_text, has_exp, tilde)
-    return new_cwd, cwd
+    return (cwd, oldpwd) if (t == '' and not exp) else (_resolve_path(cwd, t, exp, tilde), cwd)
 
 
-def _apply_pushd(args, cwd, oldpwd, dirstack):
-    """Apply a `pushd` command to `(cwd, oldpwd, dirstack)`."""
-    no_cd = False
-    i = 0
-    while i < len(args):
-        t = args[i][0]
-        if t == '--':
-            i += 1
-            break
-        if t == '-n':
-            no_cd = True
-            i += 1
-            continue
-        break
-
-    if i >= len(args):
-        if dirstack:
-            top = dirstack.pop()
-            dirstack.append(cwd)
-            return top, cwd, dirstack
-        return None, cwd, dirstack
-
-    target_text, has_exp, tilde, _redir = args[i]
-    new_dir = _resolve_path(cwd, target_text, has_exp, tilde)
-    if no_cd:
-        dirstack.append(new_dir)
-        return cwd, oldpwd, dirstack
-    dirstack.append(cwd)
-    return new_dir, cwd, dirstack
-
-
-def _extract_shell_c_script(words):
-    """If `words` is `sh|bash|zsh|fish ... -c <script>`, return `<script>` if static, else None."""
-    if not words:
-        return None
-    cmd_text, cmd_exp, _t, _r = words[0]
-    if cmd_exp or os.path.basename(cmd_text) not in ('sh', 'bash', 'zsh', 'fish'):
-        return None
-
-    i = 1
-    while i < len(words):
-        text, has_exp, _t, _r = words[i]
-        if has_exp:
-            return None
-        if text == '--':
-            return None
-        if text == '-c' or (text.startswith('-') and not text.startswith('--') and 'c' in text[1:]):
-            if i + 1 < len(words) and not words[i + 1][1]:
-                return words[i + 1][0]
-            return None
-        if text.startswith('-'):
-            i += 1
-            continue
-        return None
-    return None
-
-
-def is_push_to_protected_branch(command, base_cwd=_UNSET):
-    """
-    Check if a single command or compound shell command pushes to main/master
-    in a target repo (without checking `.claude-allow-main-push`).
-    """
-    return _inspect_command_pushes(command, base_cwd=base_cwd, respect_opt_out=False)
-
-
-def check_protected_push(command, base_cwd=_UNSET):
-    """
-    Return True if ANY `git push` in `command` targets main/master in a repo
-    that does NOT have `.claude-allow-main-push` at its verified repo root.
-    """
-    return _inspect_command_pushes(command, base_cwd=base_cwd, respect_opt_out=True)
-
-
-def _inspect_command_pushes(command, base_cwd=_UNSET, respect_opt_out=True, _depth=0):
+def check_protected_push(command, base_cwd=_UNSET, _depth=0):
+    """Return True if ANY `git push` in `command` targets main/master without a verified opt-out."""
     if _depth > 5:
-        return False
+        return True
+    cwd = Path.cwd() if base_cwd is _UNSET else (None if base_cwd is None else Path(base_cwd))
+    oldpwd = Path(os.path.normpath(os.environ['OLDPWD'])) if os.environ.get('OLDPWD') else None
+    dirstack, subshells, list_has_prior, dir_changed, dir_dirty = [], [], False, False, False
 
-    if base_cwd is _UNSET:
-        cwd = Path.cwd()
-    elif base_cwd is None:
-        cwd = None
-    else:
-        cwd = Path(base_cwd)
-    oldpwd = None
-    dirstack = []
-    subshell_stack = []
+    tokens, ok = _tokenize(command)
+    if not ok:
+        return bool(re.search(r'\bgit\b.*\bpush\b', command, re.DOTALL))
 
-    tokens = tokenize_shell(command)
-    current_words = []
-    after_pipe = False
-
-    def process_segment(words, in_pipeline):
-        nonlocal cwd, oldpwd, dirstack
-        cleaned = _strip_redirections(words)
-        cleaned, seg_cwd, env_git_dir, env_work_tree = _strip_prefixes(cleaned, cwd)
-        if not cleaned:
-            return False
-
-        cmd_text, cmd_exp, _t, _r = cleaned[0]
-
-        if not cmd_exp and cmd_text == 'cd':
-            if not in_pipeline:
-                cwd, oldpwd = _apply_cd(cleaned[1:], cwd, oldpwd)
-            return False
-
-        if not cmd_exp and cmd_text == 'pushd':
-            if not in_pipeline:
-                cwd, oldpwd, dirstack = _apply_pushd(cleaned[1:], cwd, oldpwd, dirstack)
-            return False
-
-        if not cmd_exp and cmd_text == 'popd':
-            if not in_pipeline:
-                if dirstack:
-                    oldpwd = cwd
-                    cwd = dirstack.pop()
-                else:
-                    cwd = None
-            return False
-
-        nested = _extract_shell_c_script(cleaned)
-        if nested is not None:
-            if _inspect_command_pushes(nested, base_cwd=seg_cwd, respect_opt_out=respect_opt_out, _depth=_depth + 1):
-                return True
-
-        push_info = _parse_git_push(cleaned, seg_cwd, env_git_dir=env_git_dir, env_work_tree=env_work_tree)
-        if push_info is None:
-            return False
-
-        if respect_opt_out and not push_info['unresolved']:
-            git_root = find_git_root(
-                cwd=push_info['target_dir'],
-                git_dir=push_info['git_dir'],
-                work_tree=push_info['work_tree'],
-            )
-            if git_root is not None and (git_root / '.claude-allow-main-push').exists():
-                return False
-
-        return _is_parsed_push_protected(push_info)
-
+    segments, cur = [], []
     for tok in tokens:
         if tok[0] == 'WORD':
-            current_words.append(tok[1:])
-            continue
+            cur.append(tok[1:])
+        else:
+            segments.append((cur, tok[1]))
+            cur = []
+    if cur:
+        segments.append((cur, None))
 
-        op = tok[1]
-        in_pipeline = after_pipe or (op == '|')
-        if current_words:
-            if process_segment(current_words, in_pipeline):
-                return True
-            current_words = []
+    after_pipe = False
+    for words, op in segments:
+        in_pipe = after_pipe or (op == '|')
+        if words:
+            cleaned, seg_cwd, env_gd, env_wt, seg_old, saw_cf = _strip_segment(words, cwd)
+            dir_dirty |= saw_cf
+            if cleaned:
+                cmd, cmd_exp = cleaned[0][0], cleaned[0][1]
+                if not cmd_exp and cmd in ('cd', 'pushd', 'popd'):
+                    if not in_pipe:
+                        eff_old = oldpwd if seg_old is _UNSET else seg_old
+                        new_cwd, next_old = _apply_dir_cmd(cmd, cleaned[1:], cwd, eff_old, dirstack)
+                        if new_cwd is not None and not new_cwd.is_dir():
+                            new_cwd = None
+                        oldpwd, dir_changed = next_old, True
+                        if op == '||':
+                            cwd, dir_dirty = None, True
+                        else:
+                            cwd = new_cwd
+                            dir_dirty |= list_has_prior or saw_cf
+                elif not cmd_exp and os.path.basename(cmd) in ('sh', 'bash', 'zsh', 'fish'):
+                    for k in range(1, len(cleaned) - 1):
+                        f = cleaned[k][0]
+                        if not cleaned[k][1] and f.startswith('-') and not f.startswith('--') and 'c' in f[1:]:
+                            if check_protected_push(cleaned[k + 1][0], base_cwd=seg_cwd, _depth=_depth + 1):
+                                return True
+                            break
+                elif _check_git_push(cleaned, seg_cwd, env_gd, env_wt):
+                    return True
+            elif not in_pipe and seg_old is not _UNSET and op != '||':
+                oldpwd = seg_old
 
         if op == '(':
-            subshell_stack.append((cwd, oldpwd, list(dirstack)))
-            after_pipe = False
+            subshells.append((cwd, oldpwd, list(dirstack), list_has_prior, dir_changed, dir_dirty))
+            list_has_prior = dir_changed = dir_dirty = after_pipe = False
         elif op == ')':
-            if subshell_stack:
-                cwd, oldpwd, dirstack = subshell_stack.pop()
+            if subshells:
+                cwd, oldpwd, dirstack, list_has_prior, dir_changed, dir_dirty = subshells.pop()
             after_pipe = False
         elif op == '|':
             after_pipe = True
-        else:
-            after_pipe = False
-
-    if current_words:
-        if process_segment(current_words, after_pipe):
-            return True
-
+        elif op == '&&':
+            list_has_prior, after_pipe = True, False
+        elif op == '||':
+            list_has_prior, after_pipe = True, False
+            if dir_changed or dir_dirty:
+                cwd, dir_dirty = None, True
+        elif op in (';', '\n', '&'):
+            if dir_dirty:
+                cwd = None
+            list_has_prior = dir_changed = dir_dirty = after_pipe = False
     return False
 
 
+def has_no_verify_flag(command):
+    return '--no-verify' in ' '.join(command.split())
+
+
 def is_env_file_access(tool_name, tool_input):
-    """
-    Check if any tool is trying to access .env files containing sensitive data.
-    """
-    if tool_name in ['Read', 'Edit', 'MultiEdit', 'Write', 'Bash']:
-        # Check file paths for file-based tools
-        if tool_name in ['Read', 'Edit', 'MultiEdit', 'Write']:
-            file_path = tool_input.get('file_path', '')
-            if '.env' in file_path and not file_path.endswith('.env.sample'):
-                return True
-
-        # Check bash commands for .env file access
-        elif tool_name == 'Bash':
-            command = tool_input.get('command', '')
-            # Pattern to detect .env file access (but allow .env.sample)
-            env_patterns = [
-                r'\b\.env\b(?!\.sample)',  # .env but not .env.sample
-                r'cat\s+.*\.env\b(?!\.sample)',  # cat .env
-                r'echo\s+.*>\s*\.env\b(?!\.sample)',  # echo > .env
-                r'touch\s+.*\.env\b(?!\.sample)',  # touch .env
-                r'cp\s+.*\.env\b(?!\.sample)',  # cp .env
-                r'mv\s+.*\.env\b(?!\.sample)',  # mv .env
-            ]
-
-            for pattern in env_patterns:
-                if re.search(pattern, command):
-                    return True
-
+    """Check if any tool is trying to access .env files containing sensitive data."""
+    if tool_name in ['Read', 'Edit', 'MultiEdit', 'Write']:
+        file_path = tool_input.get('file_path', '')
+        return '.env' in file_path and not file_path.endswith('.env.sample')
+    if tool_name == 'Bash':
+        command = tool_input.get('command', '')
+        env_patterns = [
+            r'\b\.env\b(?!\.sample)', r'cat\s+.*\.env\b(?!\.sample)',
+            r'echo\s+.*>\s*\.env\b(?!\.sample)', r'touch\s+.*\.env\b(?!\.sample)',
+            r'cp\s+.*\.env\b(?!\.sample)', r'mv\s+.*\.env\b(?!\.sample)',
+        ]
+        return any(re.search(p, command) for p in env_patterns)
     return False
 
 
 def main():
     try:
-        # Read JSON input from stdin
         input_data = json.load(sys.stdin)
+    except json.JSONDecodeError:
+        sys.exit(0)
 
-        tool_name = input_data.get('tool_name', '')
-        tool_input = input_data.get('tool_input', {})
+    tool_name = input_data.get('tool_name', '')
+    tool_input = input_data.get('tool_input', {})
+    marker = '.claude-allow-main-push'
+    file_path = tool_input.get('file_path', '')
+    command = tool_input.get('command', '') if tool_name == 'Bash' else ''
 
-        # Block Claude from touching the opt-out marker (human-only)
-        marker = '.claude-allow-main-push'
-        file_path = tool_input.get('file_path', '')
-        command = tool_input.get('command', '') if tool_name == 'Bash' else ''
-        if marker in file_path or marker in command:
-            print(f"BLOCKED: {marker} is a human-only file. Ask the user to create it.", file=sys.stderr)
+    if marker in file_path or marker in command:
+        print(f"BLOCKED: {marker} is a human-only file. Ask the user to create it.", file=sys.stderr)
+        sys.exit(2)
+    if is_env_file_access(tool_name, tool_input):
+        print("BLOCKED: Access to .env files containing sensitive data is prohibited", file=sys.stderr)
+        print("Use .env.sample for template files instead", file=sys.stderr)
+        sys.exit(2)
+
+    if tool_name == 'Bash':
+        if has_no_verify_flag(command):
+            print("BLOCKED: commiting with --no-verify is not allowed! Fix the real issue", file=sys.stderr)
             sys.exit(2)
-
-        # Check for .env file access (blocks access to sensitive environment files)
-        if is_env_file_access(tool_name, tool_input):
-            print("BLOCKED: Access to .env files containing sensitive data is prohibited", file=sys.stderr)
-            print("Use .env.sample for template files instead", file=sys.stderr)
-            sys.exit(2)  # Exit code 2 blocks tool call and shows error to Claude
-
-        # Check for dangerous operations
-        if tool_name == 'Bash':
-            command = tool_input.get('command', '')
-
-            # Block --no-verify flag
-            if has_no_verify_flag(command):
-                print("BLOCKED: commiting with --no-verify is not allowed! Fix the real issue", file=sys.stderr)
-                sys.exit(2)  # Exit code 2 blocks tool call and shows error to Claude
-
-            # Block pushing to main/master branch (unless target repo opts out)
-            hook_cwd = input_data.get('cwd')
-            if check_protected_push(command, base_cwd=hook_cwd if hook_cwd else _UNSET):
-                print("BLOCKED: Pushing to main/master is not allowed! Create a feature branch and PR instead", file=sys.stderr)
-                print("To opt out, create .claude-allow-main-push in the repo root", file=sys.stderr)
+        hook_cwd = input_data.get('cwd')
+        try:
+            blocked = check_protected_push(command, base_cwd=hook_cwd if hook_cwd else _UNSET)
+        except Exception as exc:
+            print(f"BLOCKED: Push guard failed while inspecting command: {exc}", file=sys.stderr)
+            sys.exit(2)
+        if blocked:
+            print("BLOCKED: Pushing to main/master is not allowed! Create a feature branch and PR instead", file=sys.stderr)
+            print("To opt out, create .claude-allow-main-push in the repo root", file=sys.stderr)
+            sys.exit(2)
+        for pattern in (r'\.git/hooks', r'mv\s+.*\.git/hooks', r'rm\s+.*\.git/hooks', r'chmod\s+.*\.git/hooks', r'cp\s+.*\.git/hooks'):
+            if re.search(pattern, command):
+                print("BLOCKED: Manipulation of git hooks is not allowed! Hooks protect code quality", file=sys.stderr)
                 sys.exit(2)
 
-            # Block manipulation of git hooks
-            git_hook_patterns = [
-                r'\.git/hooks',  # Any access to .git/hooks directory
-                r'mv\s+.*\.git/hooks',  # Move git hooks
-                r'rm\s+.*\.git/hooks',  # Remove git hooks
-                r'chmod\s+.*\.git/hooks',  # Change permissions on git hooks
-                r'cp\s+.*\.git/hooks',  # Copy to/from git hooks
-            ]
-
-            for pattern in git_hook_patterns:
-                if re.search(pattern, command):
-                    print("BLOCKED: Manipulation of git hooks is not allowed! Hooks protect code quality", file=sys.stderr)
-                    sys.exit(2)  # Exit code 2 blocks tool call and shows error to Claude
-
-        sys.exit(0)
-
-    except json.JSONDecodeError:
-        # Gracefully handle JSON decode errors
-        sys.exit(0)
-    except Exception:
-        # Handle any other errors gracefully
-        sys.exit(0)
+    sys.exit(0)
 
 
 if __name__ == '__main__':
