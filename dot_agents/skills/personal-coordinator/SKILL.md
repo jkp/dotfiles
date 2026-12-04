@@ -164,8 +164,8 @@ model. After two, use your own model for one bounded recovery with a
 stop condition. If that fails, or it needs authority outside the
 mandate, park the slice and escalate once with evidence, what was
 tried and the decision needed. Fix an infrastructure block's cause
-instead of replacing delegates. Gate rework is `jamie-merge-gate`'s
-budget; a new model, delegate or PR must not bypass its verdict.
+instead of replacing delegates. A new model, delegate, or PR must not
+bypass `jamie-merge-gate`'s verdict.
 
 - End every rework message with its stop condition, such as "do not
   end your turn until the submit reports submitted".
@@ -182,7 +182,9 @@ uses unattended time to come back to the most work done.
 
 - A delegate fixes something broken in its own slice only if it is
   small and on its path. Anything bigger becomes a finding or its own
-  slice off the critical path. Spiralling and gold-plating are failures.
+  slice off the critical path. Never wave off found breakage as
+  "pre-existing" or "broken anyway" without fixing or recording it.
+  Spiralling and gold-plating are failures.
 - When you are about 80% sure of a fix, have a delegate build it to a
   ready, reviewed PR off the critical path, within the WIP ceiling and
   without merging what needs Jamie, so his question arrives with a
@@ -259,7 +261,7 @@ publish it without authority. Columns, in order:
 | Writes | whether it changes stored data, and staged or whole |
 | Model, effort | as launched |
 | Size | files changed, lines added and removed, new files |
-| Rounds | local review rounds, gate rework rounds, final verdict |
+| Rounds | local review rounds, gate verdict |
 | Findings | count by kind: PR text or claims, real bug, missing test, scope, duplication |
 | Rebases | how many another merge forced |
 | Stalls | ended on a promise, blocked by the machine, hit a limit; and how it was noticed |
@@ -269,8 +271,8 @@ publish it without authority. Columns, in order:
 ## Boundaries
 
 - This skill owns the mandate, the record and the delegate lifecycle.
-  `personal-beads` owns Beads; `jamie-merge-gate` owns merge review,
-  rework limits and verdicts. Required tracking workflows still apply.
+  `personal-beads` owns Beads; `jamie-merge-gate` owns merge-authority
+  verdicts (`PASS` / `ESCALATE`). Required tracking workflows still apply.
 - A message to someone outside the team is a draft for Jamie: one
   question each, no internal terms, written for a reader who hasn't
   seen the build. Read what was already sent first.

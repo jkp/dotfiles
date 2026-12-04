@@ -6,7 +6,7 @@ description: Jamie's personal auto-merge gate, invoked by a coordinating or revi
 # Jamie Merge Gate
 
 Jamie does not invoke this gate per PR. If he has to ask, the setup has
-failed. Coordinators and reviewer delegates invoke it automatically.
+failed. Coordinators and gate evaluators invoke it automatically.
 
 Load this skill when any of these is true:
 
@@ -17,7 +17,7 @@ Load this skill when any of these is true:
   review approved, required checks green, merge gate passed. Load it
   before arming auto-merge, before calling any merge tool, and before
   reporting the PR as "left unmerged for Jamie's review".
-- You are the independent reviewer delegate for such a PR.
+- You are the independent gate evaluator for such a PR.
 - Jamie catches something in a PR that existing review missed. Load it
   then for the learning-capture step only (see Self-improvement).
 
@@ -28,6 +28,11 @@ This is Jamie's personal gate. It is not team policy, must not be copied
 into a tracked team repository, and must not change team review
 requirements.
 
+This gate is strictly a **merge-authority decision** — can an agent safely
+merge this reviewed, green PR without Jamie? It is **not** a second code
+review. Bug hunting, regression checks, coupling, and check/policy scoping
+happen pre-submit in the repository's code review workflow, not post-CI here.
+
 ## Coordinator setup
 
 When Jamie starts a coordinating thread, paste (or point the agent at)
@@ -36,14 +41,13 @@ this charter clause. This clause, plus this skill, is the whole setup:
 > Merge authority: you hold it for PRs this coordinator creates.
 > Apply the jamie-merge-gate skill to every such PR when it reaches
 > merge-ready. PASS arms auto-merge on the reviewed head without
-> asking me. REWORK returns to the implementing delegate (max two
-> rounds). ESCALATE posts one merge packet and parks; never re-ask.
+> asking me. ESCALATE saves one merge packet and parks; never re-ask.
 > Tier: high never auto-merges. I process escalations in batches.
 
 A coordinator set up this way must, for each delegate PR:
 
 1. Track the PR from creation (linked to the delegate thread).
-2. At merge-ready, spawn or act as an independent gate reviewer
+2. At merge-ready, act as or spawn an independent gate evaluator
    (never the implementing agent) and run this gate.
 3. Act on the verdict itself. "Merge-ready, left for your review"
    is a charter violation for PASS-tier work, not a handoff.
@@ -103,28 +107,32 @@ override a repo requirement.
 Follow [GATE.md](GATE.md) for the full procedure. In short:
 
 1. Confirm exact head, required checks, review verdict, and Risk profile.
-2. Apply every rule in [rules.md](rules.md), with evidence from the diff.
+2. Apply every rule in [rules.md](rules.md) against the PR metadata, file
+   list, PR description / Risk profile, and review report.
 3. Return exactly one verdict:
    - PASS: arm auto-merge on the reviewed head.
-   - REWORK: send fixable rule failures back to the implementing agent
-     with the rule's rework pattern. Maximum two rework rounds, each
-     re-running this gate on the new head.
-   - ESCALATE: stop and give Jamie a merge packet. Never re-ask in
-     later turns; park it.
+   - ESCALATE: save one merge packet and park it for Jamie. Never re-ask
+     in later turns.
 4. If the PR is a sampled spot check, audit the gate's own answers
    (see Sampling in GATE.md) instead of re-reviewing the whole diff.
 
-The reviewer applying this gate must not be the agent that implemented
-the change. If you implemented it, delegate the gate review.
+The gate evaluator must not be the agent that implemented the change. If
+you implemented it, delegate the gate evaluation.
 
 ## Self-improvement
 
 When Jamie catches something this gate missed — in an escalated PR, a
-spot check, or after merge — do not just fix the PR. Also draft the rule
-change using the capture format at the end of [rules.md](rules.md):
-new rule or tightened wording, Jamie's example, and why the gate missed
-it (no rule / rule answered dishonestly / wrong files in scope).
-Show Jamie the draft; append it to rules.md only on his approval.
+spot check, or after merge — first route the miss:
+
+- **Code-review miss** (bug, behavioral regression, unnecessary coupling,
+  over-broad check/task inputs, weak test): fix it in `review-workflow`,
+  repo `AGENTS.md`, or a deterministic check — do **not** add a
+  code-review rule here.
+- **Merge-authority miss** (a reviewed, green PR that should have escalated
+  to Jamie): draft the rule change using the capture format at the end of
+  [rules.md](rules.md) — new rule or tightened wording, Jamie's example,
+  and why the gate missed it — and append to rules.md only on Jamie's
+  approval.
 
 ## Hard boundaries
 

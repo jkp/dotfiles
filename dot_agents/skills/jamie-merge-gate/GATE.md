@@ -8,22 +8,24 @@ The growing judgement lives in [rules.md](rules.md).
 Run this procedure automatically when a PR under Jamie's merge
 authority reaches merge-ready (review approved, required checks
 green, merge gate passed). The coordinator or its independent
-reviewer delegate runs it; Jamie does not request it per PR.
+gate evaluator runs it; Jamie does not request it per PR.
 Running it is a precondition for arming auto-merge, calling a merge
 tool, or reporting a PR ready. Skipping it and leaving a PR
 "unmerged for Jamie's review" is only correct when the verdict
-below is ESCALATE.
+below is ESCALATE. Code review has already finished pre-submit;
+this procedure only decides merge authority (`PASS` or `ESCALATE`).
 
 ## 1. Gather inputs
 
-For the target PR, collect:
+For the target PR, collect (read-only via GitHub / `gh`, without
+modifying any worktree):
 
-- Current head SHA and base SHA.
+- Current head SHA, base SHA, and changed file list / diffstat.
 - Required check status for that exact head.
 - Current assessment from the applicable source in SKILL.md: verdict, findings,
   and the full Risk profile (Tier, Worst credible failure,
   Detection / recovery, Verification budget, Scope-growth trigger).
-- The PR brief / linked task scope, so scope growth can be judged.
+- The PR description and brief / linked task scope, so scope growth can be judged.
 - Any linked PR stack position; judge one layer at a time.
 - Which base the checks ran on, and whether the test suites ran or
   were restored from a cache. Green checks on an old base, or on
@@ -49,48 +51,34 @@ repository-required reviews and checks still apply.
 | Risk profile Tier | Gate floor |
 | --- | --- |
 | low | Eligible for PASS if all rules pass |
-| medium | Eligible for PASS only if all rules pass and no rule needed rework on this head |
+| medium | Eligible for PASS if all rules pass |
 | high | ESCALATE always; prepare a merge packet |
 
 Jamie's rules may raise a PR above its floor. They may never lower it.
 
 ## 3. Apply the rules
 
-Run every rule in rules.md against the diff and the PR description.
-For each rule record: pass, fail, or not-applicable, plus one line of
-evidence (file/hunk or PR text). "Pass" without evidence is a fail.
+Evaluate every rule in rules.md against the PR metadata, file list,
+PR description / Risk profile, and review report. For each rule record:
+pass, fail, or not-applicable, plus one line of evidence (PR text, file
+list, or review report). "Pass" without evidence is a fail. Report
+anything you could not verify, in so many words.
 
-Also check the Risk profile against reality:
+Open a specific diff hunk only when the file list or PR text leaves a
+rule ambiguous (for example, a changed config file whose default is not
+stated in the PR description). If the PR's evidence is too thin to
+confirm PASS, ESCALATE — do not turn this gate into a second code
+review to fill in the blanks.
 
-- Does the diff stay inside the Verification budget claimed?
+Also check the Risk profile and PR claims against the evidence:
+
+- Does the file list stay inside the Verification budget claimed?
 - Has a Scope-growth trigger been hit without the profile changing?
-- Is Detection / recovery still true for what actually changed?
+- Is Detection / recovery still true for the files and changes described?
+- Do promised artefacts and named callers exist, and is any finding the
+  author marked "accepted" actually acceptable to merge without Jamie?
 
-A stale or understated Risk profile is itself a REWORK (regenerate
-the assessment) or ESCALATE if the tier would rise to high.
-
-Check the PR text the same way. Each claim is true of the diff:
-every test it names exists and would fail on the fault it names,
-every promised artefact exists, every caller it lists is real. A
-finding the author marked "accepted" is accepted only if you agree.
-
-### How the reviewer works
-
-- Read-only. Never change the git state of a shared worktree, and
-  never `cd` outside it. Read the diff by fetching the PR's ref.
-- Report what you could not verify, in so many words.
-- On a second round, verify each earlier finding on the new head,
-  then review only what changed since. When a head that passed is
-  rebased and little changed, compare the two heads; a full round
-  is not needed.
-- Where it can be done without touching shared state, run both
-  versions against the same seeded data. An identical result is
-  stronger than an argument that they are equivalent.
-- A change that writes data, alters a shared path, or that Jamie
-  has said he will not review himself gets two reviewers at high
-  effort: one applying this gate, one told only to find an input
-  for which the change behaves differently from the base. Give
-  neither the other's conclusion.
+A stale or understated Risk profile is an ESCALATE with the gap named.
 
 ## 4. Verdicts
 
@@ -105,27 +93,15 @@ merge directly with `gh pr merge <pr> --squash --match-head-commit
 the PR, head SHA, tier, and any sampling selection (section 6), and
 let the host merge when its requirements are met.
 
-### REWORK
-
-One or more rules fail in a way the rule's rework pattern can fix
-without a product trade-off. Send the implementing agent: the failed
-rules, the evidence, and the rework patterns. Do not send Jamie.
-
-- Maximum two REWORK rounds per PR.
-- Each new head re-runs sections 1–3 in full; a fix that changes the
-  head invalidates the previous review and Risk profile.
-- If the same rule fails twice, or the rework needs a trade-off the
-  pattern does not cover, the verdict becomes ESCALATE.
-
 ### ESCALATE
 
-Tier high, rework exhausted, a never-auto class (see rules.md), or a
-genuine trade-off. Produce one merge packet and park it:
+Tier high, a never-auto class (see rules.md), any failed rule, missing
+or stale evidence, or a genuine trade-off. Produce one merge packet and
+park it:
 
 - PR link and exact head SHA
 - Risk profile Tier and Worst credible failure
 - Gate result per failed/flagged rule, with evidence
-- What rework was tried, if any
 - The single decision Jamie needs to make, in one sentence
 - Rollback / revert path
 
@@ -135,26 +111,30 @@ the run's other saved questions once the run is out of road, through
 the host's question tool when it has one. Do not repeat the ask in
 goal continuations, scheduled wakes, or later turns.
 
-When the mandate says a deeper review stands in for Jamie's own, a
-medium tier or a change Jamie would normally want to see is not by
-itself a reason to escalate. The never-auto classes and Tier high
-still are.
-
 ## 5. Learning capture
 
 When Jamie corrects a PR, catches an escape in a spot check, or finds
 a problem after merge:
 
-1. Classify the miss: no rule existed / rule existed but its answer
+1. Route the miss first:
+   - **Code-review miss** (bug, behavioral regression, unnecessary
+     coupling, over-broad check/task inputs, weak test): fix in
+     `review-workflow`, repo `AGENTS.md`, or a deterministic check.
+     Record the escape in the sampling log (step 4), and stop — do
+     **not** add a code-review rule to `rules.md`.
+   - **Merge-authority miss** (a reviewed, green PR should have
+     escalated to Jamie): continue to steps 2–4.
+2. Classify the miss: no rule existed / rule existed but its answer
    was wrong / gate looked at the wrong scope / Risk profile wrong.
-2. Draft the rules.md change in the capture format at the end of
+3. Draft the rules.md change in the capture format at the end of
    rules.md, describing Jamie's example without naming the repository
-   or PR (rules.md is published).
-3. Show Jamie the draft. Append only after his approval.
+   or PR (rules.md is published). Show Jamie the draft; append only
+   after his approval.
 4. Record the escape, with the PR link, in the repository's sampling
    log (section 6), whether or not a new rule results.
 
-Fixing the single PR without drafting the rule is a half-finished job.
+Fixing the single PR without drafting the rule (or fixing the upstream
+review check) is a half-finished job.
 
 ## 6. Sampling (spot checks)
 
