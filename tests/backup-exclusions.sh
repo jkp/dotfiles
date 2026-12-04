@@ -134,5 +134,34 @@ with tempfile.TemporaryDirectory() as tmp:
         with redirect_stderr(StringIO()) as errors, redirect_stdout(StringIO()):
             assert not worker['scan'](str(work))
         assert warning in errors.getvalue()
+    repo, linked = work / 'project', root / 'linked project'
+    def git(*args):
+        subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', *map(str, args)], check=True,
+                       capture_output=True, env={k: v for k, v in env.items() if not k.startswith('GIT_')})
+    git('init', repo)
+    (repo / '.gitignore').write_text('output-*\n')
+    (repo / '.backup-exclusions').write_text('output-*\n../output-outside\n')
+    git('-C', repo, 'add', '.gitignore', '.backup-exclusions')
+    (repo / 'output-tracked').mkdir()
+    (repo / 'output-tracked/keep').touch()
+    git('-C', repo, 'add', '-f', 'output-tracked/keep')
+    git('-C', repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+        'commit', '-qm', 'fixture')
+    git('-C', repo, 'worktree', 'add', '--detach', linked)
+    (repo / 'output-cache').mkdir()
+    (linked / 'output-cache').mkdir()
+    (linked / 'output-link').symlink_to(repo / 'output-cache')
+    (work / 'output-outside').mkdir()
+    config = home / '.config/backup-exclusions'
+    config.mkdir(parents=True)
+    (config / 'repos').write_text(str(repo) + '\n')
+    scanned, marked = [], []
+    with patch.dict(os.environ, env, clear=True), patch.object(pathlib.Path, 'home', return_value=home), \
+         patch.dict(worker['main'].__globals__,
+                    scan=lambda path: scanned.append(pathlib.Path(path)) or True,
+                    exclude=lambda path, **_: marked.append(path) or True):
+        assert all(worker['full_scan'](worker['registered_checkouts']()))
+    assert scanned == [work, linked], scanned
+    assert set(marked) == {repo / 'output-cache', linked / 'output-cache'}, marked
 print('backup-exclusions: PASS (deduplicate, single owner, retry, scoped scan, retired checkout)')
 PY
