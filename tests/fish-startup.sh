@@ -30,3 +30,20 @@ shim_path="$(env -u __MISE_DIFF -u __MISE_SESSION -u __MISE_ORIG_PATH PATH="$MIS
 grep -q 'mise/shims' <<<"$shim_path" || fail "non-interactive config.fish didn't add mise/shims to PATH: $shim_path"
 grep -q 'mise/installs/' <<<"$shim_path" && fail "non-interactive config.fish froze versioned mise/installs/ on PATH: $shim_path"
 echo "PASS: non-interactive fish uses mise --shims"
+
+# T3 Code snapshots PATH with `$SHELL -ilc` and no TTY on stdin: interactive by flag, but nobody
+# is at a prompt, so it must get shims too.
+probe_path="$(env -u __MISE_DIFF -u __MISE_SESSION -u __MISE_ORIG_PATH PATH="$MISE_DIR:$FISH_DIR:/usr/bin:/bin" \
+    fish --no-config -i -c "source '$HERE/dot_config/fish/config.fish'; string join : \$PATH" </dev/null)"
+grep -q 'mise/shims' <<<"$probe_path" || fail "interactive-without-TTY config.fish didn't add mise/shims to PATH: $probe_path"
+grep -q 'mise/installs/' <<<"$probe_path" && fail "interactive-without-TTY config.fish froze versioned mise/installs/ on PATH: $probe_path"
+echo "PASS: interactive fish without a TTY (T3 Code's PATH probe) uses mise --shims"
+
+# A real terminal keeps live activation (installs on PATH, refreshed each prompt).
+probe='source '"'$HERE/dot_config/fish/config.fish'"'; string join : $PATH'
+if [[ "$(uname)" == Darwin ]]; then tty_cmd=(script -q /dev/null fish --no-config -i -c "$probe")
+else tty_cmd=(script -qec "fish --no-config -i -c $(printf %q "$probe")" /dev/null); fi
+tty_path="$(env -u __MISE_DIFF -u __MISE_SESSION -u __MISE_ORIG_PATH PATH="$MISE_DIR:$FISH_DIR:/usr/bin:/bin" \
+    "${tty_cmd[@]}" </dev/null | tr -d '\r')"
+grep -q 'mise/installs/' <<<"$tty_path" || fail "interactive fish on a TTY lost live mise activation: $tty_path"
+echo "PASS: interactive fish on a TTY uses live mise activation"
