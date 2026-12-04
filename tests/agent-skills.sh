@@ -60,7 +60,9 @@ for repo in t3dotgg/tstack vercel-labs/skills mwunsch/termscope mattpocock/skill
     grep -q "$repo" "$WORK/install.sh" || fail "installer misses $repo"
 done
 grep -q 'skills supertest-ai/nicely configuring-tasks' "$WORK/install.sh" || fail "installer misses nicely's configuring-tasks skill"
-grep -q 'NICELY=1.*configuring-tasks' "$agents_md" || fail "AGENTS.md must send heavy commands through nicely when NICELY=1"
+grep -q 'command -v nicely.*configuring-tasks' "$agents_md" || fail "AGENTS.md must send heavy commands through nicely where it is installed"
+# Agent shells don't activate mise's env, so NICELY is unset there even on nicely hosts.
+if grep -q 'NICELY=1' "$agents_md"; then fail "AGENTS.md keys the nicely rule on NICELY=1, which agent shells never see"; fi
 
 # Claude settings: entries added, other keys kept, already-correct input untouched.
 claude="$HERE/dot_claude/modify_private_settings.json"
