@@ -53,6 +53,18 @@ turn with the batched questions as its last words, and Jamie answers
 in the thread. The one early question: after about 30 minutes of coord
 denials because the registry is down, ask him.
 
+**Visual orientation map:** Jamie juggles multiple initiatives and loses
+global context between check-ins. Whenever a `main:` coordinator surfaces
+to him after autonomous work — for a milestone update, a batched decision
+turn, or after he has been away — lead with a compact visual map of the
+whole initiative built directly from the record's Slices table (never from
+memory): stages/phases, each slice's status (**Shipped**, **In flight**,
+**Needs call**, **Parked / Optional**), PR/artifact pills, and 1-line
+descriptions. In T3 Code, render it inline via `html_preview` →
+`html_render` (theme CSS variables, responsive grid, checked for overflow,
+and never restated in prose); outside T3, use a compact stage table. Skip
+the map on quick back-and-forth turns where Jamie is already oriented.
+
 ## 2. Sidebar, attention model, and role glyphs
 
 Keep Jamie's T3 sidebar calm so autonomous work stays out of `Active`
