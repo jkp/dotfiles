@@ -1,6 +1,6 @@
 ---
 name: recap
-description: Report where this session actually stands and whether it is safe to archive. Use when the user says "recap", "/recap", "where are we", "status", "what's the state of this", "can I close this", "is this done", or returns to a session after being away — including weeks later. Refreshes stale external state first (PR, CI, background jobs, linked threads), then reports goal / status+evidence / blockers / next steps / archive verdict. Starts no new work.
+description: Report where this session actually stands against its original goal and whether it is safe to settle or archive. Use when the user says "recap", "/recap", "where are we", "status", "what's the state of this", "can I close this", "is this done", or returns to a session after being away — including weeks later. Refreshes stale external state first (PR, CI, background jobs, coord keys, linked threads), separates in-scope work from out-of-scope discoveries so finished threads settle instead of growing into megathreads, and starts no new work.
 ---
 
 # Recap
@@ -11,9 +11,11 @@ remember about external state is stale.
 ## Rule zero: start nothing
 
 A recap changes nothing. No edits, no commits, no pushes, no new tasks, no
-"while I'm here let me just fix". Read-only commands only. If you spot work
-that needs doing, it goes in **Next** as a proposal, not in the transcript as
-a diff. The user will tell you to go.
+filing findings, no "while I'm here let me just fix". Read-only commands only.
+If in-scope work remains, it goes in **Next** as a proposal; if out-of-scope
+discoveries exist, they go in **Out-of-scope discoveries** for capture or
+discard — never as a diff or a reason to keep this thread alive. The user will
+tell you to go.
 
 ## Step 1: refresh (a minute or two, not a research project)
 
@@ -23,12 +25,16 @@ hunting for things to check:
 
 - **Branch/PR** — `git status -sb`, `git log --oneline -5`, and if there's a PR:
   `gh pr view --json number,title,state,isDraft,mergeable,statusCheckRollup,reviews,comments`
-- **CI** — `gh pr checks` / `gh run list -b <branch> -L 3`. Failing? get the reason:
+- **CI** — `gh pr checks` / `gh run list -b <branch> -L 3`. Failing? Get the reason:
   `gh run view --log-failed`.
-- **Jobs you started** — background Bash shells, running subagents, deploys,
-  long test runs. Check them, don't assume they finished clean.
-- **Linked threads / tickets** — any Slack thread, GitHub issue, or ticket
-  referenced in this session. Someone may have replied.
+- **Jobs you started** — background shells, running subagents/delegates, PR
+  watches, deploys, long test runs. Check them, don't assume they finished clean.
+- **`coord` & T3 ownership** *(when `coord` is installed and inside a T3 thread)* —
+  `coord status` (any open `main:`, `sub:`, or `sidequest:` key owned by this
+  thread that must be closed before settling; if `main:`, `coord show <slug>`
+  for open `sub:` streams).
+- **Linked threads / tickets** — any thread, GitHub issue, or ticket referenced
+  in this session. Someone may have replied.
 - **Working tree** — uncommitted or stashed changes you forgot about.
 - **Overtaken by events** — this session may be weeks old. Did the PR merge?
   Was the branch deleted? Has someone else fixed it on main
@@ -37,16 +43,18 @@ hunting for things to check:
 
 Run the independent checks in one batch.
 
-## Step 2: report exactly four things
+## Step 2: report six short sections
 
-### 1. Goal — in the user's words
-Quote or closely paraphrase what they originally asked for. Not your
-restatement of it, not what it turned into. If the goal shifted mid-session,
-say so: "started as X, you redirected to Y."
+### 1. Goal — in the user's words (and mission-drift check)
+Quote or closely paraphrase what they originally asked for — not your
+restatement of it, and not what the thread wandered into. If the user
+explicitly redirected the goal, say so: "started as X, you redirected to Y."
+If the original goal is already met and later turns chased adjacent issues,
+call that drift out explicitly.
 
 ### 2. Status — and the evidence
-For each workstream: what state it's in, and *what proves it*. Name the
-artifact — PR number, check name, commit sha, log line, URL.
+For each in-scope workstream: what state it's in, and *what proves it*. Name
+the artifact — PR number, check name, commit sha, log line, URL.
 
 **Unit tests passing does not count as proven.** Nor does "the code looks
 right", "it compiles", "I implemented it", or a green lint. Proof is: it ran
@@ -61,85 +69,111 @@ the outcome. Say which one you have:
 Prefer "implemented, unverified" over rounding up. Rounding up is the failure
 mode this whole skill exists to prevent.
 
-### 3. Blocked on — person or machine
-Split them, they need different responses:
+### 3. Blocked on — person or machine (in-scope only)
+Only list blockers standing in the way of the **§1 Goal**, split into two:
 
-- **Blocked on you (the user)** — a decision, an approval, a credential, a
-  merge only they can do. State the question in one line, with your
-  recommendation if you have one.
+- **Blocked on you (the user)** — a decision, approval, credential, or merge
+  only they can do. State the question in one line, with your recommendation if
+  you have one.
 - **Blocked on technical** — failing test, missing dep, broken env, upstream
   outage, flake. State what's stuck and the leading hypothesis.
 
-Nothing blocked? Say "nothing blocked."
+Nothing blocking §1? Say "nothing blocked."
 
-### 4. Next — each marked mine or yours
+### 4. Next — strictly in-scope, marked `[me]` or `[you]`
 Short list, ordered, nothing speculative. Mark every item **[me]** or
 **[you]**. An item that needs the user is not on your list.
 
-### 5. Disposition — safe to archive?
+**Mission boundary:** `Next` may ONLY include steps strictly required to finish
+and prove the **§1 Goal** — or, once §1 is done, the closeout steps to settle
+this thread. **Never** put out-of-scope follow-ups, TODOs, or adjacent bugs in
+`Next: [me]`. A finished thread closes; it does not recruit new work.
+
+### 5. Out-of-scope discoveries — do NOT work here
+Surface loose ends the session generated that are *outside* the §1 Goal — the
+TODO you left, the flaky test you worked around, the ugly code you noticed in
+passing, the follow-up idea. Omit or write "none" if there aren't any.
+
+For each item, recommend one disposition:
+- **Record** — worth keeping outside this transcript (via `coord finding add`,
+  an issue, or a durable doc/memory note), or
+- **Drop** — low value / not worth tracking. Default to dropping minor nits
+  rather than hoarding everything.
+
+Out-of-scope discoveries are NEVER a reason to keep this thread open or expand
+its mandate.
+
+### 6. Disposition — safe to settle / archive?
 End with an explicit verdict. One of:
 
-- **✅ Safe to archive** — goal met and proven, nothing unfinished, and nothing
-  of value lives only in this transcript.
-- **📦 Done — capture first** — the work is finished, but N follow-ups/decisions
-  exist nowhere but here. List them. Offer to file them: "say the word and I'll
-  open issues / write them to memory." Do not file them unprompted (rule zero).
+- **✅ Safe to settle** — §1 goal is met and proven, nothing in-scope is
+  unfinished, no open `coord` keys / active PR watches / running jobs remain,
+  and nothing of value lives only in scrollback.
+- **📦 Ready to settle — capture/closeout first** — §1 goal is finished and
+  this thread should **stop**, not chase more work; either N items in §5 need a
+  record-or-drop call before they evaporate, or an owned `coord` key / watched
+  PR still needs closing. Offer the exact closeout action without running it
+  (rule zero).
 - **🔀 Moot — superseded** — someone else shipped it, the branch merged, or the
-  problem stopped existing. Say what overtook it and how you know.
-- **🚧 Live — do not archive** — unfinished work, an open PR, a running job, or
-  an unanswered question. One line on what keeps it open.
+  problem stopped existing. Say what overtook it and how you know; close any
+  owned `coord` key and settle.
+- **🚧 Live — do not settle** — the **§1 Goal itself** is unfinished, has an
+  open PR, a running job, an open `sub:` stream, or an unanswered decision
+  blocking §1. One line on what keeps §1 open. **Items in §5 never make a
+  thread `🚧 Live`.**
 
-**The archive test is durability, not doneness.** A session is safe to close
-when every surviving thing — an unmerged branch, a known bug you chose not to
-fix, a decision and its reasoning, a "we should really…" — exists somewhere
-you'd find it without this transcript: a merged commit, an issue, a memory
-file, a doc, a message to someone. If it only exists in the scrollback, the
-answer is **capture first**, however finished the code is.
+**The settle test is mission completion + durability.** A thread is ready to
+close as soon as its §1 Goal is met (or moot) and every surviving artifact or
+decision worth keeping exists outside scrollback (a merged commit, a `coord`
+finding, an issue, a doc, or a message).
 
-Surface follow-ups the session *generated* even when they're out of scope —
-the TODO you left, the flaky test you worked around, the ugly thing you noticed
-in passing. Those are exactly what evaporates on archive.
+**When the user says to close/settle (after a recap):**
+1. Flush only the §5 items the user wants to keep (e.g. `coord finding add --key <key> "<title>"`, issue, or doc) and drop the rest.
+2. Unwatch any watched PRs (`unwatch_pull_request`).
+3. Close any `coord` keys owned by this thread (`coord close ...`).
+4. Settle the thread (`t3_thread_organize(action="settle")`) — or report safe to archive outside T3.
 
 ## Shape
 
 Terse. Sections, not prose. A recap is for orienting in fifteen seconds, so
 lead with what changed since they last looked, and land the summary at the
-bottom (below). If the session is one small
-workstream, four short sections; if it's several, group by workstream and keep
-each to a few lines.
+bottom (below). If the session is one small workstream, keep each section to a
+few lines; if it's several, group by workstream.
 
 If the session is genuinely old, lead with the verdict too — weeks later,
-"this merged in July, nothing outstanding" is the whole answer and the five
+"this merged in July, nothing outstanding" is the whole answer and the six
 sections can be two lines each.
 
 ## The last thing on screen
 
-A recap prints to a terminal; the user's eyes land at the *bottom*. So the
-summary goes last, after everything else — not at the top where it scrolls
-away. Close every recap with exactly this block and nothing after it:
+A recap prints to a terminal or thread; the user's eyes land at the *bottom*.
+So the summary goes last, after everything else — not at the top where it
+scrolls away. Close every recap with exactly this block and nothing after it:
 
 ```
 **TL;DR** — <verdict emoji + name> · <the one fact that matters>
-<one line: what actually happened, in plain words>
-Next: [me] <first action> · [you] <what needs them, or "nothing">
+<one line: what actually happened against the §1 goal, in plain words>
+Next: [me] <first in-scope action or closeout step, or "nothing"> · [you] <what needs them, or "nothing">
 ```
 
 Three lines. Readable alone by someone who scrolled past the rest. Rules:
 
-- Line 1 repeats the §5 verdict verbatim — that's the point of the block.
-- If anything is unproven or unverified, it goes in line 1, not buried above.
-  "✅ Safe to archive" on line 1 while line 2 admits the tests never ran is the
-  one unforgivable recap bug.
-- `[you]` is "nothing" or a real ask, never filler.
-- Nothing follows the TL;DR. No sign-off, no offer, no question. The `[me]`
-  line already says what happens if they say go, and don't frame it as a
-  stopping point — the session is still running.
+- Line 1 repeats the §6 verdict verbatim — that's the point of the block.
+- If anything in §1 is unproven or unverified, it goes in line 1, not buried
+  above. "✅ Safe to settle" on line 1 while line 2 admits it was never
+  verified is the one unforgivable recap bug.
+- When §1 is done (`✅`, `📦`, or `🔀`), `[me]` may ONLY be `nothing` or the
+  closeout action (`capture approved findings, close keys & settle`) — never a
+  proposal to start new work in this thread.
+- `[you]` is "nothing" or a real ask (e.g. which §5 findings to record vs drop,
+  or an approval blocking §1), never filler.
+- Nothing follows the TL;DR. No sign-off, no extra offer, no trailing question.
 
 ## Refusals
 
-- Asked to recap and fix in the same breath? Recap first, in full, then act.
+- Asked to recap and act in the same breath? Recap first, in full, then act.
 - Can't verify something (auth expired, no network, job vanished)? Say
   "unverified: <reason>" — never fill the gap with what you remember.
-- Can't establish the archive verdict because a check failed? Default to
+- Can't establish the settle verdict because a check failed? Default to
   **🚧 Live** and name the unverified check. Never guess "safe."
-- Asked "is this done?" — that's a recap. Run the whole thing, not just §5.
+- Asked "is this done?" — that's a recap. Run the whole thing, not just §6.
