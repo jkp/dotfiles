@@ -1,6 +1,3 @@
-{{- /* Source: supertest-ai/nicely docs/agent-guidance.md
-       Commit: 6e001f2247ea7a1a3b0ab51bb0dadae2834b5005
-       Keep the guidance body verbatim; refresh from upstream when bumping the nicely pin. */ -}}
 ## Be nice on shared machines
 
 You share this machine with other people and agents. Nicely gives heavy work a share of CPU

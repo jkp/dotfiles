@@ -39,26 +39,14 @@ grep -q 'TRACKER.md' "$skills/personal-beads/SKILL.md" || fail "personal-beads m
 
 # One personal instructions file for both agents. Codex doesn't expand @imports,
 # so it must be self-contained, and any ~/.agents file it points at must exist.
-agents_tmpl="$HERE/dot_agents/AGENTS.md.tmpl"
-[[ -f "$agents_tmpl" ]] || fail "no dot_agents/AGENTS.md.tmpl"
-[[ ! -e "$HERE/dot_agents/AGENTS.md" ]] || fail "plain dot_agents/AGENTS.md should be AGENTS.md.tmpl"
+agents_md="$HERE/dot_agents/AGENTS.md"
+[[ -f "$agents_md" ]] || fail "no dot_agents/AGENTS.md"
 [[ "$(cat "$HERE/dot_claude/symlink_CLAUDE.md" 2>/dev/null)" == "../.agents/AGENTS.md" ]] || fail "~/.claude/CLAUDE.md must link to AGENTS.md"
 [[ "$(cat "$HERE/dot_codex/symlink_AGENTS.md" 2>/dev/null)" == "../.agents/AGENTS.md" ]] || fail "~/.codex/AGENTS.md must link to AGENTS.md"
-render_agents_for() { # render_agents_for <os> <hostname>
-    chezmoi --source "$HERE" --config "$WORK/none.toml" --destination "$WORK/home" --no-tty \
-        --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}}" \
-        cat "$WORK/home/.agents/AGENTS.md" </dev/null
-}
-render_agents_for darwin tkol > "$WORK/AGENTS-nicely.md"
-render_agents_for linux some-box > "$WORK/AGENTS-default.md"
-for rendered in "$WORK/AGENTS-nicely.md" "$WORK/AGENTS-default.md"; do
-    if grep -nE '(^|[[:space:]])@[~./a-zA-Z]' "$rendered"; then fail "$(basename "$rendered") uses @imports Codex can't read"; fi
-    grep -q 'personal-beads/SKILL.md' "$rendered" || fail "$(basename "$rendered") lost the personal-beads pointer"
-    for p in $(grep -oE '~/\.agents/[A-Za-z0-9_./-]+[A-Za-z0-9_]' "$rendered"); do
-        [[ -e "$HERE/dot_agents/${p#\~/.agents/}" ]] || fail "$(basename "$rendered") points at missing $p"
-    done
-    # Agent shells don't activate mise's env, so NICELY is unset there even on nicely hosts.
-    if grep -q 'NICELY=1' "$rendered"; then fail "$(basename "$rendered") keys the nicely rule on NICELY=1, which agent shells never see"; fi
+if grep -nE '(^|[[:space:]])@[~./a-zA-Z]' "$agents_md"; then fail "AGENTS.md uses @imports Codex can't read"; fi
+grep -q 'personal-beads/SKILL.md' "$agents_md" || fail "AGENTS.md lost the personal-beads pointer"
+for p in $(grep -oE '~/\.agents/[A-Za-z0-9_./-]+[A-Za-z0-9_]' "$agents_md"); do
+    [[ -e "$HERE/dot_agents/${p#\~/.agents/}" ]] || fail "AGENTS.md points at missing $p"
 done
 for gone in .claude/instructions .claude/docs; do
     grep -qx "$gone" "$HERE/.chezmoiremove" || fail "$gone must be in .chezmoiremove"
@@ -72,9 +60,9 @@ for repo in t3dotgg/tstack vercel-labs/skills mwunsch/termscope mattpocock/skill
     grep -q "$repo" "$WORK/install.sh" || fail "installer misses $repo"
 done
 grep -q 'skills supertest-ai/nicely configuring-tasks' "$WORK/install.sh" || fail "installer misses nicely's configuring-tasks skill"
-grep -q '## Be nice on shared machines' "$WORK/AGENTS-nicely.md" || fail "opted-in AGENTS.md must include canonical nicely guidance"
-grep -q 'configuring-tasks' "$WORK/AGENTS-nicely.md" || fail "opted-in AGENTS.md must point to configuring-tasks"
-grep -q 'command -v nicely.*configuring-tasks' "$WORK/AGENTS-default.md" || fail "control AGENTS.md must preserve prior nicely blurb"
+grep -q 'command -v nicely.*configuring-tasks' "$agents_md" || fail "AGENTS.md must send heavy commands through nicely where it is installed"
+# Agent shells don't activate mise's env, so NICELY is unset there even on nicely hosts.
+if grep -q 'NICELY=1' "$agents_md"; then fail "AGENTS.md keys the nicely rule on NICELY=1, which agent shells never see"; fi
 
 # Claude settings: entries added, other keys kept, already-correct input untouched.
 claude="$HERE/dot_claude/modify_private_settings.json"

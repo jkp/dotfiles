@@ -17,8 +17,8 @@ jobs:
 scratch:
   tkol: [tart, colima]
 
-# nicely, the CPU and memory governor, on these hosts: they get its mise pin,
-# config/environment, and canonical agent guidance; no other machine does.
+# nicely, the CPU and memory governor, on these hosts: they get its mise pin and
+# environment from ~/.config/mise/conf.d/nicely.toml; no other machine does.
 nicely:
   hosts:
     - tkol
