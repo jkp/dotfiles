@@ -21,6 +21,7 @@ managed() {
 }
 conf=.config/mise/conf.d/nicely.toml
 nconf=.config/nicely/config.toml
+guide=.config/nicely/agent-guidance.md
 
 hosts="$(sed -n '/^nicely:/,/^[^ ]/s/^ *- *\([A-Za-z0-9.-]*\).*/\1/p' "$HERE/.chezmoidata.yaml")"
 [ -n "$hosts" ] || fail "no nicely.hosts in .chezmoidata.yaml"
@@ -28,6 +29,7 @@ for h in $hosts; do
     for os in darwin linux; do
         managed "$os" "$h" | grep -qx "$conf" || fail "$os $h doesn't get $conf"
         managed "$os" "$h" | grep -qx "$nconf" || fail "$os $h doesn't get $nconf"
+        managed "$os" "$h" | grep -qx "$guide" || fail "$os $h doesn't get $guide"
     done
 done
 for machine in "linux some-box" "darwin agatas-mac"; do
@@ -35,6 +37,8 @@ for machine in "linux some-box" "darwin agatas-mac"; do
     if managed $machine | grep -qx "$conf"; then fail "$machine gets $conf"; fi
     # shellcheck disable=SC2086
     if managed $machine | grep -qx "$nconf"; then fail "$machine gets $nconf"; fi
+    # shellcheck disable=SC2086
+    if managed $machine | grep -qx "$guide"; then fail "$machine gets $guide"; fi
 done
 
 src="$HERE/dot_config/mise/conf.d/nicely.toml"
@@ -51,6 +55,25 @@ ncsrc="$HERE/dot_config/nicely/config.toml"
 grep -qx 'govern = true' "$ncsrc" || fail "$nconf doesn't turn governing on"
 serve="$(sed -n 's/^NICELY_SERVE_ARGS = //p' "$src")"
 grep -qx "serve = $serve" "$ncsrc" || fail "$nconf serve differs from NICELY_SERVE_ARGS ($serve)"
-grep -qF '"github:supertest-ai/nicely" = "0.6.0"' "$src" || fail "$conf doesn't pin nicely 0.6.0"
+grep -qF '"github:supertest-ai/nicely" = "0.7.0"' "$src" || fail "$conf doesn't pin nicely 0.7.0"
 
-echo "PASS: nicely's pin, environment and config file reach only nicely.hosts"
+# Exercise the documented edit-and-re-add workflow using a throwaway source.
+# Using a template for this file would make re-add silently skip local edits.
+for host in tkol some-box; do
+    src_test="$WORK/source-$host"
+    home_test="$WORK/dest-$host"
+    mkdir -p "$src_test/dot_agents" "$home_test/.agents"
+    cp "$HERE"/dot_agents/AGENTS.md* "$src_test/dot_agents/"
+    cz_agents() {
+        chezmoi --source "$src_test" --config "$WORK/none.toml" --destination "$home_test" \
+            --override-data "{\"chezmoi\":{\"hostname\":\"$host\"}}" --no-tty "$@" </dev/null
+    }
+    instructions="$home_test/.agents/AGENTS.md"
+    cz_agents apply "$instructions"
+    printf '\nKeep this round-trip instruction.\n' >>"$instructions"
+    cz_agents re-add "$instructions"
+    [[ -z "$(cz_agents status "$instructions")" ]] || fail "$host cannot re-add shared instructions"
+    cmp "$instructions" "$src_test/dot_agents/AGENTS.md" || fail "$host re-add missed the edit"
+done
+
+echo "PASS: Nicely's pin, config and guidance are host-scoped, and shared instructions can be re-added"

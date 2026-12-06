@@ -63,6 +63,10 @@ to initialise a tracker or change team policy. Repository requirements still app
   - Any command where you need to see initial output but don't need it to run forever
 - When `command -v nicely` finds it, this machine shares CPU and memory through nicely (mise turns governing on inside the `nicely` shim, so the shell environment won't show it). Before running a heavy build, test or check command (`cargo test`, `pytest`, `go test ./...`, a bundler), or writing a task that runs one, load the configuring-tasks skill and send the command through `nicely` unless its entrypoint already does.
 
+- If `~/.config/nicely/agent-guidance.md` exists, read it before running heavy one-off
+  commands. Be nice: wrap heavy work once, let queued work wait, and report connection
+  failures before retrying with governing still enabled.
+
 ## When Scripts Are Slow, Go Native
 
 If a script is slow or painful to debug, switch to a native utility immediately. With LLM assistance, writing Swift/Rust/Go costs no more than writing a script—the old tradeoffs (learning curve, memory management, boilerplate) no longer apply.
