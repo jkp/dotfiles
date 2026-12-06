@@ -24,7 +24,7 @@ to initialise a tracker or change team policy. Repository requirements still app
   - "Let me explain"
   - any other introduction or transition
 - Immediately get to the point
-- NEVER suggest wrapping up, ending the session, or "picking this up later". Sessions run for days. I will tell you when I'm done. When a task completes, present what's next or ask what I want to do — don't frame it as a stopping point.
+- NEVER suggest wrapping up an active interactive session, ending early, or "picking this up later" — I will tell you when I'm done. (For bounded tasks, delegates, coordinators, or `/recap`, follow their mission-boundary and close-when-done rules instead of keeping finished threads alive.)
 - My shell is fish. Any command or script you give me to run in my own terminal must be fish syntax (`set X y`, not `X=y`; `set -x X y`, not `export`; `(cmd)` substitution; no bash heredocs or `[[ ]]`). If something genuinely needs bash, wrap it in `bash -c '…'`.
 - When proposing solutions, don't default to "the simplest approach." Present the correct solution. If simplicity and correctness diverge, explain both and let me choose. If the correct solution is clearly better, just do it — don't offer a shortcut that creates tech debt.
 
@@ -38,6 +38,7 @@ to initialise a tracker or change team policy. Repository requirements still app
 
 - Use `mise` (https://mise.jdx.dev/configuration.html) for managing the local shell environment.
 - Use `gh` for interacting with GitHub.
+- **Shared documents:** When creating a document meant as a shared reference or collaborative draft (comments, edits, team findability), prefer Google Docs via the `gdocs-artifacts` MCP server (`create_doc` / `read` / `edit`) over Claude artifacts. Reserve Claude artifacts (or T3 `html_render`) for one-off visual explainers or presentations where layout matters more than collaboration or findability.
 
 ## Date and Time Handling
 
@@ -84,6 +85,18 @@ Don't tolerate slow scripts. There's no reason to anymore.
   - Changes are version controlled
 
 ## Testing
+
+The Golden Rule: tests verify code in this repository and assert runtime behavior, never
+literals defined by the code under test. Every word in it matters.
+
+1. Our code must be correct for any data it may meet in the wild. Tests enforce that by
+   checking functional outcomes.
+2. Never assert on literals the code under test defines. Such a test mirrors the code
+   instead of checking behavior, and every change to the value forces a change to the
+   test.
+3. Test only code in this repository. Do not test the standard library, third-party
+   libraries or external contracts. External bugs are fixed upstream.
+4. Assert runtime behavior, never structure. Type checkers check structure.
 
 - Tests MUST cover the functionality being implemented.
 - NEVER ignore the output of the system or the tests - Logs and messages often contain CRITICAL information.
