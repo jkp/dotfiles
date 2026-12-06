@@ -30,7 +30,7 @@ hunting for things to check:
 - **Jobs you started** — background shells, running subagents/delegates, PR
   watches, deploys, long test runs. Check them, don't assume they finished clean.
 - **`coord` & T3 ownership** *(when `coord` is installed and inside a T3 thread)* —
-  `coord status` (any open `main:`, `sub:`, or `sidequest:` key owned by this
+  `coord status` (any open `main:`, `sub:`, `sidequest:`, or `incident:` key owned by this
   thread that must be closed before settling; if `main:`, `coord show <slug>`
   for open `sub:` streams).
 - **Linked threads / tickets** — any thread, GitHub issue, or ticket referenced
@@ -115,8 +115,8 @@ End with an explicit verdict. One of:
   PR still needs closing. Offer the exact closeout action without running it
   (rule zero).
 - **🔀 Moot — superseded** — someone else shipped it, the branch merged, or the
-  problem stopped existing. Say what overtook it and how you know; close any
-  owned `coord` key and settle.
+  problem stopped existing. Say what overtook it and how you know; offer to
+  close any owned `coord` key and settle without running it (rule zero).
 - **🚧 Live — do not settle** — the **§1 Goal itself** is unfinished, has an
   open PR, a running job, an open `sub:` stream, or an unanswered decision
   blocking §1. One line on what keeps §1 open. **Items in §5 never make a
@@ -129,7 +129,7 @@ finding, an issue, a doc, or a message).
 
 **When the user says to close/settle (after a recap):**
 1. Flush only the §5 items the user wants to keep (e.g. `coord finding add --key <key> "<title>"`, issue, or doc) and drop the rest.
-2. Unwatch any watched PRs (`unwatch_pull_request`).
+2. Unwatch any watched PRs (`unwatch_pull_request`, in T3).
 3. Close any `coord` keys owned by this thread (`coord close ...`).
 4. Settle the thread (`t3_thread_organize(action="settle")`) — or report safe to archive outside T3.
 
@@ -139,6 +139,13 @@ Terse. Sections, not prose. A recap is for orienting in fifteen seconds, so
 lead with what changed since they last looked, and land the summary at the
 bottom (below). If the session is one small workstream, keep each section to a
 few lines; if it's several, group by workstream.
+
+For coordinator threads or multi-workstream sessions, also render a compact
+**visual orientation map** (Goal → stages/workstreams with **Shipped**,
+**In flight**, **Needs call**, **Parked** status and PR/artifact pills) via
+`html_preview` → `html_render` in T3 Code (or a compact stage table outside
+T3) so the user regains global context in seconds. Keep single-task recaps
+text-only.
 
 If the session is genuinely old, lead with the verdict too — weeks later,
 "this merged in July, nothing outstanding" is the whole answer and the six
