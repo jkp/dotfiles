@@ -74,6 +74,14 @@ to initialise a tracker or change team policy. Repository requirements still app
   checks under one `nicely` grant per worker. A serial Python validation batch needs one CPU.
   Leave workflow orchestration and lightweight reads outside the grant.
 
+- **Antigravity long commands (`run_command` / `schedule`):** `run_command` caps
+  `WaitMsBeforeAsync` at 10 s and backgrounds longer commands. Reactive wakeups work under
+  30 min, but sitting silently past ~30 min (e.g. a queued commit gate or integration suite)
+  drops the turn. Pass `NotificationTimeoutSeconds: 600` on any long or Nicely-governed
+  `run_command` call — or call `schedule(DurationSeconds: 600, TimerCondition: "<task-id>")`
+  if the task is already running — then stop calling tools and wait for the wakeup or 10-min
+  heartbeat. Never busy-loop with short `timeout 9 tail --pid` or sleep polls.
+
 ## When Scripts Are Slow, Go Native
 
 If a script is slow or painful to debug, switch to a native utility immediately. With LLM assistance, writing Swift/Rust/Go costs no more than writing a script—the old tradeoffs (learning curve, memory management, boilerplate) no longer apply.
