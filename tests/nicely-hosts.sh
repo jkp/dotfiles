@@ -17,11 +17,14 @@ managed() {
     chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
         --destination "$WORK/home" --no-tty \
         --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}}" \
-        managed --include files </dev/null
+        managed --include files,symlinks </dev/null
 }
 conf=.config/mise/conf.d/nicely.toml
 nconf=.config/nicely/config.toml
 guide=.config/nicely/agent-guidance.md
+agy=.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config
+agy_rule="$agy/AGENTS.md"
+agy_skill="$agy/skills/configuring-tasks"
 
 hosts="$(sed -n '/^nicely:/,/^[^ ]/s/^ *- *\([A-Za-z0-9.-]*\).*/\1/p' "$HERE/.chezmoidata.yaml")"
 [ -n "$hosts" ] || fail "no nicely.hosts in .chezmoidata.yaml"
@@ -30,6 +33,8 @@ for h in $hosts; do
         managed "$os" "$h" | grep -qx "$conf" || fail "$os $h doesn't get $conf"
         managed "$os" "$h" | grep -qx "$nconf" || fail "$os $h doesn't get $nconf"
         managed "$os" "$h" | grep -qx "$guide" || fail "$os $h doesn't get $guide"
+        managed "$os" "$h" | grep -Fxq "$agy_rule" || fail "$os $h doesn't get the Antigravity rule"
+        managed "$os" "$h" | grep -Fxq "$agy_skill" || fail "$os $h doesn't get the Antigravity skill link"
     done
 done
 for machine in "linux some-box" "darwin agatas-mac"; do
@@ -39,7 +44,21 @@ for machine in "linux some-box" "darwin agatas-mac"; do
     if managed $machine | grep -qx "$nconf"; then fail "$machine gets $nconf"; fi
     # shellcheck disable=SC2086
     if managed $machine | grep -qx "$guide"; then fail "$machine gets $guide"; fi
+    # shellcheck disable=SC2086
+    if managed $machine | grep -Fxq "$agy_rule"; then fail "$machine gets the Antigravity rule"; fi
+    # shellcheck disable=SC2086
+    if managed $machine | grep -Fxq "$agy_skill"; then fail "$machine gets the Antigravity skill link"; fi
 done
+
+# The third-party installer populates the shared skill. Exercise both links through apply.
+mkdir -p "$WORK/home/.agents/skills/configuring-tasks" "$WORK/home/.config/nicely" "$WORK/home/$agy/skills"
+printf '%s\n' 'upstream skill fixture' >"$WORK/home/.agents/skills/configuring-tasks/SKILL.md"
+chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
+    --destination "$WORK/home" --no-tty --override-data '{"chezmoi":{"hostname":"orchestra"}}' \
+    apply "$WORK/home/$guide" "$WORK/home/$agy_rule" "$WORK/home/$agy_skill" </dev/null
+cmp -s "$WORK/home/$agy_rule" "$WORK/home/$guide" || fail "Antigravity rule misses installed guidance"
+cmp -s "$WORK/home/$agy_skill/SKILL.md" "$WORK/home/.agents/skills/configuring-tasks/SKILL.md" \
+    || fail "Antigravity skill misses the shared upstream skill"
 
 src="$HERE/dot_config/mise/conf.d/nicely.toml"
 [ -f "$src" ] || fail "no $src"

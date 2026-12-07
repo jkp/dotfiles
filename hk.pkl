@@ -29,7 +29,7 @@ hooks {
                 check = "bash tests/coord-hooks.sh"
             }
             ["nicely-hosts"] {
-                glob = List(".chezmoidata.yaml", ".chezmoiignore", "dot_config/mise/**", "dot_config/nicely/**", "dot_agents/AGENTS.md*", "tests/nicely-hosts.sh")
+                glob = List(".chezmoidata.yaml", ".chezmoiignore", "dot_config/mise/**", "dot_config/nicely/**", "dot_agents/AGENTS.md*", "dot_t3/**/symlink_AGENTS.md", "dot_t3/**/symlink_configuring-tasks", "tests/nicely-hosts.sh")
                 check = "bash tests/nicely-hosts.sh"
             }
             ["memory-staleness"] {
