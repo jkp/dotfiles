@@ -257,8 +257,15 @@ Every brief:
   results and handoffs go to the controller without Jamie relaying;
 - has the worker read its checkpoint at pickup and name its next
   action in its opening update, with no extra bead or read receipt;
-- is its own file, built from the initiative's template, which
-  collects recurring review lessons;
+- is portable across hosts: keep durable initiative records, slice
+  specs, decisions, and shared summaries in Beads (or another shared
+  store) rather than host-local `~/.local/state/` files, and
+  materialise each slice's brief (spec + standing template rules that
+  collect recurring review lessons) **inline** in `delegate_task.task`
+  so delegates start with zero extra lookups and work on any linked
+  host. When a slice genuinely depends on host-local binary assets
+  (such as cached Figma or Storybook PNGs), note that host affinity
+  explicitly rather than assuming another machine can read the path;
 - states the environment as checked now: what is running and what the
   delegate cannot do. A wrong brief costs every delegate a detour;
 - says "search before writing a helper; extract on second use" (have
