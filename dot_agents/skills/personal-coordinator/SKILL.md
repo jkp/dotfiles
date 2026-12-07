@@ -270,8 +270,15 @@ Every brief:
   `coord finding add` (or return them in the report) and end the turn.
   Never recycle a finished delegate across unrelated slices;
 - says to report a blocker or question and keep working on everything
-  it doesn't block, never ending a turn waiting, and to end the report
-  with any questions for outsiders in plain words.
+  it doesn't block, never ending a turn on a promise, and to end the
+  report with any questions for outsiders in plain words. For
+  Antigravity (`antigravity` / Neon) delegates, whose `run_command`
+  backgrounds any command over 10 s and hits a ~30-min silent-wait
+  cliff under long Nicely queues, tell them to pass
+  `NotificationTimeoutSeconds: 600` on long/gated `run_command` calls
+  (or `schedule(DurationSeconds: 600, TimerCondition: "<task-id>")` on
+  an existing task) and wait reactively — never instruct them to avoid
+  backgrounding or busy-loop with short `tail --pid` polls.
 
 Size a delegate by what one reviewer can hold: a family of parts, a
 screen, or a single flow. If the reviewer's checklist would pass a
