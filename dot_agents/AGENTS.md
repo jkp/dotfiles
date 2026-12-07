@@ -117,30 +117,18 @@ literals defined by the code under test. Every word in it matters.
    libraries or external contracts. External bugs are fixed upstream.
 4. Assert runtime behavior, never structure. Type checkers check structure.
 
-- Tests MUST cover the functionality being implemented.
-- NEVER ignore the output of the system or the tests - Logs and messages often contain CRITICAL information.
-- TEST OUTPUT MUST BE PRISTINE TO PASS
-- If the logs are supposed to contain errors, capture and test it.
-- NO EXCEPTIONS POLICY: Under no circumstances should you mark any test type as "not applicable". Every project, regardless of size or complexity, MUST have unit tests, integration tests, AND end-to-end tests. If you believe a test type doesn't apply, you need the human to say exactly "I AUTHORIZE YOU TO SKIP WRITING TESTS THIS TIME"
-- When making changes to tests directly, run them and makes sure they pass before committing - though pre-commit hooks will run them this shortens the feedback loop and is more direct.
-
-## We practice TDD. That means:
-
-- Write tests before writing the implementation code
-- Only write enough code to make the failing test pass
-- Refactor code continuously while ensuring tests still pass
-
-### TDD Implementation Process
-
-- Write a failing test that defines a desired function or improvement
-- Run the test to confirm it fails as expected
-- Commit the failing test
-- Write minimal code to make the test pass
-- Run the test to confirm success
-- Commit the passing code
-- Refactor code to improve design while keeping tests green
-- Commit the refactored code
-- Repeat the cycle for each new feature or bugfix
+- Decide first whether a test should exist. Write one only when it would catch a
+  plausible bug in our code that would otherwise escape silently, and no existing test
+  catches it. When the call is close, write no test: every test is paid for on every run.
+- Before adding a test, read the tests that already cover that code. Extend an existing
+  case or table rather than adding a near-identical sibling.
+- Put a test at the cheapest level that holds the behavior: unit before integration,
+  integration before browser.
+- Watch a new or changed test fail before you make it pass. For a bug that can recur,
+  reproduce it with a failing test first, then fix it.
+- Never ignore test or tool output; it often names the cause. Test output must be
+  pristine. When logs are meant to contain errors, capture and assert them.
+- A repository's own testing rules and commit gate take precedence over this section.
 
 # Specific Technologies
 
