@@ -67,6 +67,13 @@ to initialise a tracker or change team policy. Repository requirements still app
   commands. Be nice: wrap heavy work once, let queued work wait, and report connection
   failures before retrying with governing still enabled.
 
+- On Nicely-enabled hosts, account for the combined load when authoring a parallel workflow,
+  including a Claude Dynamic Workflow. Repeated small checks such as Python compilation
+  and Ruff can be heavy as a batch. Put the exact governed check command in each worker
+  prompt before launching. Use an existing governed task when available, or batch the leaf
+  checks under one `nicely` grant per worker. A serial Python validation batch needs one CPU.
+  Leave workflow orchestration and lightweight reads outside the grant.
+
 ## When Scripts Are Slow, Go Native
 
 If a script is slow or painful to debug, switch to a native utility immediately. With LLM assistance, writing Swift/Rust/Go costs no more than writing a script—the old tradeoffs (learning curve, memory management, boilerplate) no longer apply.
