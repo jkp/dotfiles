@@ -17,7 +17,7 @@ managed() {
     chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
         --destination "$WORK/home" --no-tty \
         --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}}" \
-        managed --include files,symlinks </dev/null
+        managed --include dirs,files,symlinks </dev/null
 }
 conf=.config/mise/conf.d/nicely.toml
 nconf=.config/nicely/config.toml
@@ -25,6 +25,8 @@ guide=.config/nicely/agent-guidance.md
 agy=.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config
 agy_rule="$agy/AGENTS.md"
 agy_skill="$agy/skills/configuring-tasks"
+mkdir -p "$WORK/home/$agy"
+printf '{}\n' >"$WORK/home/$agy/hooks.json"
 
 hosts="$(sed -n '/^nicely:/,/^[^ ]/s/^ *- *\([A-Za-z0-9.-]*\).*/\1/p' "$HERE/.chezmoidata.yaml")"
 [ -n "$hosts" ] || fail "no nicely.hosts in .chezmoidata.yaml"
@@ -46,6 +48,8 @@ for machine in "linux some-box" "darwin agatas-mac"; do
     if managed $machine | grep -qx "$guide"; then fail "$machine gets $guide"; fi
     # shellcheck disable=SC2086
     if managed $machine | grep -Fxq "$agy_rule"; then fail "$machine gets the Antigravity rule"; fi
+    # shellcheck disable=SC2086
+    if managed $machine | grep -Fxq "$agy/skills"; then fail "$machine gets the Antigravity skills directory"; fi
     # shellcheck disable=SC2086
     if managed $machine | grep -Fxq "$agy_skill"; then fail "$machine gets the Antigravity skill link"; fi
 done
