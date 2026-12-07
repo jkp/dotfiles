@@ -31,3 +31,6 @@ idiomatic_version_file_enable_tools = []
 # read; without it GitHub-hosted tools hit the 60/hour anonymous rate limit, and
 # private ones (jkp/coord) fail with 403.
 github.credential_command = 'gh auth token --hostname "$MISE_CREDENTIAL_HOST"'
+# T3 Code spawns provider processes inside fresh worktrees under ~/.t3/worktrees;
+# without trusting that root, mise shims exit 1 on any repo that ships mise.toml.
+trusted_config_paths = ["~/.t3/worktrees"]

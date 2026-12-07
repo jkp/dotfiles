@@ -36,6 +36,10 @@ hooks {
                 glob = List("dot_agents/skills/memory-staleness/**", "tests/memory-staleness.sh")
                 check = "bash tests/memory-staleness.sh"
             }
+            ["mise-trust-worktrees"] {
+                glob = List("dot_config/mise/config.toml", "tests/mise-trust-worktrees.sh")
+                check = "bash tests/mise-trust-worktrees.sh"
+            }
             ["pre-tool-use"] {
                 glob = List("dot_claude/hooks/pre_tool_use.py", "tests/pre-tool-use.sh")
                 check = "bash tests/pre-tool-use.sh"
