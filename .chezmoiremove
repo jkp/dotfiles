@@ -26,3 +26,6 @@ Library/LaunchAgents/co.kirkconsulting.safari-tabs-export.plist
 .local/share/safari-tabs-export
 # 2026-12-04 (Fri): repository registration replaces the Verity-only backup hook.
 .config/mise/conf.d/backup-exclusions.toml
+# 2026-12-08 (Tue): moved to ~/.config/pitchfork-jobs (run by co.kirkconsulting.pitchfork);
+# run_onchange_after_load-pitchfork boots out the old agent.
+Library/LaunchAgents/co.kirkconsulting.t3-placement-mcp.plist
