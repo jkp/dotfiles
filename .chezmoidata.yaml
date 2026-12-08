@@ -23,6 +23,11 @@ nicely:
   hosts:
     - tkol
     - orchestra
+  # Hosts whose server a supervisor owns (nicely serve --supervised): wrappers there
+  # never start one. Orchestra's systemd unit comes from network-config. tkol stays on
+  # the ensure job while the queue-growth trial runs its own servers (until 12/11).
+  supervised:
+    - orchestra
 
 # Agent plugins for Claude Code and Codex, from GitHub marketplaces.
 # modify_ templates declare them; run_onchange_after_install-agent-skills installs them.
