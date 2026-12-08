@@ -78,7 +78,7 @@ ncsrc="$HERE/dot_config/nicely/config.toml"
 grep -qx 'govern = true' "$ncsrc" || fail "$nconf doesn't turn governing on"
 serve="$(sed -n 's/^NICELY_SERVE_ARGS = //p' "$src")"
 grep -qx "serve = $serve" "$ncsrc" || fail "$nconf serve differs from NICELY_SERVE_ARGS ($serve)"
-grep -qF '"github:supertest-ai/nicely" = "0.8.1"' "$src" || fail "$conf doesn't pin nicely 0.8.1"
+grep -qF '"github:supertest-ai/nicely" = "0.8.2"' "$src" || fail "$conf doesn't pin nicely 0.8.2"
 
 # Exercise the documented edit-and-re-add workflow using a throwaway source.
 # Using a template for this file would make re-add silently skip local edits.
