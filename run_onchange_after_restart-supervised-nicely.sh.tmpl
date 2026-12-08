@@ -1,0 +1,9 @@
+{{- if and (eq .chezmoi.os "linux") (has .chezmoi.hostname .nicely.hosts) (has .chezmoi.hostname .nicely.supervised) -}}
+{{- $pin := include "dot_config/mise/conf.d/nicely.toml" | regexFind "\"github:supertest-ai/nicely\" = \"[^\"]+\"" | regexFind "[0-9][^\"]*" -}}
+#!/bin/bash
+# A supervised server only moves to a new nicely pin ({{ $pin }}) when systemd restarts it
+# (network-config owns nicely.service). Install first: the unit runs the mise shim.
+set -euo pipefail
+mise install "github:supertest-ai/nicely@{{ $pin }}"
+systemctl --user try-restart nicely.service
+{{ end -}}

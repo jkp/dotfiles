@@ -73,12 +73,30 @@ if grep -qi 'nicely' "$HERE/dot_config/mise/config.toml"; then fail "nicely is s
 
 # Agent shells don't load mise's [env]; nicely >= 0.5.1 reads this file instead. It must match
 # the mise env, which wrappers pinned below 0.5.1 still use.
-ncsrc="$HERE/dot_config/nicely/config.toml"
+ncsrc="$HERE/dot_config/nicely/config.toml.tmpl"
 [ -f "$ncsrc" ] || fail "no $ncsrc"
 grep -qx 'govern = true' "$ncsrc" || fail "$nconf doesn't turn governing on"
 serve="$(sed -n 's/^NICELY_SERVE_ARGS = //p' "$src")"
 grep -qx "serve = $serve" "$ncsrc" || fail "$nconf serve differs from NICELY_SERVE_ARGS ($serve)"
-grep -qF '"github:supertest-ai/nicely" = "0.8.5"' "$src" || fail "$conf doesn't pin nicely 0.8.5"
+grep -qF '"github:supertest-ai/nicely" = "0.8.7"' "$src" || fail "$conf doesn't pin nicely 0.8.7"
+
+# Only a host whose server a supervisor owns tells wrappers so; elsewhere they still start one.
+rendered() {
+    chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
+        --destination "$WORK/home" --no-tty \
+        --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}}" \
+        cat "$WORK/home/$nconf" </dev/null
+}
+supervised="$(sed -n '/^nicely:/,/^[^ ]/{/^  supervised:/,/^  [a-z]/s/^ *- *\([A-Za-z0-9.-]*\).*/\1/p;}' "$HERE/.chezmoidata.yaml")"
+[ -n "$supervised" ] || fail "no nicely.supervised in .chezmoidata.yaml"
+for h in $hosts; do
+    flag="$(rendered linux "$h" | python3 -c 'import sys,tomllib;print(tomllib.loads(sys.stdin.read()).get("supervised", False))')"
+    if grep -qx "$h" <<<"$supervised"; then
+        [ "$flag" = True ] || fail "$h is supervised but its $nconf doesn't say so"
+    else
+        [ "$flag" = False ] || fail "$h isn't supervised but its $nconf says it is"
+    fi
+done
 
 # Exercise the documented edit-and-re-add workflow using a throwaway source.
 # Using a template for this file would make re-add silently skip local edits.

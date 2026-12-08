@@ -2,3 +2,7 @@
 # Keep serve in step with NICELY_SERVE_ARGS in mise/conf.d/nicely.toml (older pins use that).
 govern = true
 serve = "--sched group --feedback --idle-exit 0 --status-http 127.0.0.1:9448"
+{{- if has .chezmoi.hostname .nicely.supervised }}
+# A supervisor owns the server here: no wrapper or `nicely ensure` starts one (>= 0.8.7).
+supervised = true
+{{- end }}
