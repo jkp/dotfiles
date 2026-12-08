@@ -245,6 +245,42 @@ Every project sub-coordinator brief sets this contract:
   slice, the sub-coordinator runs `coord close sub:<initiative>/<project>`
   first, then settles itself with `t3_thread_organize(action="settle")`.
 
+### Cross-host placement (`t3-placement`)
+
+When the `t3-placement` MCP server is available and a repository is
+registered on more than one linked host, query placement immediately
+before launching each independent slice instead of piling every
+delegate onto the coordinator's own host:
+
+- Call `choose_delegate_environment` with `repository`,
+  `providerInstanceId`, `model`, `isolation`, and `senderEnvironmentId`
+  (your own T3 environment ID so a shared placement server evaluates
+  locality relative to you). Pass `dispatchMode: "sub_coordinator"` for
+  independent `origin/main` worktree slices on stock T3; pass
+  `hostAffinity: "local"` only when the slice depends on local
+  unpublished commits or host-local binary assets.
+- Only `status: "selected"` supplies a launch target. On `unavailable`
+  with `retryAfterSeconds`, defer launching more slices until capacity
+  frees up rather than silently falling back locally. On `disabled` or
+  an MCP error, defer or surface the reason.
+- When `dispatchVia: "delegate_task"`, launch via `delegate_task` with
+  the returned `target` and immediately call
+  `confirm_delegate_placement(reservationId, threadId)` with the child
+  thread ID so the pending CPU/MB estimate auto-releases once `nicely`
+  observes that thread.
+- When `dispatchVia: "sub_coordinator"`, route the portable inline
+  brief and `reservationId` via `t3_thread_send` to one indefinitely
+  snoozed `sub:<initiative>/<host-label>` worker-pool sub-coordinator
+  on `target.environmentId` / `target.projectId` (lazily launched once
+  per remote host via `t3_thread_launch` and reused across slices). The
+  worker-pool sub-coordinator runs local
+  `delegate_task(isolation: "worktree")`, calls
+  `confirm_delegate_placement(reservationId, childThreadId)`, reports
+  completed results back to `main:` via `t3_thread_send`, and closes
+  and settles when `main:` tells it the run is done.
+- If a planned launch is aborted after selection, call
+  `release_delegate_placement(reservationId)`.
+
 ### Briefs and stop-when-done discipline
 
 Every brief:
