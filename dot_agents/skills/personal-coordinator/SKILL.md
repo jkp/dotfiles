@@ -255,8 +255,11 @@ delegate onto the coordinator's own host:
 - Call `choose_delegate_environment` with `repository`,
   `providerInstanceId`, `model`, `isolation`, and `senderEnvironmentId`
   (your own T3 environment ID so a shared placement server evaluates
-  locality relative to you). Pass `dispatchMode: "sub_coordinator"` for
-  independent `origin/main` worktree slices on stock T3; pass
+  locality relative to you). Only the initiative coordinator (`main:`
+  owner) passes `dispatchMode: "sub_coordinator"` for independent
+  `origin/main` worktree slices on stock T3; project sub-coordinators
+  and worker pools use the default `delegate_task` mode (or report up
+  to `main:` if cross-host routing is needed). Pass
   `hostAffinity: "local"` only when the slice depends on local
   unpublished commits or host-local binary assets.
 - Only `status: "selected"` supplies a launch target. On `unavailable`
@@ -264,22 +267,29 @@ delegate onto the coordinator's own host:
   frees up rather than silently falling back locally. On `disabled` or
   an MCP error, defer or surface the reason.
 - When `dispatchVia: "delegate_task"`, launch via `delegate_task` with
-  the returned `target` and immediately call
-  `confirm_delegate_placement(reservationId, threadId)` with the child
-  thread ID so the pending CPU/MB estimate auto-releases once `nicely`
-  observes that thread.
+  the returned `target`; when `reservation.reservationId` is returned,
+  immediately call `confirm_delegate_placement(reservationId, threadId)`
+  with the child thread ID so the pending CPU/MB estimate auto-releases
+  once `nicely` observes that thread.
 - When `dispatchVia: "sub_coordinator"`, route the portable inline
-  brief and `reservationId` via `t3_thread_send` to one indefinitely
-  snoozed `sub:<initiative>/<host-label>` worker-pool sub-coordinator
-  on `target.environmentId` / `target.projectId` (lazily launched once
-  per remote host via `t3_thread_launch` and reused across slices). The
-  worker-pool sub-coordinator runs local
+  brief (and `reservation.reservationId`, when returned) via
+  `t3_thread_send` to one worker-pool sub-coordinator keyed per project
+  and host as `sub:<initiative>/<project>@<host-label>` on
+  `target.environmentId` / `target.projectId` (lazily launched once per
+  remote host and project via `t3_thread_launch` and reused across
+  slices). Worker-pool sub-coordinators follow the sub-coordinator
+  contract above (rename to `↳ <project>@<host-label>: <Title>`,
+  indefinitely snooze, strict upward reporting, and single record
+  writer; `main:` retains `jamie-merge-gate` merge authority unless the
+  brief explicitly delegates it). The pool runs local
   `delegate_task(isolation: "worktree")`, calls
-  `confirm_delegate_placement(reservationId, childThreadId)`, reports
-  completed results back to `main:` via `t3_thread_send`, and closes
-  and settles when `main:` tells it the run is done.
-- If a planned launch is aborted after selection, call
-  `release_delegate_placement(reservationId)`.
+  `confirm_delegate_placement(reservationId, childThreadId)` when given
+  a reservation, and reports completed results back to `main:` via
+  `t3_thread_send`. Before closing `main:`, `main:` tells each worker
+  pool to run `coord close sub:<initiative>/<project>@<host-label>` and
+  settle with `t3_thread_organize(action="settle")`.
+- If a planned launch is aborted after selection and a reservation was
+  returned, call `release_delegate_placement(reservationId)`.
 
 ### Briefs and stop-when-done discipline
 
