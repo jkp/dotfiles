@@ -101,3 +101,14 @@ dir = "{{ .chezmoi.homeDir }}/Development/network-config"
 cron = "0 0 5 * * *"
 {{ $onFail }}
 {{- end }}
+{{- if and (has "t3-placement-mcp" $jobs) (stat (joinPath (toString .chezmoi.homeDir) "Work/personal/t3-placement-mcp/src/http-server.mjs")) }}
+
+# Shared loopback Streamable HTTP MCP server for cross-host T3 placement
+# (fronted tailnet-only via tailscale serve; allowedHosts live in config.json).
+[daemons.t3-placement-mcp]
+run = "{{ .chezmoi.homeDir }}/.local/bin/mise x -- node src/http-server.mjs"
+dir = "{{ .chezmoi.homeDir }}/Work/personal/t3-placement-mcp"
+boot_start = true
+retry = true
+{{ $onFail }}
+{{- end }}

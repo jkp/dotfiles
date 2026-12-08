@@ -6,7 +6,7 @@
 set -euo pipefail
 "$HOME/.local/bin/mise" install pitchfork
 # Agents whose jobs moved into the jobs config, or were dropped.
-for old in accounts-backup-run accounts-backup-stale accounts-backup-verify backup-exclusions network-config-drift safari-tabs-export; do
+for old in accounts-backup-run accounts-backup-stale accounts-backup-verify backup-exclusions network-config-drift safari-tabs-export t3-placement-mcp; do
     launchctl bootout "gui/$(id -u)/co.kirkconsulting.$old" 2>/dev/null || true
 done
 label=co.kirkconsulting.pitchfork

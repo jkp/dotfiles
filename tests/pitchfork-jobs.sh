@@ -61,6 +61,12 @@ if grep -q '^\[daemons\.docker-prune\]' "$WORK/shipped.toml"; then
   grep -qx 'boot_start = true' "$WORK/watcher" && grep -qx 'retry = true' "$WORK/watcher" && ! grep -q '^cron' "$WORK/watcher" ||
     fail "docker-image-use is not a boot-started, always-retried daemon: $(cat "$WORK/watcher")"
 fi
+if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ] && [ -f "$HOME/Work/personal/t3-placement-mcp/src/http-server.mjs" ]; then
+  grep -q '"global/t3-placement-mcp"' <<<"$daemons" || fail "t3-placement-mcp daemon missing on tkol: $daemons"
+  awk '/^\[daemons\.t3-placement-mcp\]/{f=1;next} /^\[/{f=0} f' "$WORK/shipped.toml" > "$WORK/placement"
+  grep -qx 'boot_start = true' "$WORK/placement" && grep -qx 'retry = true' "$WORK/placement" && ! grep -q '^cron' "$WORK/placement" ||
+    fail "t3-placement-mcp is not a boot-started, always-retried daemon: $(cat "$WORK/placement")"
+fi
 # Every job notifies when it fails.
 [ "$(grep -c '^\[daemons\.' "$WORK/shipped.toml")" = "$(grep -c "^hooks = { on_fail = \"$HOME/.local/bin/job-failed\" }$" "$WORK/shipped.toml")" ] ||
   fail "a job has no failure notification: $(cat "$WORK/shipped.toml")"
