@@ -1,11 +1,12 @@
 # Only on nicely hosts (.chezmoidata.yaml: nicely.hosts). A project's own pin
 # still wins inside that project.
 [tools]
-"github:supertest-ai/nicely" = "0.8.2"
+"github:supertest-ai/nicely" = "0.8.4"
 
 [env]
 # Builds run under the shared nicely server instead of the moon gate.
 NICELY = "1"
 SUPERTEST_MOON_GATE = "0"
 # --idle-exit 0: keep sampling between builds, so load outside nicely is recorded.
-NICELY_SERVE_ARGS = "--sched group --feedback --idle-exit 0"
+# --status-http: read-only GET /v1/status on loopback; tailscale serves it at :9448.
+NICELY_SERVE_ARGS = "--sched group --feedback --idle-exit 0 --status-http 127.0.0.1:9448"

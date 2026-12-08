@@ -1,4 +1,4 @@
 # nicely >= 0.5.1 reads this in any shell; agent shells never load mise's [env].
 # Keep serve in step with NICELY_SERVE_ARGS in mise/conf.d/nicely.toml (older pins use that).
 govern = true
-serve = "--sched group --feedback --idle-exit 0"
+serve = "--sched group --feedback --idle-exit 0 --status-http 127.0.0.1:9448"

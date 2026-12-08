@@ -66,7 +66,7 @@ cmp -s "$WORK/home/$agy_skill/SKILL.md" "$WORK/home/.agents/skills/configuring-t
 
 src="$HERE/dot_config/mise/conf.d/nicely.toml"
 [ -f "$src" ] || fail "no $src"
-for line in 'NICELY = "1"' 'SUPERTEST_MOON_GATE = "0"' 'NICELY_SERVE_ARGS = "--sched group --feedback --idle-exit 0"' '"github:supertest-ai/nicely" = "'; do
+for line in 'NICELY = "1"' 'SUPERTEST_MOON_GATE = "0"' 'NICELY_SERVE_ARGS = "--sched group --feedback --idle-exit 0 --status-http 127.0.0.1:9448"' '"github:supertest-ai/nicely" = "'; do
     grep -qF "$line" "$src" || fail "$conf lacks: $line"
 done
 if grep -qi 'nicely' "$HERE/dot_config/mise/config.toml"; then fail "nicely is set for every machine in config.toml"; fi
@@ -78,7 +78,7 @@ ncsrc="$HERE/dot_config/nicely/config.toml"
 grep -qx 'govern = true' "$ncsrc" || fail "$nconf doesn't turn governing on"
 serve="$(sed -n 's/^NICELY_SERVE_ARGS = //p' "$src")"
 grep -qx "serve = $serve" "$ncsrc" || fail "$nconf serve differs from NICELY_SERVE_ARGS ($serve)"
-grep -qF '"github:supertest-ai/nicely" = "0.8.2"' "$src" || fail "$conf doesn't pin nicely 0.8.2"
+grep -qF '"github:supertest-ai/nicely" = "0.8.4"' "$src" || fail "$conf doesn't pin nicely 0.8.4"
 
 # Exercise the documented edit-and-re-add workflow using a throwaway source.
 # Using a template for this file would make re-add silently skip local edits.
