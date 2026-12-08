@@ -14,6 +14,17 @@ run = "{{ .chezmoi.homeDir }}/.local/bin/worktree-reap"
 cron = "0 0 4 * * *"
 {{ $onFail }}
 {{- end }}
+{{- if has "nicely-ensure" $jobs }}
+
+# Starts a nicely server (serve args from ~/.config/nicely/config.toml) when none
+# answers; a running one is left alone. The server is detached, so restarting
+# pitchfork doesn't stop it.
+[daemons.nicely-ensure]
+run = "{{ .chezmoi.homeDir }}/.local/share/mise/shims/nicely ensure"
+cron = { schedule = "0 * * * * *", retrigger = "finish", immediate = true }
+boot_start = true
+{{ $onFail }}
+{{- end }}
 {{- if has "snapshot-thin" $jobs }}
 
 # Above 60 GiB free it does nothing. Below, it has macOS reclaim snapshot

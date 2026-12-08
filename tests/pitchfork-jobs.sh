@@ -41,14 +41,14 @@ printf '[tools]\npitchfork = "%s"\n' "$(sed -n 's/^pitchfork = "\(.*\)".*/\1/p' 
 grep -q '"[0-9]' "$WORK/mise.toml" || fail "pitchfork is not pinned in the global mise config"
 daemons="$(pf env PITCHFORK_CONFIG_DIR="$WORK/shipped" PITCHFORK_STATE_DIR="$WORK/s0" "${program[0]}" x -- pitchfork daemons --json)" || fail "jobs config does not parse"
 # Each job's schedule, as "<job> <cron>", from the rendered config.
-schedules() { awk -F' = ' '/^\[daemons\./{job=substr($1,10,length($1)-10)} /^cron = /{gsub(/"/,"",$2); print job" "$2}' "$WORK/shipped.toml"; }
+schedules() { awk '/^\[daemons\./{job=substr($1,10,length($1)-10)} /^cron = /{v=$0; sub(/^cron = /,"",v); sub(/^\{ *schedule = /,"",v); sub(/^"/,"",v); sub(/".*/,"",v); print job" "v}' "$WORK/shipped.toml"; }
 want=""
 if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ]; then
   want+="worktree-reap 0 0 4 * * *"$'\n'"backup-exclusions 0 */15 * * * *"$'\n'"snapshot-thin 0 */15 * * * *"$'\n'"docker-prune 0 0 5 * * Sun"$'\n'"scratch-check 0 0 6 * * Sun"$'\n'
 fi
 if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ]; then
   [ ! -d "$HOME/accounts" ] || want+="accounts-backup-run 0 30 12 * * *"$'\n'"accounts-backup-stale 0 0 18 * * *"$'\n'"accounts-backup-verify 0 0 13 1 * *"$'\n'
-  want+="network-config-drift 0 0 5 * * *"
+  want+="network-config-drift 0 0 5 * * *"$'\n'"nicely-ensure 0 * * * * *"
 fi
 [ "$(schedules | sort)" = "$(printf '%s' "$want" | sort)" ] || fail "schedules differ: got $(schedules | sort) want $(printf '%s\n' "$want" | sort)"
 for job in $(schedules | cut -d' ' -f1); do

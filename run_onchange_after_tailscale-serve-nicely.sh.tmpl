@@ -1,0 +1,8 @@
+{{- if and (eq .chezmoi.os "darwin") (has .chezmoi.hostname .nicely.hosts) -}}
+#!/bin/bash
+# Serve nicely's read-only /v1/status (--status-http in ~/.config/nicely/config.toml)
+# on the tailnet: https://{{ .chezmoi.hostname }}.<tailnet>.ts.net:9448/v1/status.
+# Orchestra (Linux) gets the same from network-config.
+set -euo pipefail
+tailscale serve --bg --https=9448 http://127.0.0.1:9448
+{{ end -}}
