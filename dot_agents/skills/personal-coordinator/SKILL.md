@@ -176,7 +176,16 @@ items (one bead per key, assignee = owning thread); lineage is T3's.
   keys on PostToolUse; use `t3_thread_launch` for tracked claims.)
 - **`sub:` send restriction:** a `sub:<initiative>/<scope>` thread may
   call `t3_thread_send` **only** to the owner of its open
-  `main:<initiative>` bead; sends to any other thread are denied.
+  `main:<initiative>` bead, or directly between a project
+  sub-coordinator and its open same-project sibling worker pool
+  (`sub:<initiative>/<project>` ↔
+  `sub:<initiative>/<project>@<host-label>`); sends to any other thread
+  are denied.
+- **Local placement advisory (`PreToolUse` `delegate_task`):** when
+  targeting the local host and local `nicely` headroom is low, `coord`
+  emits a non-blocking `additionalContext` reminder on Claude/Codex
+  pointing to `t3-placement` `choose_delegate_environment` (strictly
+  fail-open, never blocks `delegate_task`).
 - **`sub:` question block:** `AskUserQuestion` (Claude) and
   `ask_question` (Antigravity) are denied for `sub:` threads, telling
   them to message their `main:` coordinator via `t3_thread_send`.
@@ -225,14 +234,24 @@ Every project sub-coordinator brief sets this contract:
 
 - **Scope & authority:** the project and deliverables it owns, and its
   merge authority (under `jamie-merge-gate`).
+- **Placement:** when `t3-placement` is available, `main:` calls
+  `choose_delegate_environment(..., isolation: "worktree",
+  dispatchMode: "sub_coordinator", reserve: false)` **before** launching
+  `sub:<initiative>/<project>` so multi-host repos start on the best
+  host from minute zero. The brief tells the sub-coordinator its own
+  `senderEnvironmentId`, to query `choose_delegate_environment` with
+  `dispatchMode: "sub_coordinator"` before each new slice, and that an
+  unpushed branch chain lives and dies on its first host.
 - **Sidebar hygiene:** rename to `↳ <scope>: <Title>` and indefinitely
   snooze (`9999-12-31T23:59:59.000Z`).
 - **Strict upward reporting:** never ask Jamie questions (`ask_question`
   / `AskUserQuestion` or prose) and never send status updates directly
   to Jamie. Route all questions, blockers, escalations, and milestone
-  reports (including delegation-log rows) **only to the initiative
-  coordinator** via `t3_thread_send`, and keep working on unblocked
-  slices.
+  reports (including delegation-log rows) to the initiative coordinator
+  via `t3_thread_send` (direct sibling messaging is only for dispatching
+  briefs and returning results between `sub:<initiative>/<project>` and
+  its open `sub:<initiative>/<project>@<host-label>` worker pool), and
+  keep working on unblocked slices.
 - **Single record writer:** the initiative coordinator writes the
   initiative record and delegation log; sub-coordinators return evidence
   and log rows unless the brief names a project-local checkpoint.
@@ -247,25 +266,35 @@ Every project sub-coordinator brief sets this contract:
 
 ### Cross-host placement (`t3-placement`)
 
-When the `t3-placement` MCP server is available and a repository is
-registered on more than one linked host, query placement immediately
-before launching each independent slice instead of piling every
-delegate onto the coordinator's own host:
+When the `t3-placement` MCP server is available (in Claude Code, search
+deferred tools for `choose_delegate_environment` if not yet loaded),
+query placement immediately before launching a project sub-coordinator
+or each independent slice instead of piling every delegate onto the
+coordinator's own host:
 
+- **Decide before commit #1:** a held, unpushed branch chain (especially
+  in repos where agents cannot push raw branches or where review packets
+  are host-local) lives and dies on its first host. Place the project
+  sub-coordinator and slice #1 of any chain deliberately via
+  `choose_delegate_environment`; pass `hostAffinity: "local"` **only**
+  for follow-up commits in an existing local unpushed chain or slices
+  that depend on host-local binary assets.
 - Call `choose_delegate_environment` with `repository`,
-  `providerInstanceId`, `model`, `isolation`, and `senderEnvironmentId`
-  (your own T3 environment ID so a shared placement server evaluates
-  locality relative to you). Only the initiative coordinator (`main:`
-  owner) passes `dispatchMode: "sub_coordinator"` for independent
-  `origin/main` worktree slices on stock T3; project sub-coordinators
-  and worker pools use the default `delegate_task` mode (or report up
-  to `main:` if cross-host routing is needed). Pass
-  `hostAffinity: "local"` only when the slice depends on local
-  unpublished commits or host-local binary assets.
+  `providerInstanceId`, `model`, `isolation`, `workload` (`"build"` for
+  worktree builds/tests; `"light"` for read-only audits, reviews, or
+  docs so light work isn't blocked by the build floor), and
+  `senderEnvironmentId` (your own T3 environment ID so a shared
+  placement server evaluates locality relative to you). Both `main:` and
+  project sub-coordinators (`sub:<initiative>/<project>`) pass
+  `dispatchMode: "sub_coordinator"` for independent `origin/main`
+  worktree slices on stock T3; worker pools (`@<host-label>`) use the
+  default `delegate_task` mode.
 - Only `status: "selected"` supplies a launch target. On `unavailable`
-  with `retryAfterSeconds`, defer launching more slices until capacity
-  frees up rather than silently falling back locally. On `disabled` or
-  an MCP error, defer or surface the reason.
+  with `retryAfterSeconds`, defer launching more heavy `build` slices
+  until capacity frees up rather than silently falling back locally
+  (including when `singleHostRepo: true` — use `workload: "light"` for
+  non-build work instead of piling builds onto a pegged host). On
+  `disabled` or an MCP error, defer or surface the reason.
 - When `dispatchVia: "delegate_task"`, launch via `delegate_task` with
   the returned `target`; when `reservation.reservationId` is returned,
   immediately call `confirm_delegate_placement(reservationId, threadId)`
@@ -276,15 +305,21 @@ delegate onto the coordinator's own host:
   `t3_thread_send` to one worker-pool sub-coordinator keyed per project
   and host as `sub:<initiative>/<project>@<host-label>` on
   `target.environmentId` / `target.projectId` (lazily launched once per
-  remote host and project via `t3_thread_launch` and reused across
-  slices). Worker-pool sub-coordinators follow the sub-coordinator
-  contract above (rename to `↳ <project>@<host-label>: <Title>`,
-  indefinitely snooze, strict upward reporting, and single record
-  writer; `main:` retains `jamie-merge-gate` merge authority unless the
-  brief explicitly delegates it). The pool runs local
-  `delegate_task(isolation: "worktree")`, calls
+  remote host and project via `t3_thread_launch` by `main:` and reused
+  across slices). If a project sub-coordinator needs a sibling
+  `sub:<initiative>/<project>@<host-label>` pool that doesn't exist yet,
+  it sends a one-line launch request to `main:`, then dispatches briefs
+  to and receives results from that sibling pool **directly** via
+  `t3_thread_send` (no 3-hop relay through `main:`). Worker-pool
+  sub-coordinators follow the sub-coordinator contract above (rename to
+  `↳ <project>@<host-label>: <Title>`, indefinitely snooze, strict
+  upward/sibling reporting, and single record writer; `main:` or the
+  owning project sub-coordinator retains `jamie-merge-gate` merge
+  authority unless the brief explicitly delegates it). The pool runs
+  local `delegate_task(isolation: "worktree")`, calls
   `confirm_delegate_placement(reservationId, childThreadId)` when given
-  a reservation, and reports completed results back to `main:` via
+  a reservation, and reports completed results directly back to the
+  dispatching coordinator (`main:` or `sub:<initiative>/<project>`) via
   `t3_thread_send`. Before closing `main:`, `main:` tells each worker
   pool to run `coord close sub:<initiative>/<project>@<host-label>` and
   settle with `t3_thread_organize(action="settle")`.
