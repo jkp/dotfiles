@@ -31,6 +31,12 @@ your first reply; establish a new mandate only for a new outcome.
   for an investigation where the problem is not yet understood and for
   a slice that has failed twice. Set the model explicitly on every
   delegation.
+- the review rule: the repository's review workflow is the independent
+  review. Accept and merge a delegate's PR on its verdict for the exact
+  head, plus the merge gate. Run a review of your own only as a
+  backstop, when no review process has run on that PR, as in a
+  repository without the review workflow. Post that review's verdict on
+  the PR for the exact head, so anyone who merges can see it.
 
 Delegation inside this mandate is pre-authorised; never ask per
 delegate. Where the outcome was already given, infer the rest
