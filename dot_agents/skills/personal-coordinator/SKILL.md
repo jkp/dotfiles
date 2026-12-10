@@ -429,6 +429,27 @@ or made no progress across two checks (research needs no PR unless
 briefed); cancel before replacing. If several stall together, check
 the machine first.
 
+**Sweep before ending any turn.** A wake is a chance to launch work,
+not just to answer the message that caused it. Before ending any
+turn, whatever woke you, re-read the record's Slices table and:
+
+1. Launch every slice whose dependencies are met and that needs nothing
+   from Jamie. Keep no informal "later" list: each unstarted slice
+   either runs now or has a named blocker in the record.
+2. Give work to every idle sub-coordinator or worker pool while any
+   startable slice remains. Never tell one "nothing further queued"
+   while the record still has unstarted work it could take.
+3. Make sure each sub runs its independent slices in parallel, up to
+   its capacity, rather than one after another.
+4. If placement refuses the capacity, record the queued slice and its
+   trigger, and arm the fail-safe timer so it launches as soon as
+   capacity frees. Never let a status reply stand in for the launch.
+5. Arm or confirm the fail-safe timer while anything is in flight. A
+   timer you only describe does not exist.
+
+End the turn only when every unblocked slice is running, queued with a
+trigger, or done. Report what you launched, not what you could launch.
+
 Failed attempts count against the slice, whatever the delegate or
 model. After two, use your own model (or a stronger debugging model)
 for one bounded recovery with a stop condition. If that fails, or it
