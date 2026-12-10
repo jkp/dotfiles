@@ -77,10 +77,22 @@ Keep Jamie's T3 sidebar calm so autonomous work stays out of `Active`
 until it genuinely needs a decision:
 
 - **`main:` initiative coordinator** — prefix title `◆ <Title>` and
-  leave **unpinned** by default so T3's `Working` shelf hides
-  autonomous runs and surfaces the thread to `Active` only when it
-  needs Jamie's batched input. Pin is strictly Jamie's manual
-  active-focus slot; never auto-pin a thread.
+  leave **unpinned** by default so T3's `Working` shelf hides direct
+  `delegate_task` and watched-PR waits and surfaces the thread to
+  `Active` only when it needs Jamie's batched input. Pin is strictly
+  Jamie's manual active-focus slot; never auto-pin a thread.
+  - **Resting state when waiting only on `↳` subs / worker pools:** T3
+    only moves a thread to `Working` for direct `delegate_task`
+    children or watched PRs, not `t3_thread_send` traffic to `↳` subs.
+    If a `main:` (or `incident:`) coordinator ends a turn with nothing
+    blocked on Jamie and only `↳` sub-coordinator or worker-pool work
+    in flight, self-snooze (`t3_thread_organize(action="snooze",
+    snoozedUntil="9999-12-31T23:59:59.000Z")`, or a finite check-in
+    horizon such as `+4h` when silent sub stalls should resurface).
+    Re-snooze after interim `t3_thread_send` wakes that still don't
+    need Jamie, and call `t3_thread_organize(action="unsnooze")` when
+    surfacing a batched decision or milestone. Only rest idle and
+    un-snoozed in `Active` when actually waiting on Jamie.
 - **`sub:` project sub-coordinator** — launch with
   `sub:<initiative>/<scope> <what>`, then rename to
   `↳ <scope>: <Title>` and **indefinitely snooze**
@@ -89,10 +101,10 @@ until it genuinely needs a decision:
   autonomous, or leave `Active` only if Jamie asked to converse in it
   directly.
 - **Re-snooze after `t3_thread_send` wakes:** until
-  `pingdotgg/t3code#44949` lands in the running T3 build, an incoming
-  `t3_thread_send` clears snooze; every `↳` sub-coordinator and
-  autonomous `◇` sidequest re-applies indefinite snooze
-  (`9999-12-31T23:59:59.000Z`) when woken by a message.
+  `pingdotgg/t3code#44949` ships in the running T3 build, an incoming
+  `t3_thread_send` clears snooze; every `↳` sub-coordinator, autonomous
+  `◇` sidequest, and sub-waiting `main:` coordinator re-applies snooze
+  before ending a turn that does not need Jamie.
 - **`incident:`** — prefix title `⚠ <Title>` and leave **unpinned** by
   default so the attention model stays clean.
 - **Ad-hoc threads** — unprefixed, `Active`.
