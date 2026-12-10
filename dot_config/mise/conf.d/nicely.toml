@@ -1,7 +1,7 @@
 # Only on nicely hosts (.chezmoidata.yaml: nicely.hosts). A project's own pin
 # still wins inside that project.
 [tools]
-"github:supertest-ai/nicely" = "0.9.1"
+"github:supertest-ai/nicely" = "0.9.4"
 
 [env]
 # Builds run under the shared nicely server instead of the moon gate.
