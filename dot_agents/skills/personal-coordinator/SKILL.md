@@ -97,14 +97,16 @@ until it genuinely needs a decision:
   `sub:<initiative>/<scope> <what>`, then rename to
   `↳ <scope>: <Title>` and **indefinitely snooze**
   (`t3_thread_organize(action="snooze", snoozedUntil="9999-12-31T23:59:59.000Z")`).
-- **`sidequest:`** — prefix title `◇ <Title>`; indefinitely snooze if
-  autonomous, or leave `Active` only if Jamie asked to converse in it
-  directly.
+- **`sidequest:`** — launch with `sidequest:<key> <what>`, rename to
+  `◇ <Title>`, and leave **`Active`** (unpinned, unsnoozed) so it
+  surfaces directly to Jamie when it needs a call or finishes.
+  (Indefinitely snooze only if Jamie explicitly asks for a silent
+  background side quest.)
 - **Re-snooze after `t3_thread_send` wakes:** until
   `pingdotgg/t3code#44949` ships in the running T3 build, an incoming
-  `t3_thread_send` clears snooze; every `↳` sub-coordinator, autonomous
-  `◇` sidequest, and sub-waiting `main:` coordinator re-applies snooze
-  before ending a turn that does not need Jamie.
+  `t3_thread_send` clears snooze; every `↳` sub-coordinator and
+  sub-waiting `main:` coordinator re-applies snooze before ending a
+  turn that does not need Jamie.
 - **`incident:`** — prefix title `⚠ <Title>` and leave **unpinned** by
   default so the attention model stays clean.
 - **Ad-hoc threads** — unprefixed, `Active`.
@@ -240,7 +242,12 @@ Lineage follows who accepts the work, not who noticed it:
 - **Sibling** (`t3_thread_launch` titled `incident:<key> …` or
   `sidequest:<key> …`, no space after the colon): its own outcome,
   shared like an incident, outlives you, or watches PRs. Launch one
-  only when the work can't wait and isn't yours to accept.
+  only when the work can't wait and isn't yours to accept. Unlike a
+  `sub:` sub-coordinator, a `sidequest:` owns its own relationship
+  with Jamie: it answers and asks Jamie directly in its own thread,
+  stays `Active` (unsnoozed), and never uses the `sub:` upward-only
+  reporting brief (at most an optional one-line completion FYI back
+  to the launching coordinator via `t3_thread_send`).
 - **Finding** (`coord finding add --key <key> "<title>"`): discovered
   work not done now; the default for a discovery off your path.
 
