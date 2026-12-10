@@ -78,7 +78,7 @@ ncsrc="$HERE/dot_config/nicely/config.toml.tmpl"
 grep -qx 'govern = true' "$ncsrc" || fail "$nconf doesn't turn governing on"
 serve="$(sed -n 's/^NICELY_SERVE_ARGS = //p' "$src")"
 grep -qx "serve = $serve" "$ncsrc" || fail "$nconf serve differs from NICELY_SERVE_ARGS ($serve)"
-grep -qF '"github:supertest-ai/nicely" = "0.9.7"' "$src" || fail "$conf doesn't pin nicely 0.9.7"
+grep -qF '"github:supertest-ai/nicely" = "0.9.9"' "$src" || fail "$conf doesn't pin nicely 0.9.9"
 
 # Only a host whose server a supervisor owns tells wrappers so; elsewhere they still start one.
 rendered() {
