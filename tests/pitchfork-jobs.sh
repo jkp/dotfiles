@@ -67,6 +67,12 @@ if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ] && [ -f "$
   grep -qx 'boot_start = true' "$WORK/placement" && grep -qx 'retry = true' "$WORK/placement" && ! grep -q '^cron' "$WORK/placement" ||
     fail "t3-placement-mcp is not a boot-started, always-retried daemon: $(cat "$WORK/placement")"
 fi
+if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ] && [ -f "$HOME/Work/personal/t3-placement-mcp/src/snooze-keeper.mjs" ]; then
+  grep -q '"global/t3-snooze-keeper"' <<<"$daemons" || fail "t3-snooze-keeper daemon missing on tkol: $daemons"
+  awk '/^\[daemons\.t3-snooze-keeper\]/{f=1;next} /^\[/{f=0} f' "$WORK/shipped.toml" > "$WORK/snooze"
+  grep -qx 'boot_start = true' "$WORK/snooze" && grep -qx 'retry = true' "$WORK/snooze" && ! grep -q '^cron' "$WORK/snooze" ||
+    fail "t3-snooze-keeper is not a boot-started, always-retried daemon: $(cat "$WORK/snooze")"
+fi
 # Every job notifies when it fails.
 [ "$(grep -c '^\[daemons\.' "$WORK/shipped.toml")" = "$(grep -c "^hooks = { on_fail = \"$HOME/.local/bin/job-failed\" }$" "$WORK/shipped.toml")" ] ||
   fail "a job has no failure notification: $(cat "$WORK/shipped.toml")"

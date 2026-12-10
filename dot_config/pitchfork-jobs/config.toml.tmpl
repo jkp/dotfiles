@@ -112,3 +112,14 @@ boot_start = true
 retry = true
 {{ $onFail }}
 {{- end }}
+{{- if and (has "t3-snooze-keeper" $jobs) (stat (joinPath (toString .chezmoi.homeDir) "Work/personal/t3-placement-mcp/src/snooze-keeper.mjs")) }}
+
+# Event-driven loopback keeper subscribing to T3's orchestration.subscribeShell
+# stream so agent-launched sub-coordinators stay indefinitely snoozed until settled.
+[daemons.t3-snooze-keeper]
+run = "{{ .chezmoi.homeDir }}/.local/bin/mise x -- node src/snooze-keeper.mjs"
+dir = "{{ .chezmoi.homeDir }}/Work/personal/t3-placement-mcp"
+boot_start = true
+retry = true
+{{ $onFail }}
+{{- end }}
