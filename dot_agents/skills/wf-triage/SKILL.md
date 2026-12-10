@@ -62,8 +62,10 @@ registered, and stop.
   - Small skill/config/doc fixes can be done directly or delegated; code/daemon
     changes get tests and an independent cross-model review.
   - Every PR passes exact-head CI + independent gate review, records its verdict
-    and sampling counter in its `~/.local/state/jamie-merge-gate/` log, merges
-    with `--match-head-commit`, and is unwatched before handback.
+    and sampling counter in the repository's sampling log (`jamie-merge-gate`
+    `GATE.md` §6), arms auto-merge on the reviewed head (or merges directly with
+    `--match-head-commit` where auto-merge is unavailable), and is unwatched
+    before handback.
   - Never leak private hostnames, IPs, absolute home-directory paths, or tokens
     into public repositories or skills.
 
