@@ -841,8 +841,10 @@ PY
         [[ -n "$cmd" ]] || fail "no rendered $1 $2 command"
         local payload="$3"
         shift 3
+        # Isolate e2e from any live local nicely daemon on :9448 so host pressure doesn't inject
+        # a PreDelegate placement advisory into silence assertions; callers may still override via "$@".
         env -i HOME="$WORK" PATH="$WORK/bin:/usr/bin:/bin" COORD_CONFIG="$WORK/coord.toml" \
-            COORD_STATE_DIR="$WORK/state" "$@" sh -c "$cmd" <"$payload"
+            COORD_STATE_DIR="$WORK/state" COORD_PLACEMENT_ADVISORY=0 "$@" sh -c "$cmd" <"$payload"
     }
     assert_deny() { # assert_deny <claude|codex|antigravity> <output> [substring]
         python3 - "$@" <<'PY'
