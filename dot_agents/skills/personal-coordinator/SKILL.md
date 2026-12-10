@@ -59,6 +59,19 @@ turn with the batched questions as its last words, and Jamie answers
 in the thread. The one early question: after about 30 minutes of coord
 denials because the registry is down, ask him.
 
+Decide before you ask. A choice between approaches, builders or PRs
+inside the mandate is yours to make from the evidence you hold: make
+it, record it as a reversible default, and carry on. Even a PR opened
+under Jamie's GitHub account isn't automatically his call. If no live
+thread owns it and it falls in the initiative's area, adopt it under
+section 7. Ask only when the decision is truly his: product
+direction, spending, production, credentials, or authority outside
+the mandate. Even then, lead with your recommendation.
+
+Whenever you mention a PR, issue or artifact to Jamie, give the full
+clickable URL (e.g. `https://github.com/<owner>/<repo>/pull/<n>`),
+never a bare `#123` or title. That applies to the visual map too.
+
 **Visual orientation map:** Jamie juggles multiple initiatives and loses
 global context between check-ins. Whenever a `main:` coordinator surfaces
 to him after autonomous work — for a milestone update, a batched decision
@@ -428,6 +441,15 @@ restart one that finished without its deliverable, ended on a promise,
 or made no progress across two checks (research needs no PR unless
 briefed); cancel before replacing. If several stall together, check
 the machine first.
+
+**Refresh live state at the start of every wake.** Before you act on
+a wake or write any status, read the live state of every open PR in
+the record (`gh pr view <url> --json state,mergedAt,mergeable,headRefOid,statusCheckRollup`),
+and of every delegate. Update the record from what you read. Delegate
+reports, earlier summaries and the record itself go stale. A PR that
+merged, went DIRTY or failed its checks since you last looked changes
+what is unblocked, so act on that in the sweep below. Never tell
+Jamie that something needs him without checking it live first.
 
 **Sweep before ending any turn.** A wake is a chance to launch work,
 not just to answer the message that caused it. Before ending any
