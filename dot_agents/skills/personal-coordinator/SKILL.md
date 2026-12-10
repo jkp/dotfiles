@@ -88,6 +88,11 @@ until it genuinely needs a decision:
 - **`sidequest:`** — prefix title `◇ <Title>`; indefinitely snooze if
   autonomous, or leave `Active` only if Jamie asked to converse in it
   directly.
+- **Re-snooze after `t3_thread_send` wakes:** until
+  `pingdotgg/t3code#44949` lands in the running T3 build, an incoming
+  `t3_thread_send` clears snooze; every `↳` sub-coordinator and
+  autonomous `◇` sidequest re-applies indefinite snooze
+  (`9999-12-31T23:59:59.000Z`) when woken by a message.
 - **`incident:`** — prefix title `⚠ <Title>` and leave **unpinned** by
   default so the attention model stays clean.
 - **Ad-hoc threads** — unprefixed, `Active`.
@@ -190,8 +195,9 @@ items (one bead per key, assignee = owning thread); lineage is T3's.
 - **Local placement advisory (`PreToolUse` `delegate_task`):** when
   targeting the local host and local `nicely` headroom is low, `coord`
   emits a non-blocking `additionalContext` reminder on Claude/Codex
-  pointing to `t3-placement` `choose_delegate_environment` (strictly
-  fail-open, never blocks `delegate_task`).
+  pointing to `t3-placement` `choose_delegate_environment` (skipped for
+  `@<host-label>` worker-pool callers; strictly fail-open, never blocks
+  `delegate_task`; `COORD_PLACEMENT_ADVISORY=0` disables it).
 - **`sub:` question block:** `AskUserQuestion` (Claude) and
   `ask_question` (Antigravity) are denied for `sub:` threads, telling
   them to message their `main:` coordinator via `t3_thread_send`.
@@ -249,7 +255,8 @@ Every project sub-coordinator brief sets this contract:
   `dispatchMode: "sub_coordinator"` before each new slice, and that an
   unpushed branch chain lives and dies on its first host.
 - **Sidebar hygiene:** rename to `↳ <scope>: <Title>` and indefinitely
-  snooze (`9999-12-31T23:59:59.000Z`).
+  snooze (`9999-12-31T23:59:59.000Z`), re-snoozing after any incoming
+  `t3_thread_send` wake until `pingdotgg/t3code#44949` ships.
 - **Strict upward reporting:** never ask Jamie questions (`ask_question`
   / `AskUserQuestion` or prose) and never send status updates directly
   to Jamie. Route all questions, blockers, escalations, and milestone
