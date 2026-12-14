@@ -82,7 +82,7 @@ import json, pathlib, sys
 w, fix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 load = lambda n: json.loads((w / n).read_text())
 PRE = 'mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__t3_thread_send|mcp__t3-code__t3_thread_organize|mcp__t3-code__create_threads|AskUserQuestion'
-POST = 'mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch'
+POST = 'mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__pull_request_merge'
 want = {
     'PreToolUse': [(PRE, 'PreToolUse')],
     'PostToolUse': [(POST, 'PostToolUse')],
@@ -244,7 +244,7 @@ import hashlib, json, pathlib, sys, tomllib
 w, cfg = pathlib.Path(sys.argv[1]), sys.argv[2]
 load = lambda n: tomllib.loads((w / n).read_text())
 PRE = '^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads)$'
-POST = '^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)$'
+POST = '^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|pull_request_merge)$'
 want = [('PreToolUse', 'pre_tool_use', PRE), ('PostToolUse', 'post_tool_use', POST)]
 want_cmd = lambda ev: f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook {ev}'
 # Codex's trust identity (codex-rs hooks/src/engine/discovery.rs hook_hash + config fingerprint.rs):
@@ -417,7 +417,7 @@ import json, pathlib, sys
 w, fix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 load = lambda n: json.loads((w / n).read_text())
 PRE = '^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads|tool_call)$|^ask_question$'
-POST = '^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(delegate_task|t3_thread_launch|tool_call)$'
+POST = '^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(delegate_task|t3_thread_launch|pull_request_merge|tool_call)$'
 want_matchers = {'PreToolUse': PRE, 'PostToolUse': POST}
 want_cmd = lambda ev: f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook {ev}'
 live_in = json.loads((fix / 'antigravity-hooks.json').read_text())
@@ -565,12 +565,17 @@ for server in t3_code t3_code_direct; do
         reaches codex "$FIX/codex-pre-delegate.json" "mcp__${server}__$tool"
         misses codex "$FIX/codex-post-delegate.json" "mcp__${server}__$tool"
     done
+    # A merge only checkpoints the initiative record: PostToolUse, never PreToolUse.
+    misses codex "$FIX/codex-pre-delegate.json" "mcp__${server}__pull_request_merge"
+    reaches codex "$FIX/codex-post-delegate.json" "mcp__${server}__pull_request_merge"
     for tool in task_status t3_thread_read task_cancel t3_thread_wait t3_thread_list t3_thread_send_status t3_thread_launch_extra; do
         misses codex "$FIX/codex-pre-delegate.json" "mcp__${server}__$tool"
         misses codex "$FIX/codex-post-delegate.json" "mcp__${server}__$tool"
     done
 done
-# Claude: v0.3 PreToolUse guards 5 T3 tools + AskUserQuestion (exact-name list); PostToolUse only delegate/launch.
+# Claude: v0.3 PreToolUse guards 5 T3 tools + AskUserQuestion (exact-name list); PostToolUse delegate, launch and merge.
+misses claude "$FIX/claude-pre-delegate.json" mcp__t3-code__pull_request_merge
+reaches claude "$FIX/claude-post-delegate.json" mcp__t3-code__pull_request_merge
 reaches claude "$FIX/claude-pre-delegate.json"
 reaches claude "$FIX/claude-post-delegate.json"
 reaches claude "$FIX/claude-pre-delegate.json" mcp__t3-code__t3_thread_launch
@@ -592,7 +597,7 @@ misses codex "$FIX/codex-pre-delegate.json" AskUserQuestion
 misses claude "$WORK/prompt.json"
 misses codex "$WORK/prompt.json"
 # Antigravity: PreToolUse guards direct T3 tools (all 3 prefixes coord accepts), deferred tool_call, and ask_question;
-# PostToolUse only delegate, launch, and tool_call. Anchors block suffix matches.
+# PostToolUse only delegate, launch, merge and tool_call. Anchors block suffix matches.
 reaches antigravity "$FIX/antigravity-pre-delegate.json"
 reaches antigravity "$FIX/antigravity-post-delegate.json"
 reaches antigravity "$FIX/antigravity-pre-launch.json"
@@ -605,6 +610,8 @@ for prefix in mcp_t3-code_ mcp_t3_code_ mcp_t3_code_direct_; do
         reaches antigravity "$FIX/antigravity-pre-delegate.json" "${prefix}${tool}"
         misses antigravity "$FIX/antigravity-post-delegate.json" "${prefix}${tool}"
     done
+    misses antigravity "$FIX/antigravity-pre-delegate.json" "${prefix}pull_request_merge"
+    reaches antigravity "$FIX/antigravity-post-delegate.json" "${prefix}pull_request_merge"
     for tool in t3_thread_send_status t3_thread_launch_extra; do
         misses antigravity "$FIX/antigravity-pre-delegate.json" "${prefix}${tool}"
         misses antigravity "$FIX/antigravity-post-delegate.json" "${prefix}${tool}"
