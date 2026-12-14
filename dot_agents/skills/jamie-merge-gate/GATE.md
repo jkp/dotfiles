@@ -89,7 +89,11 @@ green, no unresolved findings. Arm auto-merge for that exact head
 using the repo's normal mechanism; in a local-evidence repository or an
 independent-assessment repository without auto-merge,
 merge directly with `gh pr merge <pr> --squash --match-head-commit
-<reviewed head>` (see SKILL.md). Then stop watching/asking: report
+<reviewed head>` (see SKILL.md). In T3, prefer `pull_request_merge`
+with `expectedHeadSha: <reviewed head>` (and `auto: true` to arm):
+the same exact-head guard, and coord checkpoints the coordinator's
+initiative record mechanically. After a `gh` merge, the coordinator
+runs `coord checkpoint "merged <pr> at <sha>"`. Then stop watching/asking: report
 the PR, head SHA, tier, and any sampling selection (section 6), and
 let the host merge when its requirements are met.
 
