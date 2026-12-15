@@ -27,6 +27,13 @@ cron = "0 28 {{ index $s 1 }}"
 {{ $onFail }}
 {{- end }}
 {{- end }}
+{{- if has "cargo-scratch-clean" $jobs }}
+
+[daemons.cargo-scratch-clean]
+run = "/usr/bin/python3 {{ .chezmoi.homeDir }}/.local/bin/cargo-scratch-clean --execute"
+cron = "0 35 4 * * *"
+{{ $onFail }}
+{{- end }}
 {{- if has "nicely-ensure" $jobs }}
 
 # Starts a nicely server (serve args from ~/.config/nicely/config.toml) when none

@@ -1,8 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-export HOME="$(mktemp -d)"
-trap 'rm -rf "$HOME"' EXIT
+fixture="$(mktemp -d)"
+trap 'rm -rf "$fixture"' EXIT
+export HOME="$(cd "$fixture" && pwd -P)"
 unset $(git rev-parse --local-env-vars)
 scratch="$HOME/.t3/scratch"
 mkdir -p "$HOME/.t3/userdata"
@@ -12,7 +13,7 @@ CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, archive
 CREATE TABLE orchestration_v2_projection_runs (thread_id, status);
 CREATE TABLE projection_projects (project_id, workspace_root);
 SQL
-for name in old active fresh tracked unknown; do
+for name in old active fresh tracked extra unknown; do
   repo="$scratch/$name/project"
   mkdir -p "$repo/target/debug"
   git -C "$repo" init -q
@@ -26,6 +27,8 @@ for name in old active fresh tracked unknown; do
 done
 sqlite3 "$db" "INSERT INTO orchestration_v2_projection_runs VALUES ('active', 'running');"
 touch "$scratch/fresh/project/target/debug/artifact"
+printf 'keep me\n' > "$scratch/extra/project/target/notes.txt"
+touch -t 200001010000 "$scratch/extra/project/target/notes.txt" "$scratch/extra/project/target"
 git -C "$scratch/tracked/project" add -f target/debug/artifact
 clean() { cd /; python3 "$here/dot_local/bin/executable_cargo-scratch-clean" "$@"; }
 output="$(clean)"
@@ -33,5 +36,5 @@ output="$(clean)"
 test -d "$scratch/old/project/target"
 clean --execute >/dev/null
 test ! -e "$scratch/old/project/target"
-for name in active fresh tracked unknown; do test -f "$scratch/$name/project/target/debug/artifact"; done
+for name in active fresh tracked extra unknown; do test -f "$scratch/$name/project/target/debug/artifact"; done
 test -f "$scratch/old/project/Cargo.toml"
