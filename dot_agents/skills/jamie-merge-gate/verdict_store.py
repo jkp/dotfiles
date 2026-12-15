@@ -5,6 +5,7 @@ stored as chunk rows sharing an entry id. The final chunk completes the record a
 takes the repository's next sequence number, so precedence follows commit order.
 """
 
+import functools
 import hashlib
 import json
 import os
@@ -23,12 +24,6 @@ BD_TIMEOUT = 30
 SEQ_ATTEMPTS = 8
 # Dolt refuses a commit whose rows collide on (repo, seq) with a concurrent writer's.
 SEQ_CONFLICT = re.compile(r"constraint violation|duplicate entry|deadlock|serializ|try restarting", re.IGNORECASE)
-# The single-line TOML values config.toml.tmpl renders: a plain string, an integer, a boolean, or an array of strings.
-CONFIG_STRING = r'"[^"\\]*"'
-CONFIG_VALUE = (
-    rf'(?P<value>{CONFIG_STRING}|-?[0-9]+|true|false'
-    rf'|\[[ \t]*(?:{CONFIG_STRING}(?:[ \t]*,[ \t]*{CONFIG_STRING})*[ \t]*,?[ \t]*)?\])'
-)
 # The caller's bd settings could point bd at another database; credentials cannot (as coord does).
 KEPT_BD_VARS = {"BEADS_DOLT_PASSWORD", "BEADS_CREDENTIALS_FILE", "BEADS_DOLT_CREDENTIAL_COMMAND"}
 
@@ -45,46 +40,29 @@ def repo_name(repo):
     return repo.lower()
 
 
+@functools.lru_cache(maxsize=None)
 def beads_dir():
-    """The registry workspace from coord's own config, so both always use the same database."""
-    path = Path(os.environ.get("COORD_CONFIG") or Path.home() / ".config/coord/config.toml")
+    """The registry workspace, rendered from the same chezmoi data as coord's config.
+
+    Resolved once per process, so one invocation never spans two stores.
+    """
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    path = (Path(xdg) if os.path.isabs(xdg) else Path.home() / ".config") / "jamie-merge-gate/beads-dir"
     try:
-        content = path.read_text(encoding="utf-8")
+        # Bytes, so universal newlines cannot hide a CR.
+        content = path.read_bytes().decode("utf-8")
     except (OSError, UnicodeError) as exc:
-        raise StoreError(f"cannot read coord config {path}: {exc}") from exc
-    # No tomllib on macOS's Python 3.9: accept only the simple shape config.toml.tmpl renders.
-    if '"""' in content or "'''" in content:
-        raise StoreError(f"coord config {path} has a multiline string; expected the rendered shape")
-    # Every line is blank, a comment, a unique [bare.table] header, or bare_key = <one complete value>.
-    section, found, tables, keys = None, [], set(), set()
-    for line in content.splitlines():
-        header = re.fullmatch(r"\[([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)\][ \t]*(?:#.*)?", line)
-        key = re.fullmatch(rf"[ \t]*([A-Za-z0-9_-]+)[ \t]*=[ \t]*{CONFIG_VALUE}[ \t]*(?:#.*)?", line)
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        if header:
-            if header[1] in tables:
-                raise StoreError(f"coord config {path} repeats the table [{header[1]}]")
-            section = header[1]
-            tables.add(section)
-        elif not key:
-            raise StoreError(f"coord config {path} has a line outside the rendered shape: {line.strip()}")
-        elif (section, key[1]) in keys:
-            raise StoreError(f"coord config {path} repeats {key[1]} in [{section}]")
-        else:
-            keys.add((section, key[1]))
-            if key[1] == "beads_dir":
-                if section != "registry" or not re.fullmatch(CONFIG_STRING, key["value"]):
-                    raise StoreError(f"coord config {path} has an unexpected beads_dir line: {line.strip()}")
-                found.append(key["value"][1:-1])
-    if len(found) != 1:
-        raise StoreError(f"coord config {path} must set [registry] beads_dir exactly once")
-    directory = found[0]
+        raise StoreError(f"cannot read the tracker file {path}: {exc}") from exc
+    directory = content[:-1] if content.endswith("\n") else content
     rest = directory[2:] if directory.startswith("~/") else directory[1:] if directory.startswith("/") else None
     # coord and this checker resolve "~//x", "." and ".." differently, so allow only plain segments.
     segments = (rest or "").split("/")
-    if rest is None or not rest or any(segment in ("", ".", "..") for segment in segments[:-1]) or segments[-1] in (".", ".."):
-        raise StoreError(f"coord config {path} beads_dir must be a plain absolute or ~/ path, not {directory!r}")
+    if (
+        rest is None or not rest
+        or any(ord(char) < 32 or ord(char) == 127 for char in directory)
+        or any(segment in ("", ".", "..") for segment in segments[:-1]) or segments[-1] in (".", "..")
+    ):
+        raise StoreError(f"tracker file {path} must hold one plain absolute or ~/ path, not {directory!r}")
     return str(Path.home() / rest) if directory.startswith("~/") else directory
 
 
