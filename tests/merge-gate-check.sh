@@ -331,7 +331,7 @@ KEEP_STORE=1 run "incomplete entries (crashed writer, missing chunk, no final ch
 } >"$WORK/large"
 reset_store
 record <"$WORK/large" || fail "recording a large entry failed: $(cat "$WORK/record-out")"
-[[ "$(stat -f %z "$WORK/large" 2>/dev/null || stat -c %s "$WORK/large")" -gt 300000 ]] || fail "large fixture is too small"
+[[ "$(wc -c <"$WORK/large")" -gt 300000 ]] || fail "large fixture is too small"
 cmp -s "$WORK/large" <(stored) || fail "a large entry did not round-trip"
 KEEP_STORE=1 run "a multi-hundred-KB entry round-trips and admits" 0
 
