@@ -684,19 +684,62 @@ COORD_VERSION_TEXT='coord 0.3.4' render_config old
 COORD_VERSION_TEXT='coord 0.3.5-rc.1' render_config prerelease
 COORD_VERSION_TEXT='coord 0.3.5' render_config supported
 COORD_VERSION_TEXT='coord 0.4.0' render_config newer
-python3 - "$WORK" <<'PY'
+# The merge gate follows the pinned coord, so no runtime probe outcome can drop it from the render.
+gated() { # gated <rendered config>...: each has the registry and the merge gate within coord's budget cap
+    python3 - "$WORK" "$@" <<'PY'
 import pathlib, sys, tomllib
 w = pathlib.Path(sys.argv[1])
-for case in ('missing', 'failed', 'malformed', 'old', 'prerelease', 'supported', 'newer'):
-    d = tomllib.loads((w / f'coord-{case}.toml').read_text())
-    want = {'registry': {'beads_dir': '~/coord-beads'}}
-    if case in ('supported', 'newer'):
-        # The checker's store round trip needs more than coord's 3000 ms default, within its 4500 ms cap.
-        budget = d.get('hook', {}).pop('budget_ms', None)
-        assert isinstance(budget, int) and 3000 < budget <= 4500, (case, budget)
-        want['hook'] = {'merge_check': [str(w / 'home/.agents/skills/jamie-merge-gate/check-verdict')]}
-    assert d == want, (case, d)
+for path in sys.argv[2:]:
+    d = tomllib.loads(pathlib.Path(path).read_text())
+    # The checker's store round trip needs more than coord's 3000 ms default, within its 4500 ms cap.
+    budget = d.get('hook', {}).pop('budget_ms', None)
+    assert isinstance(budget, int) and 3000 < budget <= 4500, (path, budget)
+    want = {
+        'registry': {'beads_dir': '~/coord-beads'},
+        'hook': {'merge_check': [str(w / 'home/.agents/skills/jamie-merge-gate/check-verdict')]},
+    }
+    assert d == want, (path, d)
 PY
+}
+gated "$WORK"/coord-{missing,failed,malformed,old,prerelease,supported,newer}.toml \
+    || fail "a coord --version probe outcome changed whether the merge gate renders"
+echo "PASS: the merge gate renders whatever coord --version says, or if it cannot run"
+
+# The gate's keys exist from coord 0.3.6, so the pin decides: any later version renders it, anything else
+# fails the render rather than install a config without the gate.
+pin_render() { # pin_render <name> <pin file content, or - for none>: render against a source copy with that pin
+    local src="$WORK/pin-src-$1"
+    mkdir -p "$src/dot_config/coord" "$src/dot_config/mise/conf.d"
+    cp -R "$HERE/.chezmoitemplates" "$src/"
+    cp "$cfg_tmpl" "$src/dot_config/coord/"
+    [[ "$2" == - ]] || printf '%s' "$2" >"$src/dot_config/mise/conf.d/coord.toml"
+    HOME="$DEST" PATH="$version_bin" "$chezmoi_bin" --source "$src" --config "$WORK/none.toml" \
+        --persistent-state "$WORK/state-pin.boltdb" --destination "$DEST" --no-tty \
+        --override-data "$config_fixture" execute-template <"$cfg_tmpl" >"$WORK/pin-$1.toml" 2>"$WORK/pin-$1.err"
+}
+n=0
+for pin in 0.3.6 0.3.7 0.3.6+build.5 0.4.0 1.0.0; do
+    n=$((n + 1))
+    pin_render "ok$n" "$(printf '[tools]\n"github:jkp/coord" = "%s"\n' "$pin")" \
+        || fail "the pin $pin failed the render: $(cat "$WORK/pin-ok$n.err")"
+    gated "$WORK/pin-ok$n.toml" || fail "the pin $pin did not render the merge gate"
+    echo "PASS: the pin $pin renders the merge gate"
+done
+n=0
+for pin in '"0.3.5"' '"0.2.9"' '"0.3.6-rc.1"' '"latest"' '"0.3"' '""' '7' '"v0.3.6"'; do
+    n=$((n + 1))
+    if pin_render "bad$n" "$(printf '[tools]\n"github:jkp/coord" = %s\n' "$pin")"; then
+        fail "the pin $pin rendered: $(cat "$WORK/pin-bad$n.toml")"
+    fi
+    grep -q 'conf.d/coord.toml' "$WORK/pin-bad$n.err" || fail "the failure for the pin $pin must name the pin file: $(cat "$WORK/pin-bad$n.err")"
+    echo "PASS: the pin $pin fails the render"
+done
+if pin_render absent -; then fail "a missing pin file rendered: $(cat "$WORK/pin-absent.toml")"; fi
+grep -q 'conf.d/coord.toml' "$WORK/pin-absent.err" || fail "the failure for a missing pin must name the pin file: $(cat "$WORK/pin-absent.err")"
+if pin_render nokey $'[tools]\n"github:jkp/other" = "0.3.6"\n'; then fail "a pin file without coord rendered"; fi
+grep -q 'conf.d/coord.toml' "$WORK/pin-nokey.err" || fail "the failure for a pin file without coord must name it: $(cat "$WORK/pin-nokey.err")"
+if pin_render garbled '[tools'; then fail "an unparseable pin file rendered"; fi
+echo "PASS: a missing, keyless or unparseable pin file fails the render"
 
 for host in tkol orchestra; do
     COORD_VERSION_TEXT='coord 0.3.4' render_config "$host" "{\"chezmoi\":{\"hostname\":\"$host\"}}"
@@ -714,7 +757,8 @@ import pathlib, sys, tomllib
 w = pathlib.Path(sys.argv[1])
 for host, beads in (('tkol', '~/Work/personal/coord-beads'), ('orchestra', '~/Development/coord-beads')):
     d = tomllib.loads((w / f'coord-{host}.toml').read_text())
-    assert d == {'registry': {'beads_dir': beads}}, (host, d)
+    assert d['registry'] == {'beads_dir': beads}, (host, d)
+    assert d['hook']['merge_check'], (host, d)
 PY
 
 # The hook uses the executable shim even when PATH has a newer coord.
@@ -726,11 +770,6 @@ cat >"$shim" <<'SH'
 printf '%s\n' 'coord 0.3.4'
 SH
 chmod +x "$shim"
-COORD_VERSION_TEXT='coord 0.3.5' render_config old-shim-new-path
-if grep -q '^merge_check' "$WORK/coord-old-shim-new-path.toml"; then
-    fail "merge_check was enabled for the old shim because a newer coord was on PATH"
-fi
-echo "PASS: an old coord shim keeps merge_check disabled even with a newer coord on PATH"
 
 # --- Codex trust, as Codex itself sees the rendered files (needs codex + node) ----
 if command -v codex >/dev/null && command -v node >/dev/null; then
@@ -1250,6 +1289,17 @@ EOF
     out="$(run claude PreToolUse "$EP/claude-pre-auto-merge.json" "${merge_env[@]}")"
     assert_deny claude "$out" "auto: false" || fail "auto-merge was not denied: $out"
     echo "PASS: rendered merge hook denies auto-merge even with a complete verdict"
+
+    # A coord older than its pin doesn't know a key the pin-driven render emits (run `mise install` before
+    # `chezmoi apply`). Simulate that skew with a key this coord doesn't know: the same merge, verdict and all,
+    # must be refused visibly with a reason that points at the config, never allowed quietly.
+    cp "$DEST/.config/coord/config.toml" "$WORK/coord-config.good"
+    printf 'key_from_a_newer_coord = 1\n' >>"$DEST/.config/coord/config.toml" # the last table is [hook]
+    out="$(run claude PreToolUse "$EP/claude-pre-merge.json" "${merge_env[@]}")"
+    cp "$WORK/coord-config.good" "$DEST/.config/coord/config.toml"
+    assert_deny claude "$out" ".config/coord/config.toml" \
+        || fail "a coord that rejects its config did not refuse the merge with a reason naming the config: $out"
+    echo "PASS: a coord that rejects the rendered config refuses the merge and names the config"
 
     # The checkpoint writer is detached. With no project tracker it journals the checkpoint text.
     out="$(run claude PostToolUse "$EP/claude-post-merge.json" "${merge_env[@]}" GIT_CEILING_DIRECTORIES="$WORK")"
