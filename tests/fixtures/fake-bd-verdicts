@@ -2,7 +2,8 @@
 """A `bd ... --json sql <query>` stand-in for the merge-gate verdict table.
 
 State lives in <beads dir>/fake-verdicts.json, so a call against any other
-`-C` directory finds no table. FAKE_BD_MODE makes every call fail the way
+workspace finds no table. Like bd, `-C` walks up to the nearest directory
+holding `.beads`. FAKE_BD_MODE makes every call fail the way
 a broken bd or an unreachable Dolt server would.
 """
 import json
@@ -53,18 +54,21 @@ while args:
         query = args.pop(0)
 if os.environ.get("BD_NON_INTERACTIVE") != "1" or "--json" not in sys.argv:
     error("expected a non-interactive --json call")
+if os.environ.get("BD_DISABLE_METRICS") != "1":
+    error("expected BD_DISABLE_METRICS=1, so bd writes no usage events")
 # Like coord, the caller keeps only credentials among bd's own settings.
-kept = {"BD_NON_INTERACTIVE", "BEADS_DOLT_PASSWORD", "BEADS_CREDENTIALS_FILE", "BEADS_DOLT_CREDENTIAL_COMMAND"}
+kept = {"BD_NON_INTERACTIVE", "BD_DISABLE_METRICS", "BEADS_DOLT_PASSWORD", "BEADS_CREDENTIALS_FILE", "BEADS_DOLT_CREDENTIAL_COMMAND"}
 leaked = [key for key in os.environ if key.startswith(("BD_", "BEADS_")) and key not in kept]
 if leaked:
     error(f"caller settings reached bd: {leaked}")
 if directory is None or query is None or args:
     error(f"unsupported call: {sys.argv[1:]}")
-if not Path(directory).is_dir():
+workspace = next((d for d in (Path(directory), *Path(directory).parents) if (d / ".beads").is_dir()), None)
+if workspace is None:
     print(f"Error: no beads workspace at {directory}", file=sys.stderr)
     sys.exit(1)
 
-state_path = Path(directory) / "fake-verdicts.json"
+state_path = workspace / "fake-verdicts.json"
 state = json.loads(state_path.read_text()) if state_path.exists() else None
 
 
