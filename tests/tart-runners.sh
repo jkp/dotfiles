@@ -296,16 +296,17 @@ case "$tool" in
     export HOME="$STATE/guest"
     case "$last" in
       true) [[ "$MODE" != ssh-down ]] ;;
-      *'exec /bin/bash -c'*)
-        # Run the remote command as sshd does, with the script piped to its stdin.
-        # The marker rewrite redirects Apple's fixed softwareupdate path into the fake guest.
-        sed "s|/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress|$STATE/clt-marker|g" |
-          /bin/bash -c "$last" ;;
       'sudo -n /sbin/shutdown -h now')
         set -- "$STATE"/pid-*-build-*
         shutdown_guest "$1" ;;
       *launchctl*) exit 1 ;;
-      *) exec /bin/bash -c "$last" ;;
+      *'tar -xzf'*) exec /bin/bash -c "$last" ;;
+      *)
+        # Anything else is the provisioning script. Run it as sshd would, with the script piped to stdin,
+        # whatever the command text: the marker rewrite keeps Apple's fixed softwareupdate path in the fake guest.
+        { if [[ "$MODE" == empty-script ]]; then cat > /dev/null; else cat; fi; } |
+          sed "s|/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress|$STATE/clt-marker|g" |
+          /bin/bash -c "$last" ;;
     esac
     ;;
   sudo)
@@ -601,7 +602,7 @@ if run build-image --force; then fail "failed image publication returned success
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" && -f "$STATE/vms/$TART_RUNNERS_IMAGE/old" ]] ||
   fail "failed publication did not restore the previous image"
 
-for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns-fail extract-fail guest-agent-missing run-exits ssh-down sshd-fail bootout-fail build-signal; do
+for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns-fail extract-fail guest-agent-missing run-exits ssh-down empty-script sshd-fail bootout-fail build-signal; do
   scenario "$error"
   case "$error" in
     build-signal) terminate_at clt-started build-image ;;
@@ -614,6 +615,11 @@ for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns
     run-exits)
       if run build-image; then fail "built an image whose VM exited during boot"; fi
       grep -Eq 'tart run exited with status 3 after [0-9]+s' "$STATE/out" || fail "VM exit status was not reported"
+      ;;
+    empty-script)
+      if run build-image; then fail "an empty provisioning payload built an image"; fi
+      ! called '^tar ' || fail "extracted the runner after an empty provisioning payload"
+      [[ "$(wc -l < "$STATE/boots")" -eq 1 ]] || fail "rebooted after an empty provisioning payload"
       ;;
     ssh-down)
       if TART_RUNNERS_BOOT_TIMEOUT=3 run build-image; then fail "provisioned a guest without SSH"; fi

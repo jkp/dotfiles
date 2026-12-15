@@ -232,7 +232,7 @@ build_image() {
   # Read the whole script before running any of it, then run it with stdin at EOF: a guest command
   # that reads stdin (the Homebrew installer) would otherwise swallow the rest of a `bash -s` script.
   # shellcheck disable=SC2016 # Expanded in the guest.
-  "${limit[@]}" 2700 ssh "${ssh_opts[@]}" "admin@$guest_ip" 'script=$(cat) && exec /bin/bash -c "$script" </dev/null' <<'PROVISION' &
+  "${limit[@]}" 2700 ssh "${ssh_opts[@]}" "admin@$guest_ip" 'script=$(cat) && [ -n "$script" ] && exec /bin/bash -c "$script" </dev/null' <<'PROVISION' &
 set -euo pipefail
 
 marker=/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
