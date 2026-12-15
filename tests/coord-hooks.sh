@@ -870,6 +870,27 @@ for pydir in "$WORK/py-tomllib" "$WORK/py-lines"; do
     echo "PASS: a merge is refused when coord's config has no merge gate (${pydir##*/py-} python3)"
 done
 
+# A python3 that can't run (like a mise shim in a directory whose mise config isn't trusted, which exits 1 before
+# any Python runs) can't say a call isn't a merge: anything that mentions pull_request_merge takes the guarded
+# path and is refused, with a reason that points at python3. Calls that don't mention it never need python3.
+mkdir -p "$WORK/py-broken"
+printf '#!/bin/sh\nexit 1\n' >"$WORK/py-broken/python3"
+chmod +x "$WORK/py-broken/python3"
+for harness in claude codex antigravity; do
+    merges=("$WORK/$harness-pre-merge.json" "$WORK/$harness-pre-mention.json")
+    [[ "$harness" == antigravity ]] && merges+=("$WORK/antigravity-pre-proxy-merge.json" "$WORK/antigravity-pre-proxy-mention.json")
+    for merge in "${merges[@]}"; do
+        refused "$harness" "$WORK/cfg-home" "$WORK/py-broken:/usr/bin:/bin" "$merge" python3
+    done
+    : >"$WORK/old.log"
+    env -u COORD_HOOKS_OFF HOME="$WORK/old-shim-home" PATH="$WORK/py-broken:/usr/bin:/bin" \
+        sh -c "$(hook_cmd "$harness" PreToolUse)" <"$FIX/$harness-pre-delegate.json" >/dev/null \
+        || fail "$harness delegation with a broken python3 exits non-zero"
+    [[ "$(cat "$WORK/old.log")" == "hook PreToolUse" ]] \
+        || fail "$harness delegation with a broken python3 didn't reach coord: $(cat "$WORK/old.log")"
+done
+echo "PASS: with a python3 that can't run, anything mentioning pull_request_merge is refused, and other calls run"
+
 # Without run-hook (an apply cut short, or the file deleted), the hook command itself refuses a merge.
 mkdir -p "$WORK/nolauncher-home" "$WORK/nonexec-launcher-home/.config/coord"
 install -m 644 "$WORK/run-hook" "$WORK/nonexec-launcher-home/.config/coord/run-hook"
