@@ -240,3 +240,10 @@ a verdict recorded through `record-verdict`; among legacy imports, the
 later import wins, so a delta of newer lines outranks the full file it
 extends. Replaying an identical file writes nothing. Keep the file until
 the import is verified.
+
+Before importing more than one legacy file for the same repository,
+compare their sections for each exact PR and head. If one PR and head
+appears in several files with different verdicts and their order can't be
+established, don't import the stale one; record a fresh verdict instead.
+The fallback sampling-log path is the same file as the legacy verdict log,
+so carry its sampling counters forward when retiring the file.
