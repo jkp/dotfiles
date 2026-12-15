@@ -130,7 +130,17 @@ finding, an issue, a doc, or a message).
 **When the user says to close/settle (after a recap):**
 1. Flush only the §5 items the user wants to keep (e.g. `coord finding add --key <key> "<title>"`, issue, or doc) and drop the rest.
 2. Unwatch any watched PRs (`unwatch_pull_request`, in T3).
-3. Close any `coord` keys owned by this thread (`coord close ...`). If the key's `initiative:<key>` record bead is still active, pass `--handoff "<delivered>\nOpen decisions: none"` or one `<decision> deferred until <review trigger>` per open decision, `;`-separated. Every decision in the §5 list that stays open must be deferred there with a trigger; don't settle with undeferred decisions.
+3. Close any `coord` keys owned by this thread. If the key's
+   `initiative:<key>` record bead is still active, pass a handoff with
+   a separate `Open decisions:` line.
+
+   ```fish
+   coord close main:example --handoff 'Delivered the reviewed changes.
+   Open decisions: none'
+   ```
+
+   List every still-open decision from §5 as
+   `<decision> deferred until <review trigger>`, separated by `;`.
 4. Settle the thread (`t3_thread_organize(action="settle")`) — or report safe to archive outside T3.
 
 ## Shape

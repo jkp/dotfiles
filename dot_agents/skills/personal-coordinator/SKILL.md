@@ -148,20 +148,25 @@ project's private tracker (`<checkout>-beads`), label it
 `initiative:<key>` with the same key as your `main:<key>` (or
 `sidequest:<key>`), so coord can find it mechanically:
 
-- **Merges checkpoint themselves.** Merge, or arm auto-merge, with
-  T3's `pull_request_merge` (`expectedHeadSha` is the exact-head
-  guard). coord's PostToolUse hook then comments on the record with
-  the PR, head and outcome. For a delivery that isn't a T3 merge (a
-  `gh pr merge`, a deploy, a handoff), run `coord checkpoint "<what
-  was delivered>"`. Still update the record's acceptance or decisions
-  yourself when a delivery changes them.
+- **Merges checkpoint themselves.** Merge with T3's `pull_request_merge`
+  using the reviewed `expectedHeadSha` and `auto: false`. When the T3
+  merge call completes, coord's PostToolUse hook writes the delivery
+  checkpoint on the record with the PR, head and outcome. For delivery
+  through another route, such as a deploy or handoff, run
+  `coord checkpoint "<what was delivered>"`. Update the record's
+  acceptance or decisions yourself when a delivery changes them.
 - **Close carries the handoff.** Closing the key while the record is
-  open, `in_progress` or `blocked` needs `coord close <kind>:<key>
-  --handoff "<summary>\nOpen decisions: none"`, or one entry per open
-  decision: `<decision> deferred until <review trigger>`, separated by
-  `;`. The handoff lands on the record. Without it the close is
-  refused. Defer or close the record bead instead when the outcome
-  itself is done or parked.
+  open, `in_progress` or `blocked` needs a handoff with a separate
+  `Open decisions:` line.
+
+  ```fish
+  coord close main:example --handoff 'Delivered the reviewed changes.
+  Open decisions: none'
+  ```
+
+  List open decisions as `<decision> deferred until <review trigger>`,
+  separated by `;`. The handoff lands on the record. Defer or close the
+  record bead when the outcome itself is done or parked.
 
 You own the shared records, the delegation log and brief templates.
 Delegates return evidence and proposed updates in their reports; they
