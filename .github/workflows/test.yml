@@ -31,6 +31,15 @@ jobs:
       - name: Check merge-gate verdicts
         run: bash tests/merge-gate-check.sh
 
+      # The coord hooks run on Linux hosts too, with that host's python3 (tomllib on 3.11+).
+      - name: Install chezmoi
+        run: |
+          sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Check coord hooks and agent skills
+        run: bash tests/coord-hooks.sh && bash tests/agent-skills.sh
+
       - name: Check Tart runner lifecycle with stubs
         run: bash tests/tart-runners.sh
 

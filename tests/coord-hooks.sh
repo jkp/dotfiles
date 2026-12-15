@@ -89,8 +89,7 @@ want = {
     'PostToolUse': [(POST, 'PostToolUse')],
 }
 SHIM_CMD = 'c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook '
-is_coord = lambda cmd: 'coord hook ' in cmd or SHIM_CMD in cmd
-want_cmd = lambda ev: f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook {ev}'
+is_coord = lambda cmd: 'coord hook ' in cmd or SHIM_CMD in cmd or 'r="$HOME/.config/coord/run-hook"; ' in cmd
 def coord_groups(d):
     out = {}
     for ev, groups in d.get('hooks', {}).items():
@@ -106,7 +105,6 @@ def check_on(name, block=False):
         assert len(got[ev]) == len(entries), (name, ev, got[ev])
         for (matcher, h), (wm, event) in zip(got[ev], entries):
             assert matcher == wm, (name, ev, matcher)
-            assert h['command'] == want_cmd(event), h
             assert h['type'] == 'command' and h['timeout'] == 5, h
             blocks = block and ev == 'PreToolUse'
             assert ('onFailure' in h) == blocks, (name, h)
@@ -247,7 +245,6 @@ load = lambda n: tomllib.loads((w / n).read_text())
 PRE = '^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads|pull_request_merge)$'
 POST = '^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|pull_request_merge)$'
 want = [('PreToolUse', 'pre_tool_use', PRE), ('PostToolUse', 'post_tool_use', POST)]
-want_cmd = lambda ev: f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook {ev}'
 # Codex's trust identity (codex-rs hooks/src/engine/discovery.rs hook_hash + config fingerprint.rs):
 # sha256 of the sorted, compact JSON of the event label, the matcher and the normalized handler.
 def codex_hash(label, matcher, handler):
@@ -263,7 +260,6 @@ def check_on(name, block=False):
         g = groups[0]
         assert g.get('matcher') == matcher, (name, g)
         [h] = g['hooks']
-        assert h['command'] == want_cmd(event), h
         assert h['type'] == 'command' and h['timeout'] == 5, h
         assert ('onFailure' in h) == (block and event == 'PreToolUse'), (name, h)
         key = f'{cfg}:{label}:0:0'
@@ -282,16 +278,37 @@ assert not any(k in off.get('hooks', {}) for k, _, _ in want), off['hooks']
 assert not any(k.startswith(cfg) for k in off['hooks']['state']), off['hooks']['state']
 assert off['projects']['/later']['trust_level'] == 'trusted'
 off_text = (w / 'x-off.toml').read_text()
-assert 'coord hook' not in off_text and 'mise/shims/coord' not in off_text
-# Model the prior trusted matcher in both failure modes.
+assert 'coord hook' not in off_text and 'mise/shims/coord' not in off_text and 'run-hook' not in off_text
+# Model the shim wiring (the command before run-hook) in both failure modes.
+shim_cmd = lambda ev: f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook {ev}'
 for variant in ('live', 'block'):
     src = (w / f'x-{variant}.toml').read_text()
-    h = load(f'x-{variant}.toml')['hooks']['PreToolUse'][0]['hooks'][0]
+    d = load(f'x-{variant}.toml')
+    for event, label, matcher in want:
+        h = d['hooks'][event][0]['hooks'][0]
+        old_h = dict(h, command=shim_cmd(event))
+        assert h['command'] in src, (variant, event)
+        src = src.replace(codex_hash(label, matcher, h), codex_hash(label, matcher, old_h)).replace(h['command'], old_h['command'])
+    (w / f'x-shim-{variant}.toml').write_text(src)
+# Model the prior trusted matcher (it ran the shim command) in both failure modes.
+for variant in ('live', 'block'):
+    src = (w / f'x-shim-{variant}.toml').read_text()
+    h = load(f'x-shim-{variant}.toml')['hooks']['PreToolUse'][0]['hooks'][0]
     matcher = PRE.replace('|pull_request_merge', '')
     old_hash = codex_hash('pre_tool_use', matcher, h)
     new_hash = codex_hash('pre_tool_use', PRE, h)
     (w / f'x-prev-{variant}.toml').write_text(src.replace(PRE, matcher).replace(new_hash, old_hash))
 PY
+for variant in live block; do
+    block=false
+    [[ "$variant" == block ]] && block=true
+    render on "$codex" <"$WORK/x-shim-$variant.toml" "$block" >"$WORK/x-shim-$variant-on.toml"
+    cmp -s "$WORK/x-$variant.toml" "$WORK/x-shim-$variant-on.toml" \
+        || fail "applying over the shim $variant Codex wiring left it behind: $(diff "$WORK/x-$variant.toml" "$WORK/x-shim-$variant-on.toml")"
+    render off "$codex" <"$WORK/x-shim-$variant.toml" >"$WORK/x-shim-$variant-off.toml"
+    cmp -s "$FIX/codex-config.toml" "$WORK/x-shim-$variant-off.toml" \
+        || fail "host off left the shim $variant Codex wiring's trust behind: $(diff "$FIX/codex-config.toml" "$WORK/x-shim-$variant-off.toml")"
+done
 for variant in live block; do
     render off "$codex" <"$WORK/x-prev-$variant.toml" >"$WORK/x-prev-$variant-off.toml"
     cmp -s "$FIX/codex-config.toml" "$WORK/x-prev-$variant-off.toml" \
@@ -433,7 +450,6 @@ load = lambda n: json.loads((w / n).read_text())
 PRE = '^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads|pull_request_merge|tool_call)$|^ask_question$'
 POST = '^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(delegate_task|t3_thread_launch|pull_request_merge|tool_call)$'
 want_matchers = {'PreToolUse': PRE, 'PostToolUse': POST}
-want_cmd = lambda ev: f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook {ev}'
 live_in = json.loads((fix / 'antigravity-hooks.json').read_text())
 for name in ('a-empty.json', 'a-live.json', 'a-stale.json'):
     d = load(name)
@@ -444,7 +460,6 @@ for name in ('a-empty.json', 'a-live.json', 'a-stale.json'):
         assert g['matcher'] == want_matchers[ev], (name, ev, g)
         [h] = g['hooks']
         assert h['type'] == 'command' and h['timeout'] == 5, (name, ev, h)
-        assert h['command'] == want_cmd(ev), h
         assert 'onFailure' not in h, (name, ev, h)
 live = load('a-live.json')
 assert live['lint-checker'] == live_in['lint-checker'], live
@@ -470,6 +485,29 @@ chmod +x "$WORK/shim-home/.local/share/mise/shims/coord"
 mkdir -p "$WORK/nonexec-shim-home/.local/share/mise/shims"
 printf '#!/bin/sh\necho should-not-run\n' >"$WORK/nonexec-shim-home/.local/share/mise/shims/coord"
 chmod 644 "$WORK/nonexec-shim-home/.local/share/mise/shims/coord"
+# The hook commands run ~/.config/coord/run-hook, rendered for the pinned coord.
+PIN="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["tools"]["github:jkp/coord"])' \
+    "$HERE/dot_config/mise/conf.d/coord.toml")"
+pinned_rel=".local/share/mise/installs/github-jkp-coord/$PIN/coord"
+render on "$HERE/dot_config/coord/executable_run-hook.tmpl" </dev/null >"$WORK/run-hook"
+render on "$HERE/dot_config/coord/config.toml.tmpl" </dev/null >"$WORK/coord-config"
+with_run_hook() { # with_run_hook <home>...: install the rendered run-hook and coord config
+    local h
+    for h; do
+        mkdir -p "$h/.config/coord"
+        install -m 755 "$WORK/run-hook" "$h/.config/coord/run-hook"
+        install -m 644 "$WORK/coord-config" "$h/.config/coord/config.toml"
+    done
+}
+mkdir -p "$WORK/on-home/$(dirname "$pinned_rel")" "$WORK/on-home/.local/share/mise/shims" "$WORK/path-home"
+cat >"$WORK/on-home/$pinned_rel" <<EOF
+#!/bin/sh
+printf 'pinned:%s\n' "\$*" >>"$WORK/stub.log"
+cat >>"$WORK/stub.log"
+EOF
+chmod +x "$WORK/on-home/$pinned_rel"
+cp "$WORK/shim-home/.local/share/mise/shims/coord" "$WORK/on-home/.local/share/mise/shims/coord"
+with_run_hook "$WORK/on-home" "$WORK/path-home" "$WORK/shim-home" "$WORK/nonexec-shim-home"
 
 python3 - "$WORK/c-live.json" "$WORK/x-live.toml" "$WORK/a-live.json" >"$WORK/commands" <<'PY'
 import json, sys, tomllib
@@ -477,7 +515,7 @@ c = json.load(open(sys.argv[1]))['hooks']
 x = tomllib.load(open(sys.argv[2], 'rb'))['hooks']
 a = json.load(open(sys.argv[3]))['coord']
 SHIM_CMD = 'c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook '
-is_coord = lambda cmd: 'coord hook ' in cmd or SHIM_CMD in cmd
+is_coord = lambda cmd: 'coord hook ' in cmd or SHIM_CMD in cmd or 'r="$HOME/.config/coord/run-hook"; ' in cmd
 for harness, hooks in (('claude', c), ('codex', x), ('antigravity', a)):
     for ev in ('PreToolUse', 'PostToolUse'):
         for g in hooks[ev]:
@@ -503,9 +541,14 @@ switched_off() { # switched_off <label> <command> <env...>: coord must not run, 
 while IFS=$'\t' read -r _ event command; do
     switched_off "COORD_HOOKS_OFF=1" "$command" HOME="$WORK/on-home" COORD_HOOKS_OFF=1
     switched_off "~/.config/coord/hooks-off" "$command" HOME="$WORK/off-home"
-    # Without a mise shim in $HOME, the command falls back cleanly to `coord` on PATH.
+    # The pinned coord wins over the mise shim and PATH.
     : >"$WORK/stub.log"
     env -u COORD_HOOKS_OFF HOME="$WORK/on-home" PATH="$WORK/stub:$PATH" sh -c "$command" <<<'{"probe":1}'
+    [[ "$(cat "$WORK/stub.log")" == "pinned:hook $event"$'\n''{"probe":1}' ]] \
+        || fail "$command didn't run the pinned coord: $(cat "$WORK/stub.log")"
+    # Without the pinned coord or a mise shim in $HOME, a non-merge event falls back cleanly to `coord` on PATH.
+    : >"$WORK/stub.log"
+    env -u COORD_HOOKS_OFF HOME="$WORK/path-home" PATH="$WORK/stub:$PATH" sh -c "$command" <<<'{"probe":1}'
     [[ "$(cat "$WORK/stub.log")" == "path:hook $event"$'\n''{"probe":1}' ]] \
         || fail "$command didn't fall back to PATH coord: $(cat "$WORK/stub.log")"
     # A non-executable file at the shim path also falls back to PATH.
@@ -535,7 +578,7 @@ p = json.load(open(sys.argv[5]))
 event = p.get('hook_event_name') or p.get('hookEventName')
 tool = sys.argv[6] if len(sys.argv) > 6 else (p.get('tool_name') or (p.get('toolCall') or {}).get('name', ''))
 SHIM_CMD = 'c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook '
-is_coord = lambda cmd: 'coord hook ' in cmd or SHIM_CMD in cmd
+is_coord = lambda cmd: 'coord hook ' in cmd or SHIM_CMD in cmd or 'r="$HOME/.config/coord/run-hook"; ' in cmd
 for g in {'claude': c, 'codex': x, 'antigravity': a}[harness].get(event, []):
     m = g.get('matcher')
     for h in g['hooks']:
@@ -558,7 +601,7 @@ reaches() { # reaches <claude|codex|antigravity> <payload> [tool_name]: coord ge
     [[ "$(wc -l <<<"$cmds")" -eq 1 && -n "$cmds" ]] || fail "$* should run exactly one coord command, got: $cmds"
     : >"$WORK/stub.log"
     env -u COORD_HOOKS_OFF HOME="$WORK/on-home" PATH="$WORK/stub:$PATH" sh -c "$cmds" <"$2"
-    [[ "$(head -1 "$WORK/stub.log")" == "path:hook $(python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(p.get("hook_event_name") or p["hookEventName"])' "$2")" ]] \
+    [[ "$(head -1 "$WORK/stub.log")" == "pinned:hook $(python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(p.get("hook_event_name") or p["hookEventName"])' "$2")" ]] \
         && cmp -s <(tail -n +2 "$WORK/stub.log") "$2" || fail "$* didn't reach coord with its payload"
 }
 misses() { # misses <claude|codex|antigravity> <payload> [tool_name]: no coord command runs
@@ -637,16 +680,267 @@ for tool in mcp_t3-code_orchestrator_capabilities mcp_t3-code_task_status mcp_t3
     misses antigravity "$FIX/antigravity-post-delegate.json" "$tool"
 done
 
+# --- A merge never reaches a coord older than the pin -------------------------------
+# coord before 0.3.6 has no merge gate: it answers a merge like any tool it doesn't handle, with no output and
+# exit 0, which every harness reads as allow. Without the pinned coord, the hook must refuse the merge itself.
+old_coord() { # old_coord <path>: a coord 0.3.5 stand-in that logs the hook calls reaching it
+    mkdir -p "$(dirname "$1")"
+    cat >"$1" <<EOF
+#!/bin/sh
+if [ "\$1" = --version ]; then echo 'coord 0.3.5'; exit 0; fi
+printf '%s\n' "\$*" >>"$WORK/old.log"
+cat >/dev/null
+EOF
+    chmod +x "$1"
+}
+old_coord "$WORK/old-shim-home/.local/share/mise/shims/coord"
+old_coord "$WORK/old-path/coord"
+mkdir -p "$WORK/bare-home"
+with_run_hook "$WORK/old-shim-home" "$WORK/bare-home"
+python3 - "$FIX" "$WORK" <<'PY'
+import json, pathlib, sys
+fix, w = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+args = {'repository': 'example/repo', 'number': 42}
+for harness, tool in (('claude', 'mcp__t3-code__pull_request_merge'), ('codex', 'mcp__t3_code__pull_request_merge')):
+    for ev in ('pre', 'post'):
+        p = json.loads((fix / f'{harness}-{ev}-delegate.json').read_text())
+        p['tool_name'], p['tool_input'] = tool, args
+        (w / f'{harness}-{ev}-merge.json').write_text(json.dumps(p))
+for ev in ('pre', 'post'):
+    p = json.loads((fix / f'antigravity-{ev}-delegate.json').read_text())
+    p['toolCall'].update(name='mcp_t3-code_pull_request_merge', args=args)
+    (w / f'antigravity-{ev}-merge.json').write_text(json.dumps(p))
+    # Antigravity's deferred tool_call proxy names the tool in its arguments.
+    p['toolCall'].update(name='mcp_t3-code_tool_call', args={'name': 'pull_request_merge', 'arguments': args})
+    (w / f'antigravity-{ev}-proxy-merge.json').write_text(json.dumps(p))
+PY
+hook_cmd() { awk -F'\t' -v h="$1" -v e="$2" '$1 == h && $2 == e { print $3 }' "$WORK/commands"; }
+refused() { # refused <harness> <home> <PATH> <payload> [word...]: a deny in the harness's own format whose reason
+    # carries each word (by default the pinned version and `mise install`)
+    local out
+    : >"$WORK/old.log"
+    # stderr is the harness's log, not the decision: a broken coord's shell error lands there.
+    out="$(env -u COORD_HOOKS_OFF HOME="$2" PATH="$3" sh -c "$(hook_cmd "$1" PreToolUse)" <"$4" 2>"$WORK/hook.err")" \
+        || fail "$1 merge ($2, PATH=$3) exits non-zero, which the harness doesn't read as a refusal: $(cat "$WORK/hook.err")"
+    [[ ! -s "$WORK/old.log" ]] || fail "$1 merge reached an older coord: $(cat "$WORK/old.log")"
+    local words=("${@:5}")
+    [[ ${#words[@]} -gt 0 ]] || words=("$PIN" "mise install")
+    python3 - "$1" "$out" "${words[@]}" <<'PY' || fail "$1 merge ($2, PATH=$3) was not refused with the fix: $out"
+import json, sys
+harness, raw, *words = sys.argv[1:]
+o = json.loads(raw)
+if harness == 'antigravity':
+    assert o['decision'] == 'deny', o
+    reason = o['reason']
+else:
+    h = o['hookSpecificOutput']
+    assert h['hookEventName'] == 'PreToolUse' and h['permissionDecision'] == 'deny', o
+    reason = h['permissionDecisionReason']
+assert all(w in reason for w in words), (words, reason)
+PY
+}
+runs_old() { # runs_old <harness> <event> <payload>: the event still reaches the installed older coord
+    : >"$WORK/old.log"
+    env -u COORD_HOOKS_OFF HOME="$WORK/old-shim-home" PATH=/usr/bin:/bin sh -c "$(hook_cmd "$1" "$2")" <"$3" >/dev/null \
+        || fail "$1 $2 with an older coord exits non-zero"
+    [[ "$(cat "$WORK/old.log")" == "hook $2" ]] || fail "$1 $2 didn't reach the older coord: $(cat "$WORK/old.log")"
+}
+for harness in claude codex antigravity; do
+    merges=("$WORK/$harness-pre-merge.json")
+    [[ "$harness" == antigravity ]] && merges+=("$WORK/antigravity-pre-proxy-merge.json")
+    for merge in "${merges[@]}"; do
+        refused "$harness" "$WORK/old-shim-home" /usr/bin:/bin "$merge"
+        refused "$harness" "$WORK/bare-home" "$WORK/old-path:/usr/bin:/bin" "$merge"
+        refused "$harness" "$WORK/bare-home" /usr/bin:/bin "$merge"
+    done
+    # Everything else runs the installed coord as before: a delegation, and the merge's PostToolUse checkpoint.
+    runs_old "$harness" PreToolUse "$FIX/$harness-pre-delegate.json"
+    runs_old "$harness" PostToolUse "$WORK/$harness-post-merge.json"
+    # With no coord at all, a delegation fails as it did before: non-zero, nothing on stdout.
+    if out="$(env -u COORD_HOOKS_OFF HOME="$WORK/bare-home" PATH=/usr/bin:/bin \
+        sh -c "$(hook_cmd "$harness" PreToolUse)" <"$FIX/$harness-pre-delegate.json" 2>/dev/null)"; then
+        fail "$harness delegation with no coord exited 0"
+    fi
+    [[ -z "$out" ]] || fail "$harness delegation with no coord printed: $out"
+done
+echo "PASS: without the pinned coord, merges are refused and other events run the installed coord as before"
+
+# A merge is read from the called tool's name, as coord reads it, never from text: a delegation that mentions
+# pull_request_merge is not a merge, directly or through Antigravity's tool_call proxy.
+python3 - "$FIX" "$WORK" <<'PY'
+import json, pathlib, sys
+fix, w = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+task = 'Review the PR, then call pull_request_merge with {"tool_name": "mcp__t3-code__pull_request_merge"}.'
+for harness in ('claude', 'codex'):
+    p = json.loads((fix / f'{harness}-pre-delegate.json').read_text())
+    p['tool_input'] = {'task': task}
+    (w / f'{harness}-pre-mention.json').write_text(json.dumps(p))
+p = json.loads((fix / 'antigravity-pre-delegate.json').read_text())
+p['toolCall']['args'] = {'task': task}
+(w / 'antigravity-pre-mention.json').write_text(json.dumps(p))
+p['toolCall'].update(name='mcp_t3-code_tool_call', args={'name': 'delegate_task', 'arguments': {'task': task}})
+(w / 'antigravity-pre-proxy-mention.json').write_text(json.dumps(p))
+PY
+for harness in claude codex antigravity; do
+    runs_old "$harness" PreToolUse "$WORK/$harness-pre-mention.json"
+done
+runs_old antigravity PreToolUse "$WORK/antigravity-pre-proxy-mention.json"
+echo "PASS: a delegation that mentions pull_request_merge is not refused as a merge"
+
+# An installed but broken pinned coord never lets a merge through either (Antigravity runs a tool whose hook
+# fails): a failure or a non-decision on a merge is a deny. coord's own pass and decisions reach the harness.
+pinned_stub() { # pinned_stub <home> <script>: the pinned install, as a script
+    mkdir -p "$(dirname "$1/$pinned_rel")"
+    printf '%s\n' "$2" >"$1/$pinned_rel"
+    chmod +x "$1/$pinned_rel"
+}
+pinned_stub "$WORK/noint-home" '#!/nonexistent/interpreter'
+pinned_stub "$WORK/exit70-home" $'#!/bin/sh\ncat >/dev/null\nexit 70'
+pinned_stub "$WORK/garbled-home" $'#!/bin/sh\ncat >/dev/null\necho not a decision'
+pinned_stub "$WORK/braces-home" $'#!/bin/sh\ncat >/dev/null\necho \'{not json}\''
+pinned_stub "$WORK/array-home" $'#!/bin/sh\ncat >/dev/null\necho \'["not", "an object"]\''
+pinned_stub "$WORK/pass-home" $'#!/bin/sh\ncat >/dev/null'
+pinned_stub "$WORK/decides-home" $'#!/bin/sh\ncat >/dev/null\necho \'{"decided": "by coord"}\''
+with_run_hook "$WORK"/{noint,exit70,garbled,braces,array,pass,decides}-home
+hook_out() { # hook_out <harness> <event> <home> <payload>: stdout of the rendered command; its status is $?
+    env -u COORD_HOOKS_OFF HOME="$3" PATH=/usr/bin:/bin sh -c "$(hook_cmd "$1" "$2")" <"$4" 2>/dev/null
+}
+for harness in claude codex antigravity; do
+    for home in noint exit70 garbled braces array; do
+        refused "$harness" "$WORK/$home-home" /usr/bin:/bin "$WORK/$harness-pre-merge.json"
+    done
+    out="$(hook_out "$harness" PreToolUse "$WORK/pass-home" "$WORK/$harness-pre-merge.json")" \
+        || fail "$harness: coord's pass on a merge exits non-zero"
+    [[ -z "$out" ]] || fail "$harness: coord's pass on a merge was changed into: $out"
+    out="$(hook_out "$harness" PreToolUse "$WORK/decides-home" "$WORK/$harness-pre-merge.json")" \
+        || fail "$harness: coord's decision on a merge exits non-zero"
+    [[ "$out" == '{"decided": "by coord"}' ]] || fail "$harness: coord's decision on a merge was changed into: $out"
+    # Any other event keeps coord's own exit status and output, as before.
+    status=0
+    out="$(hook_out "$harness" PreToolUse "$WORK/exit70-home" "$FIX/$harness-pre-delegate.json")" || status=$?
+    [[ "$status" -eq 70 && -z "$out" ]] || fail "$harness delegation with a failing coord: exit $status, output: $out"
+done
+echo "PASS: a pinned coord that fails or gives no decision on a merge gets it refused"
+
+# coord reads its merge gate from COORD_CONFIG, else ~/.config/coord/config.toml, and passes every merge when that
+# has none: a restore that kept run-hook and coord but lost the config must not open the gate. The check reads
+# the TOML with tomllib (Python 3.11+), else the [hook] line chezmoi renders: run it with each kind of python3.
+mkdir -p "$WORK/py-tomllib" "$WORK/py-lines"
+while read -r py; do
+    [[ "$py" == */shims/* ]] && continue
+    if "$py" -c 'import tomllib' 2>/dev/null; then dir="$WORK/py-tomllib"; else dir="$WORK/py-lines"; fi
+    [[ -e "$dir/python3" ]] || ln -s "$py" "$dir/python3"
+done < <(type -ap python3)
+pinned_stub "$WORK/cfg-home" $'#!/bin/sh\ncat >/dev/null'
+with_run_hook "$WORK/cfg-home"
+cfg="$WORK/cfg-home/.config/coord/config.toml"
+merge_out() { # merge_out <harness> <PATH> [env...]: the rendered PreToolUse command's stdout on a merge, in cfg-home
+    local harness="$1" path="$2"
+    shift 2
+    env -u COORD_HOOKS_OFF -u COORD_CONFIG HOME="$WORK/cfg-home" PATH="$path" "$@" \
+        sh -c "$(hook_cmd "$harness" PreToolUse)" <"$WORK/$harness-pre-merge.json"
+}
+for pydir in "$WORK/py-tomllib" "$WORK/py-lines"; do
+    if [[ ! -e "$pydir/python3" ]]; then
+        echo "SKIP: the coord config check with a ${pydir##*/py-} python3 (none installed)"
+        continue
+    fi
+    path="$pydir:/usr/bin:/bin"
+    for harness in claude codex antigravity; do
+        install -m 644 "$WORK/coord-config" "$cfg"
+        out="$(merge_out "$harness" "$path")" || fail "$harness merge with the rendered config exits non-zero"
+        [[ -z "$out" ]] || fail "$harness merge with the rendered config didn't reach coord's pass: $out"
+        n=0
+        for config in - $'[registry]\nbeads_dir = "~/coord-beads"\n' $'[hook]\nbudget_ms = 4500\nmerge_check = []\n' \
+            $'[registry]\nmerge_check = ["/bin/true"]\n\n[hook]\nbudget_ms = 4500\n' $'[hook]\nmerge_check = [""]\n' $'[hook\n'; do
+            n=$((n + 1))
+            rm -f "$cfg"
+            [[ "$config" == - ]] || printf '%s' "$config" >"$cfg"
+            refused "$harness" "$WORK/cfg-home" "$path" "$WORK/$harness-pre-merge.json" merge_check "chezmoi apply"
+        done
+        # COORD_CONFIG decides which file that is, as it does for coord.
+        rm -f "$cfg"
+        out="$(merge_out "$harness" "$path" COORD_CONFIG="$WORK/coord-config")" \
+            || fail "$harness merge with COORD_CONFIG exits non-zero"
+        [[ -z "$out" ]] || fail "$harness merge with COORD_CONFIG naming the rendered config didn't reach coord's pass: $out"
+        install -m 644 "$WORK/coord-config" "$cfg"
+        out="$(merge_out "$harness" "$path" COORD_CONFIG="$WORK/no-such-config.toml")" || true
+        python3 -c 'import json, sys; o = json.loads(sys.argv[1]); assert "deny" in (o.get("decision"), o.get("hookSpecificOutput", {}).get("permissionDecision")), o' "$out" \
+            || fail "$harness merge with COORD_CONFIG naming a missing file wasn't refused: $out"
+    done
+    echo "PASS: a merge is refused when coord's config has no merge gate (${pydir##*/py-} python3)"
+done
+
+# A python3 that can't run (like a mise shim in a directory whose mise config isn't trusted, which exits 1 before
+# any Python runs) can't say a call isn't a merge: anything that mentions pull_request_merge takes the guarded
+# path and is refused, with a reason that points at python3. Calls that don't mention it never need python3.
+mkdir -p "$WORK/py-broken"
+printf '#!/bin/sh\nexit 1\n' >"$WORK/py-broken/python3"
+chmod +x "$WORK/py-broken/python3"
+for harness in claude codex antigravity; do
+    merges=("$WORK/$harness-pre-merge.json" "$WORK/$harness-pre-mention.json")
+    [[ "$harness" == antigravity ]] && merges+=("$WORK/antigravity-pre-proxy-merge.json" "$WORK/antigravity-pre-proxy-mention.json")
+    for merge in "${merges[@]}"; do
+        refused "$harness" "$WORK/cfg-home" "$WORK/py-broken:/usr/bin:/bin" "$merge" python3
+    done
+    : >"$WORK/old.log"
+    env -u COORD_HOOKS_OFF HOME="$WORK/old-shim-home" PATH="$WORK/py-broken:/usr/bin:/bin" \
+        sh -c "$(hook_cmd "$harness" PreToolUse)" <"$FIX/$harness-pre-delegate.json" >/dev/null \
+        || fail "$harness delegation with a broken python3 exits non-zero"
+    [[ "$(cat "$WORK/old.log")" == "hook PreToolUse" ]] \
+        || fail "$harness delegation with a broken python3 didn't reach coord: $(cat "$WORK/old.log")"
+done
+echo "PASS: with a python3 that can't run, anything mentioning pull_request_merge is refused, and other calls run"
+
+# Without run-hook (an apply cut short, or the file deleted), the hook command itself refuses a merge.
+mkdir -p "$WORK/nolauncher-home" "$WORK/nonexec-launcher-home/.config/coord"
+install -m 644 "$WORK/run-hook" "$WORK/nonexec-launcher-home/.config/coord/run-hook"
+for harness in claude codex antigravity; do
+    for home in nolauncher nonexec-launcher; do
+        refused "$harness" "$WORK/$home-home" /usr/bin:/bin "$WORK/$harness-pre-merge.json" "chezmoi apply"
+        # Other events fail as before: non-zero, nothing on stdout.
+        for case in "PreToolUse $FIX/$harness-pre-delegate.json" "PostToolUse $WORK/$harness-post-merge.json"; do
+            set -- $case
+            if out="$(hook_out "$harness" "$1" "$WORK/$home-home" "$2")"; then
+                fail "$harness $1 without run-hook exited 0"
+            fi
+            [[ -z "$out" ]] || fail "$harness $1 without run-hook printed: $out"
+        done
+    done
+done
+echo "PASS: without run-hook, the hook command refuses merges and other events fail as before"
+
+# Run directly rather than through its mise shim, the pinned coord still finds bd: whatever bd PATH has first,
+# else the mise shim.
+mkdir -p "$WORK/bd-home/.local/share/mise/shims" "$WORK/path-bd"
+pinned_stub "$WORK/bd-home" "#!/bin/sh
+cat >/dev/null
+command -v bd >\"$WORK/bd.log\""
+printf '#!/bin/sh\n' >"$WORK/bd-home/.local/share/mise/shims/bd"
+printf '#!/bin/sh\n' >"$WORK/path-bd/bd"
+chmod +x "$WORK/bd-home/.local/share/mise/shims/bd" "$WORK/path-bd/bd"
+with_run_hook "$WORK/bd-home"
+for harness in claude codex antigravity; do
+    env -u COORD_HOOKS_OFF HOME="$WORK/bd-home" PATH=/usr/bin:/bin \
+        sh -c "$(hook_cmd "$harness" PreToolUse)" <"$FIX/$harness-pre-delegate.json" >/dev/null
+    [[ "$(cat "$WORK/bd.log")" == "$WORK/bd-home/.local/share/mise/shims/bd" ]] \
+        || fail "$harness: the pinned coord didn't find bd through the mise shims: $(cat "$WORK/bd.log")"
+    env -u COORD_HOOKS_OFF HOME="$WORK/bd-home" PATH="$WORK/path-bd:/usr/bin:/bin" \
+        sh -c "$(hook_cmd "$harness" PreToolUse)" <"$FIX/$harness-pre-delegate.json" >/dev/null
+    [[ "$(cat "$WORK/bd.log")" == "$WORK/path-bd/bd" ]] \
+        || fail "$harness: the mise shims took bd over PATH's: $(cat "$WORK/bd.log")"
+done
+echo "PASS: the pinned coord finds bd on PATH, else through the mise shims"
+
 # --- mise pin, credentials, coord config, host gating -----------------------------
 grep -qF "credential_command = 'gh auth token --hostname \"\$MISE_CREDENTIAL_HOST\"'" "$HERE/dot_config/mise/config.toml" \
     || fail "mise credential_command must pass MISE_CREDENTIAL_HOST to gh"
 grep -q 'github:jkp/coord' "$HERE/dot_config/mise/config.toml" && fail "coord is pinned for every machine (CI can't read the private repo)"
-grep -qx '"github:jkp/coord" = "0.3.6"' "$HERE/dot_config/mise/conf.d/coord.toml" || fail "coord not pinned at 0.3.6"
 managed() { cz --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}}" managed --include files --exclude encrypted </dev/null; }
 for machine in "darwin tkol" "linux orchestra"; do
     # shellcheck disable=SC2086 # two words: os hostname
     m="$(managed $machine)"
-    for f in .config/coord/config.toml .config/mise/conf.d/coord.toml "$agy_rel" .agents/skills/jamie-merge-gate/check-verdict .agents/skills/jamie-merge-gate/record-verdict .agents/skills/jamie-merge-gate/verdict_store.py .config/jamie-merge-gate/beads-dir; do
+    for f in .config/coord/config.toml .config/coord/run-hook .config/mise/conf.d/coord.toml "$agy_rel" .agents/skills/jamie-merge-gate/check-verdict .agents/skills/jamie-merge-gate/record-verdict .agents/skills/jamie-merge-gate/verdict_store.py .config/jamie-merge-gate/beads-dir; do
         grep -qx "$f" <<<"$m" || fail "$machine doesn't get $f"
     done
 done
@@ -684,19 +978,62 @@ COORD_VERSION_TEXT='coord 0.3.4' render_config old
 COORD_VERSION_TEXT='coord 0.3.5-rc.1' render_config prerelease
 COORD_VERSION_TEXT='coord 0.3.5' render_config supported
 COORD_VERSION_TEXT='coord 0.4.0' render_config newer
-python3 - "$WORK" <<'PY'
+# The merge gate follows the pinned coord, so no runtime probe outcome can drop it from the render.
+gated() { # gated <rendered config>...: each has the registry and the merge gate within coord's budget cap
+    python3 - "$WORK" "$@" <<'PY'
 import pathlib, sys, tomllib
 w = pathlib.Path(sys.argv[1])
-for case in ('missing', 'failed', 'malformed', 'old', 'prerelease', 'supported', 'newer'):
-    d = tomllib.loads((w / f'coord-{case}.toml').read_text())
-    want = {'registry': {'beads_dir': '~/coord-beads'}}
-    if case in ('supported', 'newer'):
-        # The checker's store round trip needs more than coord's 3000 ms default, within its 4500 ms cap.
-        budget = d.get('hook', {}).pop('budget_ms', None)
-        assert isinstance(budget, int) and 3000 < budget <= 4500, (case, budget)
-        want['hook'] = {'merge_check': [str(w / 'home/.agents/skills/jamie-merge-gate/check-verdict')]}
-    assert d == want, (case, d)
+for path in sys.argv[2:]:
+    d = tomllib.loads(pathlib.Path(path).read_text())
+    # The checker's store round trip needs more than coord's 3000 ms default, within its 4500 ms cap.
+    budget = d.get('hook', {}).pop('budget_ms', None)
+    assert isinstance(budget, int) and 3000 < budget <= 4500, (path, budget)
+    want = {
+        'registry': {'beads_dir': '~/coord-beads'},
+        'hook': {'merge_check': [str(w / 'home/.agents/skills/jamie-merge-gate/check-verdict')]},
+    }
+    assert d == want, (path, d)
 PY
+}
+gated "$WORK"/coord-{missing,failed,malformed,old,prerelease,supported,newer}.toml \
+    || fail "a coord --version probe outcome changed whether the merge gate renders"
+echo "PASS: the merge gate renders whatever coord --version says, or if it cannot run"
+
+# The gate's keys exist from coord 0.3.6, so the pin decides: any later version renders it, anything else
+# fails the render rather than install a config without the gate.
+pin_render() { # pin_render <name> <pin file content, or - for none>: render against a source copy with that pin
+    local src="$WORK/pin-src-$1"
+    mkdir -p "$src/dot_config/coord" "$src/dot_config/mise/conf.d"
+    cp -R "$HERE/.chezmoitemplates" "$src/"
+    cp "$cfg_tmpl" "$src/dot_config/coord/"
+    [[ "$2" == - ]] || printf '%s' "$2" >"$src/dot_config/mise/conf.d/coord.toml"
+    HOME="$DEST" PATH="$version_bin" "$chezmoi_bin" --source "$src" --config "$WORK/none.toml" \
+        --persistent-state "$WORK/state-pin.boltdb" --destination "$DEST" --no-tty \
+        --override-data "$config_fixture" execute-template <"$cfg_tmpl" >"$WORK/pin-$1.toml" 2>"$WORK/pin-$1.err"
+}
+n=0
+for pin in 0.3.6 0.3.7 0.3.6+build.5 0.4.0 1.0.0; do
+    n=$((n + 1))
+    pin_render "ok$n" "$(printf '[tools]\n"github:jkp/coord" = "%s"\n' "$pin")" \
+        || fail "the pin $pin failed the render: $(cat "$WORK/pin-ok$n.err")"
+    gated "$WORK/pin-ok$n.toml" || fail "the pin $pin did not render the merge gate"
+    echo "PASS: the pin $pin renders the merge gate"
+done
+n=0
+for pin in '"0.3.5"' '"0.2.9"' '"0.3.6-rc.1"' '"latest"' '"0.3"' '""' '7' '"v0.3.6"'; do
+    n=$((n + 1))
+    if pin_render "bad$n" "$(printf '[tools]\n"github:jkp/coord" = %s\n' "$pin")"; then
+        fail "the pin $pin rendered: $(cat "$WORK/pin-bad$n.toml")"
+    fi
+    grep -q 'conf.d/coord.toml' "$WORK/pin-bad$n.err" || fail "the failure for the pin $pin must name the pin file: $(cat "$WORK/pin-bad$n.err")"
+    echo "PASS: the pin $pin fails the render"
+done
+if pin_render absent -; then fail "a missing pin file rendered: $(cat "$WORK/pin-absent.toml")"; fi
+grep -q 'conf.d/coord.toml' "$WORK/pin-absent.err" || fail "the failure for a missing pin must name the pin file: $(cat "$WORK/pin-absent.err")"
+if pin_render nokey $'[tools]\n"github:jkp/other" = "0.3.6"\n'; then fail "a pin file without coord rendered"; fi
+grep -q 'conf.d/coord.toml' "$WORK/pin-nokey.err" || fail "the failure for a pin file without coord must name it: $(cat "$WORK/pin-nokey.err")"
+if pin_render garbled '[tools'; then fail "an unparseable pin file rendered"; fi
+echo "PASS: a missing, keyless or unparseable pin file fails the render"
 
 for host in tkol orchestra; do
     COORD_VERSION_TEXT='coord 0.3.4' render_config "$host" "{\"chezmoi\":{\"hostname\":\"$host\"}}"
@@ -714,23 +1051,9 @@ import pathlib, sys, tomllib
 w = pathlib.Path(sys.argv[1])
 for host, beads in (('tkol', '~/Work/personal/coord-beads'), ('orchestra', '~/Development/coord-beads')):
     d = tomllib.loads((w / f'coord-{host}.toml').read_text())
-    assert d == {'registry': {'beads_dir': beads}}, (host, d)
+    assert d['registry'] == {'beads_dir': beads}, (host, d)
+    assert d['hook']['merge_check'], (host, d)
 PY
-
-# The hook uses the executable shim even when PATH has a newer coord.
-shim="$DEST/.local/share/mise/shims/coord"
-mkdir -p "$(dirname "$shim")"
-cat >"$shim" <<'SH'
-#!/bin/sh
-[ "$1" = --version ] || exit 2
-printf '%s\n' 'coord 0.3.4'
-SH
-chmod +x "$shim"
-COORD_VERSION_TEXT='coord 0.3.5' render_config old-shim-new-path
-if grep -q '^merge_check' "$WORK/coord-old-shim-new-path.toml"; then
-    fail "merge_check was enabled for the old shim because a newer coord was on PATH"
-fi
-echo "PASS: an old coord shim keeps merge_check disabled even with a newer coord on PATH"
 
 # --- Codex trust, as Codex itself sees the rendered files (needs codex + node) ----
 if command -v codex >/dev/null && command -v node >/dev/null; then
@@ -743,7 +1066,7 @@ if command -v codex >/dev/null && command -v node >/dev/null; then
 import json, sys
 hooks = json.load(sys.stdin)
 shim_cmd = "c=\"$HOME/.local/share/mise/shims/coord\"; [ -x \"$c\" ] || c=coord; exec \"$c\" hook "
-is_coord = lambda cmd: "coord hook " in cmd or shim_cmd in cmd
+is_coord = lambda cmd: "coord hook " in cmd or shim_cmd in cmd or "r=\"$HOME/.config/coord/run-hook\"; " in cmd
 coord = [h for h in hooks if is_coord(h["command"])]
 assert len(coord) == 2, coord
 bad = [(h["key"], h["trustStatus"], h["currentHash"]) for h in coord if h["trustStatus"] != "trusted"]
@@ -807,7 +1130,9 @@ if [[ -n "${COORD_BIN:-}" ]]; then
     gate_dest="$DEST/.agents/skills/jamie-merge-gate"
     mkdir -p "$WORK/bin" "$WORK/state/codex-sessions" "$beads/.beads" "$WORK/e2e-payloads" \
         "$DEST/.config/coord" "$gate_dest"
-    ln -sf "$COORD_BIN" "$shim"
+    mkdir -p "$(dirname "$DEST/$pinned_rel")"
+    ln -sf "$COORD_BIN" "$DEST/$pinned_rel"
+    with_run_hook "$DEST"
     for tool in check-verdict record-verdict init-verdict-store; do
         install -m 755 "$gate_source/executable_$tool" "$gate_dest/$tool"
     done
@@ -1250,6 +1575,18 @@ EOF
     out="$(run claude PreToolUse "$EP/claude-pre-auto-merge.json" "${merge_env[@]}")"
     assert_deny claude "$out" "auto: false" || fail "auto-merge was not denied: $out"
     echo "PASS: rendered merge hook denies auto-merge even with a complete verdict"
+
+    # A coord older than its pin doesn't know a key the pin-driven render emits (run `mise install` before
+    # `chezmoi apply`). Simulate that skew with a key this coord doesn't know: the same merge, verdict and all,
+    # must be refused visibly with a reason naming the file and the key to fix, never allowed quietly.
+    cp "$DEST/.config/coord/config.toml" "$WORK/coord-config.good"
+    newer_key=key_from_a_newer_coord
+    printf '%s = 1\n' "$newer_key" >>"$DEST/.config/coord/config.toml" # the last table is [hook]
+    out="$(run claude PreToolUse "$EP/claude-pre-merge.json" "${merge_env[@]}")"
+    cp "$WORK/coord-config.good" "$DEST/.config/coord/config.toml"
+    { assert_deny claude "$out" ".config/coord/config.toml" && assert_deny claude "$out" "$newer_key"; } \
+        || fail "a coord that rejects its config did not refuse the merge naming the config and the key: $out"
+    echo "PASS: a coord that rejects the rendered config refuses the merge and names the config and the key"
 
     # The checkpoint writer is detached. With no project tracker it journals the checkpoint text.
     out="$(run claude PostToolUse "$EP/claude-post-merge.json" "${merge_env[@]}" GIT_CEILING_DIRECTORIES="$WORK")"
