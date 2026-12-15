@@ -23,6 +23,12 @@ BD_TIMEOUT = 30
 SEQ_ATTEMPTS = 8
 # Dolt refuses a commit whose rows collide on (repo, seq) with a concurrent writer's.
 SEQ_CONFLICT = re.compile(r"constraint violation|duplicate entry|deadlock|serializ|try restarting", re.IGNORECASE)
+# The single-line TOML values config.toml.tmpl renders: a plain string, an integer, a boolean, or an array of strings.
+CONFIG_STRING = r'"[^"\\]*"'
+CONFIG_VALUE = (
+    rf'(?P<value>{CONFIG_STRING}|-?[0-9]+|true|false'
+    rf'|\[[ \t]*(?:{CONFIG_STRING}(?:[ \t]*,[ \t]*{CONFIG_STRING})*[ \t]*,?[ \t]*)?\])'
+)
 # The caller's bd settings could point bd at another database; credentials cannot (as coord does).
 KEPT_BD_VARS = {"BEADS_DOLT_PASSWORD", "BEADS_CREDENTIALS_FILE", "BEADS_DOLT_CREDENTIAL_COMMAND"}
 
@@ -49,11 +55,11 @@ def beads_dir():
     # No tomllib on macOS's Python 3.9: accept only the simple shape config.toml.tmpl renders.
     if '"""' in content or "'''" in content:
         raise StoreError(f"coord config {path} has a multiline string; expected the rendered shape")
-    # Every line is blank, a comment, a unique [bare.table] header, or bare_key = <single-line value>.
+    # Every line is blank, a comment, a unique [bare.table] header, or bare_key = <one complete value>.
     section, found, tables, keys = None, [], set(), set()
     for line in content.splitlines():
         header = re.fullmatch(r"\[([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)\][ \t]*(?:#.*)?", line)
-        key = re.fullmatch(r"[ \t]*([A-Za-z0-9_-]+)[ \t]*=[ \t]*([^ \t#].*)", line)
+        key = re.fullmatch(rf"[ \t]*([A-Za-z0-9_-]+)[ \t]*=[ \t]*{CONFIG_VALUE}[ \t]*(?:#.*)?", line)
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         if header:
@@ -68,18 +74,18 @@ def beads_dir():
         else:
             keys.add((section, key[1]))
             if key[1] == "beads_dir":
-                value = re.fullmatch(r'beads_dir[ \t]*=[ \t]*"([^"\\]+)"[ \t]*(?:#.*)?', line.strip())
-                if section != "registry" or not value:
+                if section != "registry" or not re.fullmatch(CONFIG_STRING, key["value"]):
                     raise StoreError(f"coord config {path} has an unexpected beads_dir line: {line.strip()}")
-                found.append(value[1])
+                found.append(key["value"][1:-1])
     if len(found) != 1:
         raise StoreError(f"coord config {path} must set [registry] beads_dir exactly once")
     directory = found[0]
-    if directory.startswith("~/"):
-        return str(Path.home() / directory[2:])
-    if not directory.startswith("/"):
-        raise StoreError(f"coord config {path} beads_dir must be absolute or start with ~/")
-    return directory
+    rest = directory[2:] if directory.startswith("~/") else directory[1:] if directory.startswith("/") else None
+    # coord and this checker resolve "~//x", "." and ".." differently, so allow only plain segments.
+    segments = (rest or "").split("/")
+    if rest is None or not rest or any(segment in ("", ".", "..") for segment in segments[:-1]) or segments[-1] in (".", ".."):
+        raise StoreError(f"coord config {path} beads_dir must be a plain absolute or ~/ path, not {directory!r}")
+    return str(Path.home() / rest) if directory.startswith("~/") else directory
 
 
 def text(value):
