@@ -379,6 +379,8 @@ case "$tool" in
   netstat)
     [[ "$*" == '-anp tcp' ]] || exit 99
     [[ "$MODE" != netstat-fail ]] || exit 1
+    # A failed socket-table read can print only a diagnostic and still exit 0.
+    if [[ "$MODE" == netstat-diag ]]; then echo 'netstat: sysctl: net.inet.tcp.pcblist_n: Cannot allocate memory' >&2; exit 0; fi
     printf 'Active Internet connections (including servers)\n'
     printf 'Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n'
     # Look-alikes that are not an sshd listener: other ports, and an established connection from port 22.
@@ -668,7 +670,7 @@ if run build-image --force; then fail "failed image publication returned success
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" && -f "$STATE/vms/$TART_RUNNERS_IMAGE/old" ]] ||
   fail "failed publication did not restore the previous image"
 
-for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns-fail extract-fail guest-agent-missing run-exits ssh-down empty-script sshd-fail bootout-fail bootout-unrelated print-enabled print-lookalike port-open port-open-v6 netstat-fail exec-stuck build-signal; do
+for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns-fail extract-fail guest-agent-missing run-exits ssh-down empty-script sshd-fail bootout-fail bootout-unrelated print-enabled print-lookalike port-open port-open-v6 netstat-fail netstat-diag exec-stuck build-signal; do
   scenario "$error"
   case "$error" in
     build-signal) terminate_at clt-started build-image ;;
@@ -701,7 +703,7 @@ for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns
       grep -q 'launchctl disable system/com.openssh.sshd failed with status 124' "$STATE/out" ||
         fail "the killed command was not logged with its status"
       ;;
-    bootout-fail|bootout-unrelated|print-enabled|print-lookalike|port-open|port-open-v6|netstat-fail)
+    bootout-fail|bootout-unrelated|print-enabled|print-lookalike|port-open|port-open-v6|netstat-fail|netstat-diag)
       if run build-image; then fail "built an image without proving sshd off"; fi
       ! called '^tart exec .*/sbin/shutdown' || fail "shut down for publication with sshd unproven"
       grep -q 'guest SSH could not be proven disabled and not listening' "$STATE/out" || fail "failed verification was not reported"

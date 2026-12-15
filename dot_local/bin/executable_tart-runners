@@ -190,10 +190,12 @@ sshd_disabled() {
 }
 
 # Succeeds only when the guest itself reports no TCP listener on port 22, IPv4 or IPv6. sshd is launchd
-# socket-activated, so launchd is the listener until the bootout. A failed netstat never counts as closed.
+# socket-activated, so launchd is the listener until the bootout. Only a table netstat actually printed (its
+# header row) counts as closed: a failed read can print just a diagnostic and still exit 0.
 sshd_not_listening() {
   guest_exec netstat -anp tcp || return
-  ! awk '$NF == "LISTEN" && $4 ~ /\.22$/ {found = 1} END {exit !found}' <<<"$exec_output"
+  [[ "$(awk '$1 == "Proto" {table = 1} $NF == "LISTEN" && $4 ~ /\.22$/ {open = 1}
+    END {print (table && !open) ? "closed" : "unproven"}' <<<"$exec_output")" == closed ]]
 }
 
 # Stop sshd, then prove it from its state rather than from launchctl's replies: disabled at boot and not listening.
