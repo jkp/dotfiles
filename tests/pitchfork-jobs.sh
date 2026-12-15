@@ -73,6 +73,14 @@ if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ] && [ -f "$
   grep -qx 'boot_start = true' "$WORK/snooze" && grep -qx 'retry = true' "$WORK/snooze" && ! grep -q '^cron' "$WORK/snooze" ||
     fail "t3-snooze-keeper is not a boot-started, always-retried daemon: $(cat "$WORK/snooze")"
 fi
+if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ]; then
+  grep -q '"global/tart-runners"' <<<"$daemons" || fail "tart-runners daemon missing on tkol: $daemons"
+  awk '/^\[daemons\.tart-runners\]/{f=1;next} /^\[/{f=0} f' "$WORK/shipped.toml" > "$WORK/runners"
+  grep -qx 'boot_start = true' "$WORK/runners" && grep -qx 'retry = true' "$WORK/runners" && ! grep -q '^cron' "$WORK/runners" ||
+    fail "tart-runners is not a boot-started, always-retried daemon: $(cat "$WORK/runners")"
+else
+  ! grep -q '"global/tart-runners"' <<<"$daemons" || fail "tart-runners daemon reached another Mac: $daemons"
+fi
 # Every job notifies when it fails.
 [ "$(grep -c '^\[daemons\.' "$WORK/shipped.toml")" = "$(grep -c "^hooks = { on_fail = \"$HOME/.local/bin/job-failed\" }$" "$WORK/shipped.toml")" ] ||
   fail "a job has no failure notification: $(cat "$WORK/shipped.toml")"
