@@ -1,11 +1,14 @@
 #!/usr/bin/python3
-"""Check the recorded merge authority for one PR head."""
+"""Check the recorded merge authority for one PR head in the shared verdict store."""
 
 import argparse
 from datetime import date
-import os
 from pathlib import Path
 import re
+import sys
+
+sys.dont_write_bytecode = True  # keep __pycache__ out of the installed skill
+import verdict_store  # noqa: E402
 
 
 HEADINGS = re.compile(r"^ {0,3}#{1,6}(?:[ \t]+|$)(.*)$", re.MULTILINE)
@@ -172,29 +175,29 @@ def verdict_issues(raw_lines, rule_ids, head):
 
 
 def main():
-    state = os.environ.get("XDG_STATE_HOME")
-    default_log_dir = (Path(state) if state else Path.home() / ".local/state") / "jamie-merge-gate"
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True)
     parser.add_argument("--pr", type=int, required=True)
     parser.add_argument("--head", required=True)
-    parser.add_argument("--log-dir", type=Path, default=default_log_dir)
     parser.add_argument("--rules", type=Path, default=Path(__file__).resolve().with_name("rules.md"))
     args = parser.parse_args()
 
-    if not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*", args.repo):
+    if not verdict_store.REPO.fullmatch(args.repo):
         parser.error("--repo must be in owner/name form")
     if args.pr <= 0:
         parser.error("--pr must be a positive PR number")
     if not re.fullmatch(r"[0-9a-fA-F]{40}", args.head):
         parser.error("--head must be a full 40-hex SHA")
 
-    log_path = args.log_dir / (args.repo.replace("/", "-") + ".md")
     try:
-        log = log_path.read_text(encoding="utf-8")
         rules = args.rules.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
-        print(f"Cannot read merge-gate log or rules: {exc}")
+        print(f"Cannot read merge-gate rules: {exc}")
+        return 2
+    try:
+        log = verdict_store.read(args.repo)
+    except verdict_store.StoreError as exc:
+        print(f"Cannot read the shared verdict store: {exc}")
         return 2
 
     rule_headings = re.findall(

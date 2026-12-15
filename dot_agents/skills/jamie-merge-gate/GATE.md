@@ -41,7 +41,7 @@ In a local-evidence repository (see SKILL.md), `mise run gate-evidence --
 call; read findings from the review ledger file it names.
 
 When neither repository assessment mechanism exists, use the independent
-assessment recorded in the private gate log as described in SKILL.md. Verify
+assessment recorded in the shared verdict store as described in SKILL.md. Verify
 the reviewer's independence, exact head, full profile and supporting evidence;
 repository-required reviews and checks still apply.
 
@@ -113,8 +113,8 @@ park it:
 - The single decision Jamie needs to make, in one sentence
 - Rollback / revert path
 
-Also append an exact-head entry ending in `- Verdict: **ESCALATE**` to
-the gate log, so it supersedes any earlier PASS for that head and the
+Also record an exact-head entry ending in `- Verdict: **ESCALATE**`
+(section 6), so it supersedes any earlier PASS for that head and the
 checker refuses the merge. Save the packet once, as its own item in the
 run's durable store, and park only this PR; other work carries on. It reaches Jamie with
 the run's other saved questions once the run is out of road, through
@@ -191,13 +191,19 @@ directory: it is published and shared across machines.
 
 ### Verdict entry
 
-Write verdicts to `${XDG_STATE_HOME:-$HOME/.local/state}/jamie-merge-gate/<owner>-<repo>.md`,
-even if you keep sampling counters beside the checkout. Start with a
+Record each entry in the shared verdict store, a table in coord's Dolt
+database, by piping it to
+`~/.agents/skills/jamie-merge-gate/record-verdict --repo <owner/name>`.
+Every host then sees the same entries. Sampling counters stay in the
+sampling log. Entries are append-only: to correct a verdict, record a new
+complete entry, which supersedes the old one. `check-verdict` reads the
+store and fails closed (exit 2, merge refused) when it cannot reach it, so
+retry once the store is back; never work around it. Start with a
 heading naming one PR, such as `## owner/name#n`, and add
 `- Head: <40-hex SHA>` using the full reviewed head. Older entries can
 instead identify the head as `(head <40-hex SHA>, …)` in the heading.
 Each entry ends at the next heading, including a nested heading. The
-latest entry for the same PR and head supersedes the earlier ones.
+latest recorded entry for the same PR and head supersedes the earlier ones.
 Repeat the full entry when re-gating.
 
 - Give `Tier:` (low, medium, or high), `Worst credible failure:`,
@@ -215,3 +221,17 @@ Repeat the full entry when re-gating.
 - For Jamie's approval, add
   `- Approval: Jamie approved merging <full 40-hex head SHA> on <YYYY-MM-DD> in <thread or message reference>`.
   Use the same full SHA as `--head`.
+
+### Store setup and migration
+
+`init-verdict-store` creates the table and its triggers that refuse
+updates and deletes. It is idempotent; run it once per deployment, after
+coord's config is in place on the host running it. Both tools find the
+database through `[registry] beads_dir` in coord's config.
+
+To import a legacy per-host log, run
+`record-verdict --repo <owner/name> < <legacy log>` for each file, naming
+the repository explicitly because file names can't be split reliably. The
+whole file becomes one entry, so its latest entry for each PR and head
+still wins. Importing a file again, or only its newer tail, is harmless.
+Keep the file until the import is verified.

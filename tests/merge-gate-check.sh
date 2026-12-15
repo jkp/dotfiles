@@ -23,9 +23,8 @@ head=0123456789abcdef0123456789abcdef01234567
 other=abcdef0123456789abcdef0123456789abcdef01
 checker=("$WORK/bin/check-verdict" --repo example/repo --pr 42 --head "$head")
 record() { "$WORK/bin/record-verdict" --repo "${1:-example/repo}" >"$WORK/record-out" 2>&1; }
-reset_store() {
-    rm -f "$beads/fake-verdicts.json"
-    "$WORK/bin/init-verdict-store" >/dev/null || fail "init-verdict-store failed"
+reset_store() { # an empty, initialised store (init-verdict-store itself is tested below)
+    printf '{"rows": [], "triggers": []}' >"$beads/fake-verdicts.json"
 }
 # The text check-verdict would judge, read back through the store module.
 stored() {

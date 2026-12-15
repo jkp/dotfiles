@@ -102,8 +102,8 @@ repository has neither a review-workflow Risk profile nor a `gate-evidence`
 task. An independent reviewer (never the implementing agent) may then produce
 the full Risk profile above and a review verdict against the exact current
 head. Record the reviewer identity, head SHA, evidence, limitations and all
-profile fields durably in the private per-repository gate log (see Sampling
-in GATE.md), and reference that record from the gate result. The same independent
+profile fields durably in the verdict entry (see
+[Verdict entry](GATE.md#verdict-entry)), and reference that record from the gate result. The same independent
 reviewer may assess risk and apply the gate. An author's assessment, green CI
 alone or a bare "no findings" verdict is insufficient.
 
@@ -124,8 +124,10 @@ Follow [GATE.md](GATE.md) for the full procedure. In short:
    profile. While checks are pending, watch the PR and resume when they finish.
 2. Apply every rule in [rules.md](rules.md) against the PR metadata, file
    list, PR description / Risk profile, and review report.
-3. Return exactly one verdict. In the [verdict entry](GATE.md#verdict-entry),
-   write the verdict line exactly as shown below, allowing trailing whitespace.
+3. Return exactly one verdict. Record the [verdict entry](GATE.md#verdict-entry)
+   with `record-verdict --repo <owner/name>` (entry on stdin); entries are
+   append-only, so correct one by recording a new entry. Write the verdict
+   line exactly as shown below, allowing trailing whitespace.
    An optional `- Reason:` line records the explanation and has no effect on
    the checker's decision.
    - PASS: record `- Verdict: **PASS**`, run
