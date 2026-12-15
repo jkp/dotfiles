@@ -49,14 +49,19 @@ def beads_dir():
     # No tomllib on macOS's Python 3.9: accept only the simple shape config.toml.tmpl renders.
     if '"""' in content or "'''" in content:
         raise StoreError(f"coord config {path} has a multiline string; expected the rendered shape")
-    section, found = None, []
+    section, found, keys = None, [], set()
     for line in content.splitlines():
         header = re.fullmatch(r"\[([A-Za-z0-9_.-]+)\][ \t]*(?:#.*)?", line)
+        key = re.match(r"\s*([A-Za-z0-9_-]+)\s*=", line)
         if header:
             section = header[1]
         elif re.match(r"\s*\[", line):
             raise StoreError(f"coord config {path} has an unexpected table header: {line.strip()}")
-        elif re.match(r"\s*beads_dir\s*=", line):
+        if key:
+            if (section, key[1]) in keys:
+                raise StoreError(f"coord config {path} repeats {key[1]} in [{section}]")
+            keys.add((section, key[1]))
+        if key and key[1] == "beads_dir":
             value = re.fullmatch(r'beads_dir = "([^"\\]+)"[ \t]*(?:#.*)?', line)
             if section != "registry" or not value:
                 raise StoreError(f"coord config {path} has an unexpected beads_dir line: {line.strip()}")
@@ -64,7 +69,11 @@ def beads_dir():
     if len(found) != 1:
         raise StoreError(f"coord config {path} must set [registry] beads_dir exactly once")
     directory = found[0]
-    return str(Path.home() / directory[2:]) if directory.startswith("~/") else directory
+    if directory.startswith("~/"):
+        return str(Path.home() / directory[2:])
+    if not directory.startswith("/"):
+        raise StoreError(f"coord config {path} beads_dir must be absolute or start with ~/")
+    return directory
 
 
 def text(value):
@@ -148,24 +157,29 @@ def chunks(data):
 def record(repo, entry_text, legacy=False):
     """Appends one record; returns its entry id and chunk count, or a count of 0 if a legacy import already exists."""
     repo = repo_name(repo)
-    entry, present = uuid.uuid4().hex, set()
+    entry, present = uuid.uuid4().hex, {}
     if legacy:
         # A replayed import must not become a newer record that outranks later ones.
         entry = hashlib.sha256(repo.encode() + b"\0" + entry_text.encode("utf-8")).hexdigest()[:32]
-        found = rows(f"SELECT chunk, last FROM {TABLE} WHERE entry = {text(entry)}")
-        if any(flag_value(row, "last") for row in found):
-            return entry, 0
         # Chunks left by an interrupted import of the same text are identical, so keep them.
-        present = {row.get("chunk") for row in found}
+        present = imported_chunks(entry)
+        if imported(present):
+            return entry, 0
     host = socket.gethostname().split(".")[0]
     parts = chunks(entry_text.encode("utf-8"))
     columns = f"INSERT INTO {TABLE} (repo, entry, chunk, last, seq, legacy, recorded_host, body)"
-    for index, part in enumerate(parts[:-1]):
-        if index in present:
-            continue
-        values = f"{text(repo)}, {text(entry)}, {index}, FALSE, NULL, {flag(legacy)}, {text(host)}, {text(part.decode('utf-8'))}"
-        if write(f"{columns} VALUES ({values})") != 1:
-            raise StoreError(f"chunk {index} of entry {entry} was not inserted")
+    try:
+        for index, part in enumerate(parts[:-1]):
+            if index in present:
+                continue
+            values = f"{text(repo)}, {text(entry)}, {index}, FALSE, NULL, {flag(legacy)}, {text(host)}, {text(part.decode('utf-8'))}"
+            if write(f"{columns} VALUES ({values})") != 1:
+                raise StoreError(f"chunk {index} of entry {entry} was not inserted")
+    except StoreError:
+        # Another importer of the same file may have won the race.
+        if legacy and imported(imported_chunks(entry)):
+            return entry, 0
+        raise
     final = (
         f"{columns} SELECT {text(repo)}, {text(entry)}, {len(parts) - 1}, TRUE, COALESCE(MAX(seq), 0) + 1, "
         f"{flag(legacy)}, {text(host)}, {text(parts[-1].decode('utf-8'))} FROM {TABLE} WHERE repo = {text(repo)}"
@@ -175,11 +189,23 @@ def record(repo, entry_text, legacy=False):
             inserted = write(final)
             break
         except StoreError as exc:
+            if legacy and imported(imported_chunks(entry)):
+                return entry, 0
             if attempt + 1 == SEQ_ATTEMPTS or not SEQ_CONFLICT.search(str(exc)):
                 raise
     if inserted != 1:
         raise StoreError(f"the final chunk of entry {entry} was not inserted")
     return entry, len(parts)
+
+
+def imported_chunks(entry):
+    """Chunk number -> final flag for the rows of one entry."""
+    return {row.get("chunk"): flag_value(row, "last") for row in rows(f"SELECT chunk, last FROM {TABLE} WHERE entry = {text(entry)}")}
+
+
+def imported(chunks_seen):
+    n = len(chunks_seen)
+    return n > 0 and set(chunks_seen) == set(range(n)) and [chunks_seen[i] for i in range(n)] == [False] * (n - 1) + [True]
 
 
 def flag_value(row, key):
@@ -207,18 +233,22 @@ def read(repo):
             raise StoreError(f"malformed verdict row: {str(row)[:200]}")
         parts = entries.setdefault(entry, {})
         if chunk in parts:
-            raise StoreError(f"duplicate chunk {chunk} for verdict entry {entry}")
+            raise StoreError(f"corrupt verdict record {entry} for {repo}: duplicate chunk {chunk}")
         parts[chunk] = (last, seq, legacy, body)
-    complete = []
+    complete, seqs = [], {}
     for entry, parts in entries.items():
         n = len(parts)
-        lasts = [parts[i][0] for i in range(n) if i in parts]
-        # A writer that died mid-record leaves a gap or no final chunk: skip it.
-        if len(lasts) != n or not lasts[-1] or any(lasts[:-1]):
+        # A writer that died mid-record leaves no final chunk: skip it. Anything else malformed is corruption.
+        if not any(part[0] for part in parts.values()):
             continue
+        if set(parts) != set(range(n)) or [parts[i][0] for i in range(n)] != [False] * (n - 1) + [True]:
+            raise StoreError(f"corrupt verdict record {entry} for {repo}: final chunk without exactly chunks 0..{n - 1}")
         if len({parts[i][2] for i in range(n)}) != 1:
-            raise StoreError(f"verdict entry {entry} mixes legacy and live chunks")
+            raise StoreError(f"corrupt verdict record {entry} for {repo}: mixes legacy and live chunks")
         _, seq, legacy, _ = parts[n - 1]
+        if seq in seqs:
+            raise StoreError(f"corrupt verdict records {seqs[seq]} and {entry} for {repo}: both have seq {seq}")
+        seqs[seq] = entry
         complete.append((not legacy, seq, "".join(parts[i][3] for i in range(n))))
     return [body for _, _, body in sorted(complete, key=lambda item: item[:2], reverse=True)]
 
@@ -243,7 +273,7 @@ def init():
         "CHECK (last IN (0, 1)), "
         "CHECK (legacy IN (0, 1)), "
         "CHECK (chunk >= 0), "
-        "CHECK ((last = 1 AND seq >= 1) OR (last = 0 AND seq IS NULL)))"
+        "CHECK ((last = 1 AND seq IS NOT NULL AND seq >= 1) OR (last = 0 AND seq IS NULL)))"
     )
     existing = {
         str(row.get("TRIGGER_NAME")) for row in rows(
