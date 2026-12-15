@@ -270,7 +270,7 @@ PLIST
 install_service daemon LaunchDaemons /var/empty
 install_service agent LaunchAgents "$HOME"
 
-# DHCP advertises the vmnet gateway as DNS, but job VMs block that address.
+# Softnet DHCP advertises its gateway as DNS, but job VMs block that address.
 export PATH="$PATH:/usr/sbin:/sbin"
 device=$(route -n get default | awk '$1 == "interface:" {print $2; exit}')
 [[ -n "$device" ]]
@@ -426,23 +426,8 @@ has_demand() {
   return 1
 }
 
-vmnet_gateway() {
-  local gateway=${TART_RUNNERS_VMNET_GATEWAY:-} octet
-  local prefs=${TART_RUNNERS_VMNET_PLIST:-/Library/Preferences/SystemConfiguration/com.apple.vmnet.plist}
-  if [[ -z "$gateway" ]] && ! gateway=$(plutil -extract Shared_Net_Address raw -o - "$prefs" 2>/dev/null); then
-    if [[ -e "$prefs" ]] && ! plutil -lint -s "$prefs"; then return 1; fi
-    gateway=192.168.64.1
-  fi
-  [[ "$gateway" =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]] || return 1
-  for octet in "${BASH_REMATCH[@]:1}"; do
-    (( octet <= 255 )) || return 1
-  done
-  printf '%s\n' "$gateway"
-}
-
 run_job() {
-  local repo=$1 gateway name payload started idle_deadline next_status busy=false status=0 jit response
-  gateway=$(vmnet_gateway) || { log 'invalid vmnet gateway; idling'; return 1; }
+  local repo=$1 name payload started idle_deadline next_status busy=false status=0 jit response
   name="$runner_prefix${repo##*/}-$(date +%s)-$$-$RANDOM"
   payload=$(jq -nc --arg name "$name" --argjson labels "$runner_labels" --argjson group "$runner_group_id" \
     '{name:$name, runner_group_id:$group, labels:$labels, work_folder:"_work"}') || return
@@ -453,8 +438,8 @@ run_job() {
   jit=$(printf '%s' "$response" | jq -er '.encoded_jit_config | select(type == "string" and length > 0)' 2>/dev/null) || return
   unset response
   vm=$name
-  # Softnet already blocks private peer addresses but explicitly exempts the gateway.
-  PATH="$softnet_dir:$PATH" start_vm "$image" "--net-softnet-block=$gateway/32" || return
+  # Softnet chooses the gateway at boot. @host follows that address.
+  PATH="$softnet_dir:$PATH" start_vm "$image" --net-softnet-block=@host,224.0.0.0/4 || return
   wait_for_agent || return
   # shellcheck disable=SC2016 # Expanded in the guest.
   printf '%s' "$jit" | "${limit[@]}" 15 tart exec -i "$vm" bash -c 'umask 077; cat > "$HOME/.jit"' || return
