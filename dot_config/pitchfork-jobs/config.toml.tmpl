@@ -27,6 +27,13 @@ cron = "0 28 {{ index $s 1 }}"
 {{ $onFail }}
 {{- end }}
 {{- end }}
+{{- if has "cargo-scratch-clean" $jobs }}
+
+[daemons.cargo-scratch-clean]
+run = "/usr/bin/python3 {{ .chezmoi.homeDir }}/.local/bin/cargo-scratch-clean --execute"
+cron = "0 35 4 * * *"
+{{ $onFail }}
+{{- end }}
 {{- if has "nicely-ensure" $jobs }}
 
 # Starts a nicely server (serve args from ~/.config/nicely/config.toml) when none
@@ -54,6 +61,11 @@ cron = "0 */15 * * * *"
 [daemons.docker-prune]
 run = "{{ .chezmoi.homeDir }}/.local/bin/docker-prune"
 cron = "0 0 5 * * Sun"
+{{ $onFail }}
+
+[daemons.colima-trim]
+run = "{{ .chezmoi.homeDir }}/.local/bin/docker-prune --trim-only"
+cron = "0 20 */4 * * *"
 {{ $onFail }}
 
 # Logs each container start's image, to learn which tagged images are used

@@ -22,7 +22,7 @@ echo "$tool \$*" >> "$WORK/calls"
 STUB
   chmod +x "$WORK/bin/$tool"
 done
-run() { : > "$WORK/calls"; PATH="$WORK/bin:/usr/bin:/bin" "$BIN" > "$WORK/out" 2>&1; }
+run() { : > "$WORK/calls"; PATH="$WORK/bin:/usr/bin:/bin" "$BIN" "$@" > "$WORK/out" 2>&1; }
 
 run || fail "a normal run failed: $(cat "$WORK/out")"
 want='colima status
@@ -45,5 +45,10 @@ rm "$WORK/colima.fails"; echo image > "$WORK/docker.fails"
 run && fail "a failed prune exited 0"
 grep -q 'colima ssh' "$WORK/calls" || fail "a failed image prune skipped the trim: $(cat "$WORK/calls")"
 echo "PASS: a failed step fails the run, after the rest still ran"
+
+run --trim-only || fail "trim-only failed: $(cat "$WORK/out")"
+[ "$(cat "$WORK/calls")" = 'colima status
+colima ssh -- sudo -n fstrim -av' ] || fail "trim-only invoked Docker"
+echo "PASS: the frequent job only trims Colima"
 
 echo "OK: docker-prune"

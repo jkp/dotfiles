@@ -110,6 +110,9 @@ load-pitchfork.sh
 {{ if or (ne .chezmoi.os "darwin") (not (has "worktree-reap" $jobs)) }}
 .local/bin/worktree-reap
 {{ end }}
+{{ if or (ne .chezmoi.os "darwin") (not (has "cargo-scratch-clean" $jobs)) }}
+.local/bin/cargo-scratch-clean
+{{ end }}
 {{ if or (ne .chezmoi.os "darwin") (not (has "snapshot-thin" $jobs)) }}
 .local/bin/snapshot-thin
 {{ end }}

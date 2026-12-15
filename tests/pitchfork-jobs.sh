@@ -44,7 +44,7 @@ daemons="$(pf env PITCHFORK_CONFIG_DIR="$WORK/shipped" PITCHFORK_STATE_DIR="$WOR
 schedules() { awk '/^\[daemons\./{job=substr($1,10,length($1)-10)} /^cron = /{v=$0; sub(/^cron = /,"",v); sub(/^\{ *schedule = /,"",v); sub(/^"/,"",v); sub(/".*/,"",v); print job" "v}' "$WORK/shipped.toml"; }
 want=""
 if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ]; then
-  want+="worktree-reap 0 0 4 * * *"$'\n'"backup-exclusions 0 */15 * * * *"$'\n'"snapshot-thin 0 */15 * * * *"$'\n'"docker-prune 0 0 5 * * Sun"$'\n'"scratch-check 0 0 6 * * Sun"$'\n'
+  want+="cargo-scratch-clean 0 35 4 * * *"$'\n'"worktree-reap 0 0 4 * * *"$'\n'"backup-exclusions 0 */15 * * * *"$'\n'"snapshot-thin 0 */15 * * * *"$'\n'"docker-prune 0 0 5 * * Sun"$'\n'"colima-trim 0 20 */4 * * *"$'\n'"scratch-check 0 0 6 * * Sun"$'\n'
 fi
 if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ]; then
   [ ! -d "$HOME/accounts" ] || want+="accounts-backup-run 0 30 12 * * *"$'\n'"accounts-backup-stale 0 0 18 * * *"$'\n'"accounts-backup-verify 0 0 13 1 * *"$'\n'
