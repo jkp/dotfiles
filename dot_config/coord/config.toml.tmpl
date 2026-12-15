@@ -15,5 +15,5 @@ After bumping the pin and running mise install, rerun chezmoi apply and verify ~
 [hook]
 # coord's cap: a merge check is a registry lookup plus check-verdict's shared-store round trip.
 budget_ms = 4500
-merge_check =[{{ printf "%s/.agents/skills/jamie-merge-gate/check-verdict" $.chezmoi.homeDir | quote }}]
+merge_check = [{{ printf "%s/.agents/skills/jamie-merge-gate/check-verdict" $.chezmoi.homeDir | quote }}]
 {{- end }}
