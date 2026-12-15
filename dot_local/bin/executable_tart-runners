@@ -12,6 +12,7 @@ image=${TART_RUNNERS_IMAGE:-gha-runner-base-$runner_version}
 cpus=${TART_RUNNERS_CPUS:-4}
 memory=${TART_RUNNERS_MEMORY_MB:-8192}
 boot_timeout=${TART_RUNNERS_BOOT_TIMEOUT:-180}
+exec_timeout=${TART_RUNNERS_EXEC_TIMEOUT:-120}
 
 log() { printf 'tart-runners: %s\n' "$*" >&2; }
 die() { log "$*"; exit 1; }
@@ -173,13 +174,44 @@ wait_for_agent() {
 # Run a command in the guest. On failure, log its exit status (124 means the time limit killed it) and output.
 guest_exec() {
   exec_status=0
-  exec_output=$("${limit[@]}" 120 tart exec "$vm" "$@" 2>&1 </dev/null) || exec_status=$?
+  exec_output=$("${limit[@]}" "$exec_timeout" tart exec "$vm" "$@" 2>&1 </dev/null) || exec_status=$?
   [[ "$exec_status" == 0 ]] || log "tart exec $* failed with status $exec_status: ${exec_output:-no output}"
   return "$exec_status"
 }
 
 guest_exec_retry() {
   guest_exec "$@" || { pause 2; guest_exec "$@"; }
+}
+
+# Succeeds when the guest persistently disables sshd. macOS 15 prints "disabled", older releases "true".
+sshd_disabled() {
+  guest_exec sudo -n launchctl print-disabled system &&
+    grep -Eq '^[[:space:]]*"com\.openssh\.sshd"[[:space:]]*=>[[:space:]]*(disabled|true)[[:space:]]*$' <<<"$exec_output"
+}
+
+# Succeeds only when a TCP connect to the guest's port 22 is refused or times out (nc status 1), so a
+# failed probe (missing nc, our own time limit) never counts as closed.
+sshd_unreachable() {
+  local ip status=0
+  # The guest rebooted, so its DHCP lease may have changed.
+  ip=$("${limit[@]}" 5 tart ip "$vm" 2>/dev/null) && [[ -n "$ip" ]] || return
+  "${limit[@]}" 10 nc -z -G 3 "$ip" 22 >/dev/null 2>&1 </dev/null || status=$?
+  [[ "$status" == 1 ]]
+}
+
+# Stop sshd, then prove it from its state rather than from launchctl's replies: disabled at boot and not listening.
+disable_sshd() {
+  local attempt
+  guest_exec_retry sudo -n launchctl disable system/com.openssh.sshd || die 'could not disable guest SSH'
+  for attempt in 1 2 3 4 5; do
+    # Unloading an already unloaded service fails, and a lost reply hides a success; the checks below decide.
+    guest_exec sudo -n launchctl bootout system/com.openssh.sshd || true
+    pause 2
+    sshd_disabled || { log "$vm guest sshd is not persistently disabled (attempt $attempt)"; continue; }
+    sshd_unreachable || { log "$vm guest port 22 still accepts connections (attempt $attempt)"; continue; }
+    return
+  done
+  die 'guest SSH could not be proven disabled and unreachable'
 }
 
 shutdown_vm() {
@@ -324,11 +356,7 @@ PROVISION
   # The RPC LaunchAgent starts at GUI login on the next boot.
   boot_vm
   wait_for_agent || die 'the built image could not run commands via Tart'
-  guest_exec_retry sudo -n launchctl disable system/com.openssh.sshd || die 'could not disable guest SSH'
-  # launchctl exits 3 ("No such process") for a service that is already unloaded, such as a first
-  # attempt that worked but whose reply was lost.
-  guest_exec_retry sudo -n launchctl bootout system/com.openssh.sshd ||
-    [[ "$exec_status" == 3 && "$exec_output" == *'No such process'* ]] || die 'could not unload guest SSH'
+  disable_sshd
   shutdown_vm guest_exec sudo -n /sbin/shutdown -h now
 
   if "$force" && vm_exists "$image"; then
@@ -651,7 +679,7 @@ case "${1:-}" in
   *) die 'usage: tart-runners {build-image [--force]|supervise}' ;;
 esac
 [[ "$image" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || die 'expected a local Tart image name'
-for n in "$cpus" "$memory" "$boot_timeout"; do
+for n in "$cpus" "$memory" "$boot_timeout" "$exec_timeout"; do
   [[ "$n" =~ ^[1-9][0-9]*$ ]] || die 'expected positive CPU, memory and boot limits'
 done
 timeout_bin=$(command -v gtimeout || command -v timeout) || die 'GNU coreutils timeout is required'

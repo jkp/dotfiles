@@ -348,8 +348,12 @@ case "$tool" in
         if [[ "$MODE" == disable-flaky && ! -f "$STATE/disable-tried" ]]; then
           touch "$STATE/disable-tried"; echo 'stalled disabling sshd' >&2; exit 124
         fi
+        if [[ "$MODE" == exec-stuck ]]; then exec /bin/sleep 30; fi
+        if [[ "$MODE" == exec-slow ]]; then /bin/sleep 2; fi
         touch "$STATE/sshd-disabled" ;;
       bootout)
+        # An unrelated failure that happens to look like "already unloaded".
+        if [[ "$MODE" == bootout-unrelated ]]; then echo 'Boot-out failed: 3: No such process' >&2; exit 3; fi
         [[ -f "$STATE/sshd-disabled" && "$MODE" != bootout-fail ]] || exit 1
         # The first attempt unloads the service but its reply is lost.
         if [[ "$MODE" == bootout-lost-reply ]]; then
@@ -357,13 +361,29 @@ case "$tool" in
           touch "$STATE/sshd-unloaded"; exit 1
         fi
         touch "$STATE/sshd-unloaded" ;;
+      print-disabled)
+        [[ "$2" == system ]] || exit 1
+        state=enabled token_on=disabled
+        [[ "$MODE" != print-legacy ]] || { token_on=true state=false; }
+        [[ ! -f "$STATE/sshd-disabled" || "$MODE" == print-enabled ]] || state=$token_on
+        printf 'disabled services = {\n\t"com.apple.example" => enabled\n'
+        if [[ "$MODE" == print-lookalike ]]; then
+          printf '\t"com.openssh.sshd.extra" => disabled\n\t"not.com.openssh.sshd" => disabled\n'
+        else
+          printf '\t"com.openssh.sshd" => %s\n' "$state"
+        fi
+        printf '}\n' ;;
       *) exit 97 ;;
     esac ;;
+  nc)
+    # Host-side probe of the build guest's SSH port: refused once sshd is unloaded.
+    [[ "$*" == "-z -G 3 192.0.2.4 22" ]] || exit 99
+    [[ "$MODE" == port-open || ! -f "$STATE/sshd-unloaded" ]] ;;
   *) exit 98 ;;
 esac
 STUB
 chmod +x "$WORK/bin/tool"
-for cmd in date stat route networksetup security sleep tart curl shasum ssh sudo softwareupdate xcode-select brew install tar launchctl; do
+for cmd in date stat route networksetup security sleep tart curl shasum ssh sudo softwareupdate xcode-select brew install tar launchctl nc; do
   ln -s tool "$WORK/bin/$cmd"
 done
 
@@ -597,8 +617,8 @@ grep -q 'brew shellenv' "$STATE/guest/.bash_profile" "$STATE/guest/.zprofile" ||
 [[ -s "$STATE/guest/Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist" &&
    -s "$STATE/guest/Library/LaunchDaemons/org.cirruslabs.tart-guest-daemon.plist" ]] ||
   fail "guest launch services were not installed"
-[[ "$(grep '^launchctl ' "$STATE/calls" | tail -1)" == 'launchctl bootout system/com.openssh.sshd' ]] || fail "sshd was not unloaded"
-[[ "$(grep -E '^(launchctl|tar|brew|install|softwareupdate) ' "$STATE/calls" | tail -1)" == 'launchctl bootout system/com.openssh.sshd' ]] ||
+[[ "$(grep '^launchctl [bd]' "$STATE/calls" | tail -1)" == 'launchctl bootout system/com.openssh.sshd' ]] || fail "sshd was not unloaded"
+[[ "$(grep -E '^(launchctl (disable|bootout)|tar|brew|install|softwareupdate) ' "$STATE/calls" | tail -1)" == 'launchctl bootout system/com.openssh.sshd' ]] ||
   fail "sshd was not disabled after provisioning"
 
 scenario rebuilt
@@ -608,7 +628,7 @@ run build-image --force || fail "forced rebuild failed"
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" && ! -e "$STATE/vms/$TART_RUNNERS_IMAGE/old" ]] ||
   fail "forced rebuild did not replace the old image"
 
-for flaky in disable-flaky bootout-lost-reply; do
+for flaky in disable-flaky bootout-lost-reply print-legacy; do
   scenario "$flaky"
   run build-image || fail "a transient guest exec failure broke the build"
   [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" ]] || fail "retried build was not renamed into place"
@@ -618,6 +638,10 @@ for flaky in disable-flaky bootout-lost-reply; do
   fi
 done
 
+scenario exec-slow
+TART_RUNNERS_EXEC_TIMEOUT=5 run build-image || fail "a slow command within the limit failed the build"
+! grep -q 'failed with status' "$STATE/out" || fail "a command within the limit was reported as failed"
+
 scenario publish-fail
 base
 touch "$STATE/vms/$TART_RUNNERS_IMAGE/old"
@@ -625,7 +649,7 @@ if run build-image --force; then fail "failed image publication returned success
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" && -f "$STATE/vms/$TART_RUNNERS_IMAGE/old" ]] ||
   fail "failed publication did not restore the previous image"
 
-for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns-fail extract-fail guest-agent-missing run-exits ssh-down empty-script sshd-fail bootout-fail build-signal; do
+for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns-fail extract-fail guest-agent-missing run-exits ssh-down empty-script sshd-fail bootout-fail bootout-unrelated print-enabled print-lookalike port-open exec-stuck build-signal; do
   scenario "$error"
   case "$error" in
     build-signal) terminate_at clt-started build-image ;;
@@ -652,6 +676,20 @@ for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns
       if run build-image; then fail "failed build returned success"; fi
       grep -q 'failed with status 1: launchctl: disable refused' "$STATE/out" || fail "the exec failure was not logged with its status and output"
       [[ "$(grep -c '^launchctl disable ' "$STATE/calls")" -eq 2 ]] || fail "persistent failure was not retried exactly once"
+      ;;
+    exec-stuck)
+      if TART_RUNNERS_EXEC_TIMEOUT=5 run build-image; then fail "a stuck guest command did not fail the build"; fi
+      grep -q 'launchctl disable system/com.openssh.sshd failed with status 124' "$STATE/out" ||
+        fail "the killed command was not logged with its status"
+      ;;
+    bootout-fail|bootout-unrelated|print-enabled|print-lookalike|port-open)
+      if run build-image; then fail "built an image without proving sshd off"; fi
+      ! called '^tart exec .*/sbin/shutdown' || fail "shut down for publication with sshd unproven"
+      grep -q 'guest SSH could not be proven disabled and unreachable' "$STATE/out" || fail "failed verification was not reported"
+      case "$error" in
+        print-*) grep -q 'not persistently disabled' "$STATE/out" || fail "the disabled-state failure was not named" ;;
+        *) grep -q 'port 22 still accepts' "$STATE/out" || fail "the open-port failure was not named" ;;
+      esac
       ;;
     *) if run build-image; then fail "failed build returned success"; fi ;;
   esac
