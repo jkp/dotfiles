@@ -269,6 +269,17 @@ PLIST
 }
 install_service daemon LaunchDaemons /var/empty
 install_service agent LaunchAgents "$HOME"
+
+# DHCP advertises the vmnet gateway as DNS, but job VMs block that address.
+export PATH="$PATH:/usr/sbin:/sbin"
+device=$(route -n get default | awk '$1 == "interface:" {print $2; exit}')
+[[ -n "$device" ]]
+service=$(networksetup -listnetworkserviceorder | awk -v device="$device" '
+  /^\([0-9]+\) / {service=$0; sub(/^\([0-9]+\) /, "", service)}
+  index($0, ", Device: " device ")") {print service; exit}
+')
+[[ -n "$service" ]]
+sudo -n networksetup -setdnsservers "$service" 1.1.1.1 8.8.8.8
 PROVISION
   command_pid=$!
   await_command || die 'guest provisioning failed'
@@ -316,7 +327,11 @@ set_backoff() {
   reset=$(header x-ratelimit-reset)
   now=$(date +%s)
   deadline=$now
-  if [[ "$after" =~ ^[0-9]{1,10}$ ]]; then deadline=$((now + 10#$after)); fi
+  if [[ "$after" =~ ^[0-9]{1,10}$ ]]; then
+    deadline=$((now + 10#$after))
+  elif [[ "$http_code" == 429 ]]; then
+    deadline=$((now + 60))
+  fi
   if [[ "$remaining" == 0 && "$reset" =~ ^[0-9]{1,10}$ ]] && (( 10#$reset > deadline )); then
     deadline=$((10#$reset))
   fi
@@ -411,8 +426,23 @@ has_demand() {
   return 1
 }
 
+vmnet_gateway() {
+  local gateway=${TART_RUNNERS_VMNET_GATEWAY:-} octet
+  local prefs=${TART_RUNNERS_VMNET_PLIST:-/Library/Preferences/SystemConfiguration/com.apple.vmnet.plist}
+  if [[ -z "$gateway" ]] && ! gateway=$(plutil -extract Shared_Net_Address raw -o - "$prefs" 2>/dev/null); then
+    if [[ -e "$prefs" ]] && ! plutil -lint -s "$prefs"; then return 1; fi
+    gateway=192.168.64.1
+  fi
+  [[ "$gateway" =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]] || return 1
+  for octet in "${BASH_REMATCH[@]:1}"; do
+    (( octet <= 255 )) || return 1
+  done
+  printf '%s\n' "$gateway"
+}
+
 run_job() {
-  local repo=$1 name payload started idle_deadline next_status busy=false status=0 jit response
+  local repo=$1 gateway name payload started idle_deadline next_status busy=false status=0 jit response
+  gateway=$(vmnet_gateway) || { log 'invalid vmnet gateway; idling'; return 1; }
   name="$runner_prefix${repo##*/}-$(date +%s)-$$-$RANDOM"
   payload=$(jq -nc --arg name "$name" --argjson labels "$runner_labels" --argjson group "$runner_group_id" \
     '{name:$name, runner_group_id:$group, labels:$labels, work_folder:"_work"}') || return
@@ -423,7 +453,8 @@ run_job() {
   jit=$(printf '%s' "$response" | jq -er '.encoded_jit_config | select(type == "string" and length > 0)' 2>/dev/null) || return
   unset response
   vm=$name
-  PATH="$softnet_dir:$PATH" start_vm "$image" --net-softnet || return
+  # Softnet already blocks private peer addresses but explicitly exempts the gateway.
+  PATH="$softnet_dir:$PATH" start_vm "$image" "--net-softnet-block=$gateway/32" || return
   wait_for_agent || return
   # shellcheck disable=SC2016 # Expanded in the guest.
   printf '%s' "$jit" | "${limit[@]}" 15 tart exec -i "$vm" bash -c 'umask 077; cat > "$HOME/.jit"' || return
@@ -503,6 +534,18 @@ root_protected() {
   [[ "$owner" == 0 && "$mode" =~ ^[0-7]{3,6}$ ]] && (( (8#$mode & 022) == 0 ))
 }
 
+softnet_ready() {
+  local dir=$softnet_dir
+  [[ "$softnet" == /*/softnet && "$dir" != *:* && -f "$softnet" && ! -L "$softnet" &&
+    -u "$softnet" && -x "$softnet" ]] && root_protected "$softnet" || return 1
+  while :; do
+    [[ -d "$dir" && ! -L "$dir" ]] && root_protected "$dir" || return 1
+    [[ "$dir" != / ]] || return 0
+    dir=${dir%/*}
+    dir=${dir:-/}
+  done
+}
+
 poll() {
   local repo offset running index status=0
   pat=$("${limit[@]}" 5 security find-generic-password -s "$service" -a "$account" -w 2>/dev/null) || status=$?
@@ -515,9 +558,7 @@ poll() {
     log "invalid token in keychain item $service/$account; idling"
     return 0
   fi
-  if [[ "$softnet" != /*/softnet || "$softnet_dir" == *:* || ! -f "$softnet" ||
-    -L "$softnet" || ! -u "$softnet" || ! -x "$softnet" || ! -d "$softnet_dir" || -L "$softnet_dir" ]] ||
-    ! root_protected "$softnet_dir" || ! root_protected "$softnet"; then
+  if ! softnet_ready; then
     log "softnet setup required for $softnet; see the one-time verified manual installation; idling"
     return 0
   fi
