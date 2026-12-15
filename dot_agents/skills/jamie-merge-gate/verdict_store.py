@@ -1,9 +1,11 @@
 """The merge-gate verdict table in coord's shared Dolt database, reached through `bd sql`.
 
-Entries are append-only. One entry can exceed a command-line argument, so it is
-stored as chunk rows sharing an entry id; the last chunk marks it complete.
+Records are append-only. One record can exceed a command-line argument, so it is
+stored as chunk rows sharing an entry id. The final chunk completes the record and
+takes the repository's next sequence number, so precedence follows commit order.
 """
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,10 +15,14 @@ import subprocess
 import uuid
 
 REPO = re.compile(r"[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*")
+ENTRY = re.compile(r"[0-9a-f]{32}")
 TABLE = "merge_gate_verdicts"
 # Hex doubles each chunk inside the query, which must stay under Linux's 128 KiB per-argument limit.
 CHUNK_BYTES = 48 * 1024
 BD_TIMEOUT = 30
+SEQ_ATTEMPTS = 8
+# Dolt refuses a commit whose rows collide on (repo, seq) with a concurrent writer's.
+SEQ_CONFLICT = re.compile(r"constraint violation|duplicate entry|deadlock|serializ|try restarting", re.IGNORECASE)
 # The caller's bd settings could point bd at another database; credentials cannot (as coord does).
 KEPT_BD_VARS = {"BEADS_DOLT_PASSWORD", "BEADS_CREDENTIALS_FILE", "BEADS_DOLT_CREDENTIAL_COMMAND"}
 
@@ -37,29 +43,37 @@ def beads_dir():
     """The registry workspace from coord's own config, so both always use the same database."""
     path = Path(os.environ.get("COORD_CONFIG") or Path.home() / ".config/coord/config.toml")
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        content = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         raise StoreError(f"cannot read coord config {path}: {exc}") from exc
-    section = None
-    for line in lines:
-        # No tomllib on macOS's Python 3.9: read the shape config.toml.tmpl renders.
-        header = re.fullmatch(r"\s*\[([^\]]+)\]\s*(?:#.*)?", line)
+    # No tomllib on macOS's Python 3.9: accept only the simple shape config.toml.tmpl renders.
+    if '"""' in content or "'''" in content:
+        raise StoreError(f"coord config {path} has a multiline string; expected the rendered shape")
+    section, found = None, []
+    for line in content.splitlines():
+        header = re.fullmatch(r"\[([A-Za-z0-9_.-]+)\][ \t]*(?:#.*)?", line)
         if header:
-            section = header[1].strip()
-            continue
-        value = re.fullmatch(r"""\s*beads_dir\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*(?:#.*)?""", line)
-        if section == "registry" and value:
-            raw = value[1]
-            directory = json.loads(raw) if raw.startswith('"') else raw[1:-1]
-            if directory.startswith("~/"):
-                directory = str(Path.home() / directory[2:])
-            return directory
-    raise StoreError(f"coord config {path} has no [registry] beads_dir")
+            section = header[1]
+        elif re.match(r"\s*\[", line):
+            raise StoreError(f"coord config {path} has an unexpected table header: {line.strip()}")
+        elif re.match(r"\s*beads_dir\s*=", line):
+            value = re.fullmatch(r'beads_dir = "([^"\\]+)"[ \t]*(?:#.*)?', line)
+            if section != "registry" or not value:
+                raise StoreError(f"coord config {path} has an unexpected beads_dir line: {line.strip()}")
+            found.append(value[1])
+    if len(found) != 1:
+        raise StoreError(f"coord config {path} must set [registry] beads_dir exactly once")
+    directory = found[0]
+    return str(Path.home() / directory[2:]) if directory.startswith("~/") else directory
 
 
 def text(value):
     """A SQL string literal that no content can escape."""
     return f"CONVERT(X'{value.encode('utf-8').hex()}' USING utf8mb4)"
+
+
+def flag(value):
+    return "TRUE" if value else "FALSE"
 
 
 def sql(query):
@@ -131,40 +145,82 @@ def chunks(data):
     return out
 
 
-def record(repo, entry_text):
-    """Appends one entry; returns its id and chunk count."""
+def record(repo, entry_text, legacy=False):
+    """Appends one record; returns its entry id and chunk count, or a count of 0 if a legacy import already exists."""
     repo = repo_name(repo)
-    entry = uuid.uuid4().hex
+    entry, present = uuid.uuid4().hex, set()
+    if legacy:
+        # A replayed import must not become a newer record that outranks later ones.
+        entry = hashlib.sha256(repo.encode() + b"\0" + entry_text.encode("utf-8")).hexdigest()[:32]
+        found = rows(f"SELECT chunk, last FROM {TABLE} WHERE entry = {text(entry)}")
+        if any(flag_value(row, "last") for row in found):
+            return entry, 0
+        # Chunks left by an interrupted import of the same text are identical, so keep them.
+        present = {row.get("chunk") for row in found}
     host = socket.gethostname().split(".")[0]
     parts = chunks(entry_text.encode("utf-8"))
-    for index, part in enumerate(parts):
-        inserted = write(
-            f"INSERT INTO {TABLE} (repo, entry, chunk, last, recorded_host, body) VALUES "
-            f"({text(repo)}, {text(entry)}, {index}, {'TRUE' if index == len(parts) - 1 else 'FALSE'}, "
-            f"{text(host)}, {text(part.decode('utf-8'))})"
-        )
-        if inserted != 1:
-            raise StoreError(f"chunk {index} of entry {entry} inserted {inserted} rows")
+    columns = f"INSERT INTO {TABLE} (repo, entry, chunk, last, seq, legacy, recorded_host, body)"
+    for index, part in enumerate(parts[:-1]):
+        if index in present:
+            continue
+        values = f"{text(repo)}, {text(entry)}, {index}, FALSE, NULL, {flag(legacy)}, {text(host)}, {text(part.decode('utf-8'))}"
+        if write(f"{columns} VALUES ({values})") != 1:
+            raise StoreError(f"chunk {index} of entry {entry} was not inserted")
+    final = (
+        f"{columns} SELECT {text(repo)}, {text(entry)}, {len(parts) - 1}, TRUE, COALESCE(MAX(seq), 0) + 1, "
+        f"{flag(legacy)}, {text(host)}, {text(parts[-1].decode('utf-8'))} FROM {TABLE} WHERE repo = {text(repo)}"
+    )
+    for attempt in range(SEQ_ATTEMPTS):
+        try:
+            inserted = write(final)
+            break
+        except StoreError as exc:
+            if attempt + 1 == SEQ_ATTEMPTS or not SEQ_CONFLICT.search(str(exc)):
+                raise
+    if inserted != 1:
+        raise StoreError(f"the final chunk of entry {entry} was not inserted")
     return entry, len(parts)
 
 
+def flag_value(row, key):
+    value = row.get(key)
+    if value is True or value is False or (type(value) is int and value in (0, 1)):
+        return bool(value)
+    raise StoreError(f"unexpected {key} in verdict row {str(row)[:200]}")
+
+
 def read(repo):
-    """Every complete entry for the repository, in the order each was completed."""
+    """The text of every complete record, highest precedence first: live records by
+    descending sequence, then legacy imports by descending sequence."""
     entries = {}
-    for row in rows(f"SELECT id, entry, chunk, last, body FROM {TABLE} WHERE repo = {text(repo_name(repo))} ORDER BY id"):
-        try:
-            item = (int(row["id"]), int(row["chunk"]), int(row["last"]), str(row["body"]))
-        except (KeyError, TypeError, ValueError) as exc:
-            raise StoreError(f"unexpected verdict row: {str(row)[:200]}") from exc
-        entries.setdefault(str(row["entry"]), []).append(item)
+    for row in rows(
+        f"SELECT id, entry, chunk, last, seq, legacy, body FROM {TABLE} WHERE repo = {text(repo_name(repo))} ORDER BY id"
+    ):
+        entry, chunk, seq, body = row.get("entry"), row.get("chunk"), row.get("seq"), row.get("body")
+        last, legacy = flag_value(row, "last"), flag_value(row, "legacy")
+        if (
+            not isinstance(entry, str) or not ENTRY.fullmatch(entry)
+            or type(chunk) is not int or chunk < 0
+            or not isinstance(body, str)
+            or (seq is not None if not last else type(seq) is not int or seq < 1)
+        ):
+            raise StoreError(f"malformed verdict row: {str(row)[:200]}")
+        parts = entries.setdefault(entry, {})
+        if chunk in parts:
+            raise StoreError(f"duplicate chunk {chunk} for verdict entry {entry}")
+        parts[chunk] = (last, seq, legacy, body)
     complete = []
-    for parts in entries.values():
-        parts.sort(key=lambda part: part[1])
-        lasts = [part[2] for part in parts]
-        # A writer that died mid-entry leaves a gap or no last chunk: skip it.
-        if [part[1] for part in parts] == list(range(len(parts))) and lasts[-1] and not any(lasts[:-1]):
-            complete.append((parts[-1][0], "".join(part[3] for part in parts)))
-    return "".join(body for _, body in sorted(complete))
+    for entry, parts in entries.items():
+        n = len(parts)
+        lasts = [parts[i][0] for i in range(n) if i in parts]
+        # A writer that died mid-record leaves a gap or no final chunk: skip it.
+        if len(lasts) != n or not lasts[-1] or any(lasts[:-1]):
+            continue
+        if len({parts[i][2] for i in range(n)}) != 1:
+            raise StoreError(f"verdict entry {entry} mixes legacy and live chunks")
+        _, seq, legacy, _ = parts[n - 1]
+        complete.append((not legacy, seq, "".join(parts[i][3] for i in range(n))))
+    return [body for _, _, body in sorted(complete, key=lambda item: item[:2], reverse=True)]
 
 
 def init():
@@ -176,11 +232,18 @@ def init():
         "entry CHAR(32) NOT NULL, "
         "chunk INT NOT NULL, "
         "last BOOLEAN NOT NULL, "
+        "seq BIGINT NULL, "
+        "legacy BOOLEAN NOT NULL, "
         "recorded_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), "
         "recorded_host VARCHAR(255) NOT NULL, "
         "body LONGTEXT NOT NULL, "
         "UNIQUE KEY entry_chunk (entry, chunk), "
-        "KEY repo_id (repo, id))"
+        "UNIQUE KEY repo_seq (repo, seq), "
+        "KEY repo_id (repo, id), "
+        "CHECK (last IN (0, 1)), "
+        "CHECK (legacy IN (0, 1)), "
+        "CHECK (chunk >= 0), "
+        "CHECK ((last = 1 AND seq >= 1) OR (last = 0 AND seq IS NULL)))"
     )
     existing = {
         str(row.get("TRIGGER_NAME")) for row in rows(

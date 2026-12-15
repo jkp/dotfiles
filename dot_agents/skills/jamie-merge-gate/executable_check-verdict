@@ -8,7 +8,6 @@ import re
 import sys
 
 sys.dont_write_bytecode = True  # keep __pycache__ out of the installed skill
-import verdict_store  # noqa: E402
 
 
 HEADINGS = re.compile(r"^ {0,3}#{1,6}(?:[ \t]+|$)(.*)$", re.MULTILINE)
@@ -175,6 +174,8 @@ def verdict_issues(raw_lines, rule_ids, head):
 
 
 def main():
+    import verdict_store
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True)
     parser.add_argument("--pr", type=int, required=True)
@@ -195,7 +196,7 @@ def main():
         print(f"Cannot read merge-gate rules: {exc}")
         return 2
     try:
-        log = verdict_store.read(args.repo)
+        records = verdict_store.read(args.repo)
     except verdict_store.StoreError as exc:
         print(f"Cannot read the shared verdict store: {exc}")
         return 2
@@ -208,7 +209,12 @@ def main():
         print(f"No rule headings found in {args.rules}")
         return 2
     target = f"{args.repo}#{args.pr} at {args.head}"
-    section = latest_section("\n".join(markdown_text(log)), args.repo, args.pr, args.head)
+    # Each record is judged alone, newest first, so records never combine or leak fences.
+    section = next(
+        (found for record in records
+         if (found := latest_section("\n".join(markdown_text(record)), args.repo, args.pr, args.head))),
+        None,
+    )
     if section is None:
         print(f"No verdict section for {target}")
         return 1
@@ -225,4 +231,9 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        status = main()
+    except Exception as exc:  # never fail open, and never fail without a line coord can relay
+        print(f"check-verdict failed: {type(exc).__name__}: {' '.join(str(exc).split())}"[:1000])
+        status = 2
+    raise SystemExit(status)

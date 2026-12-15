@@ -11,6 +11,10 @@ import verdict_store  # noqa: E402
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True, help="owner/name")
+    parser.add_argument(
+        "--legacy", action="store_true",
+        help="import a historical log: replays are no-ops and recorded verdicts always outrank it",
+    )
     args = parser.parse_args()
     try:
         entry = sys.stdin.buffer.read().decode("utf-8")
@@ -23,10 +27,13 @@ def main():
     if not entry.endswith("\n"):
         entry += "\n"  # so the next entry's heading starts its own line
     try:
-        entry_id, count = verdict_store.record(args.repo, entry)
+        entry_id, count = verdict_store.record(args.repo, entry, legacy=args.legacy)
     except verdict_store.StoreError as exc:
         print(f"Verdict not recorded (any partial entry is ignored): {exc}")
         return 2
+    if not count:
+        print(f"Legacy log already imported as entry {entry_id} for {args.repo.lower()}; nothing written")
+        return 0
     print(f"Recorded verdict entry {entry_id} for {args.repo.lower()} in {count} chunk(s)")
     return 0
 

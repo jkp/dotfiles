@@ -196,14 +196,16 @@ database, by piping it to
 `~/.agents/skills/jamie-merge-gate/record-verdict --repo <owner/name>`.
 Every host then sees the same entries. Sampling counters stay in the
 sampling log. Entries are append-only: to correct a verdict, record a new
-complete entry, which supersedes the old one. `check-verdict` reads the
+complete entry, which supersedes the old one. Each recorded entry is
+judged on its own, newest first; the first that has a section for the PR
+and head decides, so make every entry complete. `check-verdict` reads the
 store and fails closed (exit 2, merge refused) when it cannot reach it, so
 retry once the store is back; never work around it. Start with a
 heading naming one PR, such as `## owner/name#n`, and add
 `- Head: <40-hex SHA>` using the full reviewed head. Older entries can
 instead identify the head as `(head <40-hex SHA>, …)` in the heading.
-Each entry ends at the next heading, including a nested heading. The
-latest recorded entry for the same PR and head supersedes the earlier ones.
+Within an entry, a section ends at the next heading, including a nested
+heading, and the latest section for the same PR and head wins.
 Repeat the full entry when re-gating.
 
 - Give `Tier:` (low, medium, or high), `Worst credible failure:`,
@@ -230,8 +232,11 @@ coord's config is in place on the host running it. Both tools find the
 database through `[registry] beads_dir` in coord's config.
 
 To import a legacy per-host log, run
-`record-verdict --repo <owner/name> < <legacy log>` for each file, naming
-the repository explicitly because file names can't be split reliably. The
-whole file becomes one entry, so its latest entry for each PR and head
-still wins. Importing a file again, or only its newer tail, is harmless.
-Keep the file until the import is verified.
+`record-verdict --repo <owner/name> --legacy < <legacy log>` for each file,
+naming the repository explicitly because file names can't be split
+reliably. The whole file becomes one legacy entry, so its latest section
+for each PR and head still wins within it. Legacy imports never override
+a verdict recorded through `record-verdict`; among legacy imports, the
+later import wins, so a delta of newer lines outranks the full file it
+extends. Replaying an identical file writes nothing. Keep the file until
+the import is verified.
