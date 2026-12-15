@@ -235,14 +235,18 @@ To import a legacy per-host log, run
 `record-verdict --repo <owner/name> --legacy < <legacy log>` for each file,
 naming the repository explicitly because file names can't be split
 reliably. The whole file becomes one legacy entry, so its latest section
-for each PR and head still wins within it. Legacy imports never override
-a verdict recorded through `record-verdict`; among legacy imports, the
-later import wins, so a delta of newer lines outranks the full file it
-extends. Replaying an identical file writes nothing. Keep the file until
-the import is verified.
+for each PR and head still wins within it. The stored text is the file's
+text, plus one trailing newline if it lacked one. Legacy imports never
+override a verdict recorded through `record-verdict`; among legacy imports,
+the later import wins. Always import whole files, never a tail: a tail is
+parsed on its own, so a fence it closes would open instead. For the delta
+pass, re-import with `--legacy` each whole file whose bytes changed since
+the full import; it becomes a newer legacy entry read exactly as the old
+checker read the file. Replaying an unchanged file writes nothing. Keep
+the file until the import is verified.
 
 Before importing more than one legacy file for the same repository,
-including before the delta pass, compare their sections for each exact PR
+including before each delta re-import, compare their sections for each exact PR
 and head. Every PR and head that appears in more than one file with
 different verdicts needs a fresh verdict recorded with `record-verdict`
 (without `--legacy`) before the import, even when you know which is newer:
