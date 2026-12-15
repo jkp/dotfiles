@@ -66,6 +66,13 @@ run "complete entry with inline and bullet rules" 0
 sed "1s/$/ (head $head, re-gate)/; /^- Head:/d" "$WORK/complete" >"$log"
 run "legacy heading with an explicit head" 0
 
+sed "1s/$/ — title (head $head)/" "$WORK/complete" >"$log"
+run "heading and Head field naming the same head" 0
+
+sed "1s/$/ — title (head $other)/" "$WORK/complete" >"$log"
+run "heading and Head field naming different heads" 1
+reports "one PR and one Head"
+
 sed -E '/Never-auto|Rules:|R[4-7]:/d' "$WORK/complete" >"$log"
 run "skipped procedure (#110 shape)" 1
 reports R2 R3 R4 R5 R6 R7 Never-auto

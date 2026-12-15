@@ -55,7 +55,8 @@ def latest_section(log, repo, pr, head):
         lines = body.split("\n")
         heads = field_values([line_content(line) for line in lines], "Head") + HEADING_HEAD.findall(heading[1])
         if any(value.strip().lower() == head.lower() for value in heads):
-            return lines, len(refs) == len(heads) == 1
+            # The heading and the Head field may both name the head; they must agree.
+            return lines, len(refs) == len({value.strip().lower() for value in heads}) == 1
     return None
 
 
