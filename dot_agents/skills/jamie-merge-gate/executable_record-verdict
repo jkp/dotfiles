@@ -28,6 +28,9 @@ def main():
         entry += "\n"  # so the next entry's heading starts its own line
     try:
         entry_id, count = verdict_store.record(args.repo, entry, legacy=args.legacy)
+    except verdict_store.OutcomeUnknown as exc:
+        print(exc)
+        return 3
     except verdict_store.StoreError as exc:
         print(f"Verdict not recorded (any partial entry is ignored): {exc}")
         return 2

@@ -30,8 +30,16 @@ KEPT_BD_VARS = {"BEADS_DOLT_PASSWORD", "BEADS_CREDENTIALS_FILE", "BEADS_DOLT_CRE
 
 class StoreError(Exception):
     def __str__(self):
-        # One bounded line: coord keeps only the start of the checker's stdout.
-        return " ".join(super().__str__().split())[:1000]
+        # One line within 1000 bytes, so it fits coord's 1536-byte stdout cap with the tools' own wording.
+        return " ".join(super().__str__().split()).encode("utf-8")[:1000].decode("utf-8", "ignore")
+
+
+class NotRun(StoreError):
+    """bd never started, so the statement certainly did not run."""
+
+
+class OutcomeUnknown(StoreError):
+    """A final chunk may or may not have committed, and reading it back failed too."""
 
 
 def repo_name(repo):
@@ -42,10 +50,11 @@ def repo_name(repo):
 
 @functools.lru_cache(maxsize=None)
 def beads_dir():
-    """The registry workspace, rendered from the same chezmoi data as coord's config.
+    """The physical .beads directory of the registry workspace, rendered from the same chezmoi
+    data as coord's config.
 
-    Resolved once per process to its physical directory, so one invocation never spans
-    two stores, even if the file changes or a symlink in the path is retargeted mid-write.
+    Resolved once per process, so one invocation never spans two stores, even if the file
+    changes or a symlink in the path, the .beads link included, is retargeted mid-write.
     """
     xdg = os.environ.get("XDG_CONFIG_HOME", "")
     path = (Path(xdg) if os.path.isabs(xdg) else Path.home() / ".config") / "jamie-merge-gate/beads-dir"
@@ -64,11 +73,12 @@ def beads_dir():
         or any(segment in ("", ".", "..") for segment in segments[:-1]) or segments[-1] in (".", "..")
     ):
         raise StoreError(f"tracker file {path} must hold one plain absolute or ~/ path, not {directory!r}")
-    resolved = os.path.realpath(Path.home() / rest if directory.startswith("~/") else directory)
+    workspace = os.path.realpath(Path.home() / rest if directory.startswith("~/") else directory)
+    beads = os.path.realpath(os.path.join(workspace, ".beads"))
     # bd's workspace marker. bd is bound to this .beads through BEADS_DIR, which it treats as exact.
-    if not os.path.isfile(os.path.join(resolved, ".beads", "metadata.json")):
-        raise StoreError(f"tracker file {path} names {resolved}, which has no .beads/metadata.json")
-    return resolved
+    if not os.path.isfile(os.path.join(beads, "metadata.json")):
+        raise StoreError(f"tracker file {path} names {workspace}, which has no .beads/metadata.json")
+    return beads
 
 
 def text(value):
@@ -95,18 +105,18 @@ def sql(query, readonly=False):
     env["BD_DISABLE_METRICS"] = "1"
     env["BD_DISABLE_EVENT_FLUSH"] = "1"
     # Exact selection: unlike -C, an explicit BEADS_DIR never walks up to a parent workspace.
-    env["BEADS_DIR"] = os.path.join(beads_dir(), ".beads")
+    env["BEADS_DIR"] = beads_dir()
     argv = ["bd", "--actor", "jamie-merge-gate", *(["--readonly"] if readonly else []), "--json", "sql", query]
     try:
         done = subprocess.run(
             argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=BD_TIMEOUT,
         )
     except FileNotFoundError as exc:
-        raise StoreError(f"bd is not installed or not on PATH: {exc}") from exc
+        raise NotRun(f"bd is not installed or not on PATH: {exc}") from exc
     except subprocess.TimeoutExpired as exc:
         raise StoreError(f"bd sql timed out after {BD_TIMEOUT}s") from exc
     except OSError as exc:
-        raise StoreError(f"cannot run bd: {exc}") from exc
+        raise NotRun(f"cannot run bd: {exc}") from exc
     try:
         result = json.loads(done.stdout.decode("utf-8"))
     except (UnicodeError, ValueError):
@@ -115,7 +125,8 @@ def sql(query, readonly=False):
         raise StoreError(f"bd sql failed: {result['error']}")
     if done.returncode != 0:
         lines = [line.strip() for line in done.stderr.decode("utf-8", "replace").splitlines() if line.strip()]
-        raise StoreError(lines[0] if lines else f"bd sql exited with status {done.returncode}")
+        # The cause comes last: bd prints warnings (deprecations and the like) first.
+        raise StoreError(" | ".join(lines[-3:]) if lines else f"bd sql exited with status {done.returncode}")
     if result is None:
         raise StoreError("bd sql printed output that is not JSON")
     return result
@@ -161,6 +172,7 @@ def chunks(data):
 def record(repo, entry_text, legacy=False):
     """Appends one record; returns its entry id and chunk count, or a count of 0 if a legacy import already exists."""
     repo = repo_name(repo)
+    beads_dir()  # a bad tracker file is a plain failure, before any write can leave an unknown outcome
     entry, present = uuid.uuid4().hex, {}
     if legacy:
         # A replayed import must not become a newer record that outranks later ones.
@@ -194,9 +206,20 @@ def record(repo, entry_text, legacy=False):
         try:
             inserted = write(final)
             break
+        except NotRun:
+            raise
         except StoreError as exc:
-            if legacy and imported(imported_chunks(entry)):
-                return entry, 0
+            # A failed call may still have committed, so read the entry back before retrying or reporting.
+            try:
+                seen = imported_chunks(entry)
+            except StoreError as lookup:
+                raise OutcomeUnknown(
+                    f"outcome unknown for entry {entry}: check before re-recording; never re-record an older "
+                    f"verdict over a newer one (write: {exc}; read-back: {lookup})"
+                ) from lookup
+            if imported(seen):
+                # Ours, or for a legacy import possibly an identical concurrent one.
+                return entry, 0 if legacy else len(parts)
             if attempt + 1 == SEQ_ATTEMPTS or not SEQ_CONFLICT.search(str(exc)):
                 raise
     if inserted != 1:
