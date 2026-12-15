@@ -16,7 +16,9 @@ mkdir "$WORK/bin"
 jq_bin=$(type -aP jq | awk '$0 !~ /\/mise\/shims\// && !found {print; found=1}')
 [[ -n "$jq_bin" ]] || { echo 'FAIL: jq is required'; exit 1; }
 ln -s "$jq_bin" "$WORK/bin/jq"
-ln -s "$(command -v gtimeout || command -v timeout)" "$WORK/bin/gtimeout"
+timeout_bin=$(command -v gtimeout || command -v timeout)
+# Ubuntu's multicall coreutils requires its original executable name.
+ln -s "$timeout_bin" "$WORK/bin/${timeout_bin##*/}"
 export PATH="$WORK/bin:/usr/bin:/bin"
 printf '#!/bin/sh\nexit 99\n' > "$WORK/bin/softnet"
 chmod +x "$WORK/bin/softnet"
