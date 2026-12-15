@@ -41,6 +41,7 @@ events = {
     'fork PR': {'pull_request': {'head': {'repo': {'fork': True}}}},
 }
 jobs = {
+    'scope': ('ubuntu-latest', ['self-hosted', 'linux', 'x64', 'jkp-personal']),
     'test': ('ubuntu-latest', ['self-hosted', 'linux', 'x64', 'jkp-personal']),
     'test-macos': ('macos-latest', ['self-hosted', 'macOS', 'ARM64', 'jkp-personal']),
 }
@@ -58,5 +59,5 @@ for job, (hosted, labels) in jobs.items():
 
 if failures:
     sys.exit('\n'.join(failures))
-print('PASS: test and test-macos route push, same-repo PR, and fork PR events')
+print('PASS: scope, test and test-macos route push, same-repo PR, and fork PR events')
 PY

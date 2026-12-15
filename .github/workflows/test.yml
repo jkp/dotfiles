@@ -13,10 +13,9 @@ concurrency:
 
 jobs:
   # Decide once whether a PR only touches skills/docs, so no job has to rediscover it.
-  # Runs on GitHub-hosted Linux, not the self-hosted pool: it only reads the diff, so
-  # it needn't wait for (or occupy) a runner, and a PR still gets routed if the pool is down.
+  # Routed like `test`: hosted jobs bill a one-minute minimum each, so only fork PRs use them.
   scope:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","jkp-personal"]') }}
     outputs:
       mac: ${{ steps.classify.outputs.mac }}
     steps:

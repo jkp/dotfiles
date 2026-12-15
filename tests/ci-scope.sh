@@ -71,8 +71,6 @@ def truthy(condition, mac):
 
 scope, test, macos = job('scope'), job('test'), job('test-macos')
 
-if field(scope, 'runs-on') != 'ubuntu-latest':
-    failures.append('scope should run on ubuntu-latest')
 if not re.search(r'^    outputs:\n\s+mac: \$\{\{ steps\.\w+\.outputs\.mac \}\}$', scope, re.MULTILINE):
     failures.append('scope must expose a mac output')
 for name, block in (('test', test), ('test-macos', macos)):
