@@ -7,6 +7,9 @@
 set -uo pipefail
 
 colima status >/dev/null 2>&1 || { echo "Colima is not running; nothing to prune."; exit 0; }
+if [ "${1:-}" = --trim-only ]; then
+    exec colima ssh -- sudo -n fstrim -av
+fi
 status=0
 echo "Before:"; docker system df || status=1
 docker image prune -f --filter until=168h | tail -1 || status=1

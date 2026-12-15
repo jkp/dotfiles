@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Remove old Cargo build output in settled T3 scratch checkouts."""
+"""Remove old Cargo build output in idle T3 and Antigravity scratch checkouts."""
 import argparse
 import os
 from pathlib import Path
@@ -68,6 +68,41 @@ def unused(root):
                    for field in opened.replace(b'\0\n', b'\0').split(b'\0'))
 
 
+def provider_idle(db):
+    return db.execute("""
+        SELECT 1 FROM orchestration_v2_projection_runs
+        WHERE provider = 'antigravity'
+          AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+        LIMIT 1
+    """).fetchone() is None
+
+
+def cargo_target(target, cutoff, copied=False):
+    project = target.parent
+    marker = target / 'CACHEDIR.TAG'
+    if (target != target.resolve() or marker.is_symlink()
+            or not (project / 'Cargo.toml').is_file() or not marker.is_file()
+            or target.stat().st_mtime >= cutoff):
+        return False
+    with marker.open('rb') as tag:
+        if tag.readline(64).strip() != b'Signature: 8a477f597d28d172789f06886806bc55':
+            return False
+    if copied and not (project / '.git').exists():
+        ignore = project / '.gitignore'
+        if not ignore.is_file() or ignore.is_symlink():
+            return False
+        if not {'target', '/target', 'target/', '/target/'}.intersection(ignore.read_text().splitlines()):
+            return False
+    else:
+        git = ['git', '-C', str(project)]
+        if subprocess.run([*git, 'check-ignore', '-q', '--', 'target/'],
+                          capture_output=True, timeout=10).returncode:
+            return False
+        if subprocess.check_output([*git, 'ls-files', '--', 'target/'], timeout=10):
+            return False
+    return old_tree(target, cutoff)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--execute', action='store_true', help='remove eligible targets')
@@ -81,35 +116,26 @@ def main():
     db_path = (t3 / 'userdata/statev2.sqlite').as_uri()
     removed = 0
     with sqlite3.connect(f'{db_path}?mode=ro', uri=True, timeout=5) as db:
+        candidates = []
         for scratch in sorted(settled_scratch(db, root)):
-            if scratch.is_symlink() or not scratch.is_dir():
+            if not scratch.is_symlink() and scratch.is_dir():
+                candidates.extend((scratch, target, False) for target in
+                                  [scratch / 'target', *scratch.glob('*/target')])
+        if provider_idle(db):
+            provider = t3 / 'userdata/providers/antigravity'
+            candidates.extend((target.parent, target, True) for target in
+                              provider.glob('*/antigravity-acp/brain/*/scratch/*/target'))
+        for scratch, target, copied in candidates:
+            if not cargo_target(target, cutoff, copied) or not unused(scratch):
                 continue
-            for target in [scratch / 'target', *scratch.glob('*/target')]:
-                project = target.parent
-                marker = target / 'CACHEDIR.TAG'
-                if (project.is_symlink() or target.is_symlink() or marker.is_symlink()
-                        or not (project / 'Cargo.toml').is_file() or not marker.is_file()
-                        or target.stat().st_mtime >= cutoff):
-                    continue
-                with marker.open('rb') as tag:
-                    if tag.readline(64).strip() != b'Signature: 8a477f597d28d172789f06886806bc55':
-                        continue
-                git = ['git', '-C', str(project)]
-                if subprocess.run([*git, 'check-ignore', '-q', '--', 'target/'],
-                                  capture_output=True, timeout=10).returncode:
-                    continue
-                if subprocess.check_output([*git, 'ls-files', '--', 'target/'], timeout=10):
-                    continue
-                if not old_tree(target, cutoff) or not unused(scratch):
-                    continue
-                if scratch not in settled_scratch(db, root):
-                    continue
-                if args.execute:
-                    shutil.rmtree(target)
-                    removed += 1
-                    print(f'Removed {target}', flush=True)
-                else:
-                    print(f'Would remove {target}', flush=True)
+            if not (provider_idle(db) if copied else scratch in settled_scratch(db, root)):
+                continue
+            if args.execute:
+                shutil.rmtree(target)
+                removed += 1
+                print(f'Removed {target}', flush=True)
+            else:
+                print(f'Would remove {target}', flush=True)
     after = shutil.disk_usage(root).free
     print(f'{removed} Cargo targets removed. Free space {before / 2**30:.1f} → {after / 2**30:.1f} GiB.')
 

@@ -63,6 +63,11 @@ run = "{{ .chezmoi.homeDir }}/.local/bin/docker-prune"
 cron = "0 0 5 * * Sun"
 {{ $onFail }}
 
+[daemons.colima-trim]
+run = "{{ .chezmoi.homeDir }}/.local/bin/docker-prune --trim-only"
+cron = "0 20 */4 * * *"
+{{ $onFail }}
+
 # Logs each container start's image, to learn which tagged images are used
 # (`docker-image-use report`). Temporary: remove once we have the data.
 [daemons.docker-image-use]
