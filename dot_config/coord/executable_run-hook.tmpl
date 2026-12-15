@@ -20,7 +20,8 @@ deny() {
     exit 0
 }
 
-# check <merge|config <file>|decision>, on stdin: exit 0 yes, anything else no or unknown.
+# check <merge|config <file>|decision>, on stdin: exit 0 yes, 3 no, anything else unknown. Only 3 means no: a
+# python3 that can't run (a mise shim in an untrusted directory exits 1) must never read as "not a merge".
 #   merge: a T3 pull_request_merge call, read from the tool name as coord reads it, through the tool_call proxy.
 #   config: the file holds the merge gate coord would load, a non-empty [hook] merge_check.
 #   decision: a JSON object, the form of a decision coord prints.
@@ -64,16 +65,18 @@ def config(path):
     gate = tomllib.loads(text).get("hook", {}).get("merge_check")
     return isinstance(gate, list) and bool(gate) and all(isinstance(a, str) for a in gate) and gate[0] != ""
 
+mode = sys.argv[1]
 try:
-    if sys.argv[1] == "merge":
+    if mode == "merge":
         answer = merge(json.load(sys.stdin))
-    elif sys.argv[1] == "config":
+    elif mode == "config":
         answer = config(sys.argv[2])
     else:
         answer = isinstance(json.load(sys.stdin), dict)
 except Exception:
-    sys.exit(2)
-sys.exit(0 if answer else 1)
+    # A payload or output that will not parse is unknown; a config coord can not use has no gate.
+    sys.exit(3 if mode == "config" else 2)
+sys.exit(0 if answer else 3)
 ' "$@"
 }
 
@@ -82,7 +85,7 @@ if [ "$event" = PreToolUse ]; then
     case $payload in
     *pull_request_merge*)
         printf '%s' "$payload" | check merge
-        [ $? -eq 1 ] || merge=1
+        [ $? -eq 3 ] || merge=1
         ;;
     esac
 fi
@@ -100,8 +103,13 @@ fi
 
 [ -x "$pinned" ] || deny "coord {{ $pin }} is not installed on this host, so the merge gate cannot run: run mise install, then retry the merge."
 # coord passes every merge when the config it loads (COORD_CONFIG, else ~/.config/coord/config.toml) has no gate.
-check config "${COORD_CONFIG-$HOME/.config/coord/config.toml}" </dev/null \
-    || deny "coord's config (COORD_CONFIG, else ~/.config/coord/config.toml) has no merge gate (merge_check), so the merge gate cannot run: run chezmoi apply, then retry the merge."
+check config "${COORD_CONFIG-$HOME/.config/coord/config.toml}" </dev/null
+rc=$?
+case $rc in
+0) ;;
+3) deny "coord's config (COORD_CONFIG, else ~/.config/coord/config.toml) has no merge gate (merge_check), so the merge gate cannot run: run chezmoi apply, then retry the merge." ;;
+*) deny "python3 could not run (exit $rc) to check this merge, so the merge gate cannot run: make python3 work in this directory (a mise shim needs a trusted mise config), then retry the merge." ;;
+esac
 out=$(printf '%s\n' "$payload" | "$pinned" hook "$event")
 status=$?
 [ "$status" -eq 0 ] || deny "coord {{ $pin }} failed on this merge (exit $status), so the merge gate cannot run: reinstall it (mise install --force github:jkp/coord), then retry the merge."
