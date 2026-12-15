@@ -1,0 +1,17 @@
+{{- if and (eq .chezmoi.os "linux") (hasKey .t3Placement .chezmoi.hostname) -}}
+{{- $checkout := index .t3Placement .chezmoi.hostname -}}
+#!/bin/bash
+# Starts t3-placement-mcp under user systemd, and restarts it when its unit changes:
+# unit hash {{ include "dot_config/systemd/user/t3-placement-mcp.service.tmpl" | sha256sum }}.
+# Linger keeps it running after logout. Updating the checkout is a separate git pull.
+set -euo pipefail
+checkout="$HOME/{{ $checkout }}"
+if [ ! -f "$checkout/src/http-server.mjs" ]; then
+  echo "t3-placement: no checkout at $checkout; clone jkp/t3-placement-mcp there, then apply again" >&2
+  exit 1
+fi
+(cd "$checkout" && mise trust -q && mise install -q && mise x -- npm ci --silent)
+systemctl --user daemon-reload
+systemctl --user enable t3-placement-mcp.service
+systemctl --user restart t3-placement-mcp.service
+{{ end -}}

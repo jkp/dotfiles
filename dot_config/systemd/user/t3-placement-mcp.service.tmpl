@@ -1,0 +1,14 @@
+# From the dotfiles (.chezmoidata.yaml t3Placement). Loopback only: this host's T3
+# reaches it at http://127.0.0.1:9449/mcp.
+[Unit]
+Description=T3 placement MCP (loopback Streamable HTTP)
+
+[Service]
+Type=simple
+WorkingDirectory=%h/{{ index .t3Placement .chezmoi.hostname }}
+ExecStart=%h/.local/bin/mise x -- node src/http-server.mjs
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
