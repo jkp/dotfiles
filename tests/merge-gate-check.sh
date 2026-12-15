@@ -27,7 +27,10 @@ run() {
     if [[ "$want" != 2 ]]; then
         [[ ! -s "$WORK/err" ]] || fail "$label: unexpected stderr: $(cat "$WORK/err")"
     fi
-    echo "PASS: $label"
+    case "$want" in
+        1) refusal_case="$label" ;;
+        *) echo "PASS: $label" ;;
+    esac
 }
 
 reports() {
@@ -36,6 +39,7 @@ reports() {
         grep -iEq "$item" "$WORK/out" || fail "expected a diagnostic for $item: $(cat "$WORK/out")"
     done
     [[ "$(wc -l <"$WORK/out")" -eq "$#" ]] || fail "expected $# diagnostics: $(cat "$WORK/out")"
+    echo "PASS: $refusal_case"
 }
 
 cat >"$WORK/complete" <<EOF
@@ -64,6 +68,10 @@ reports R2 R3 R4 R5 R6 R7 Never-auto
 
 sed -E '/R[4-7]:/d; s/Rules:.*/Rules: R2–R7 PASS/' "$WORK/complete" >"$log"
 run "range without per-rule answers (#100 shape)" 1
+reports R2 R3 R4 R5 R6 R7
+
+sed -E '/R[4-7]:/d; s/Rules:.*/Rules: R2 – R7 PASS (the whole range reportedly passes)/' "$WORK/complete" >"$log"
+run "spaced range cannot count as the final rule" 1
 reports R2 R3 R4 R5 R6 R7
 
 sed -E 's/R4: n\/a .*/R4: n\/a — no auth/' "$WORK/complete" >"$log"
