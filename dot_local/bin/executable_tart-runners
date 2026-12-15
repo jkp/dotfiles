@@ -427,7 +427,7 @@ has_demand() {
 }
 
 run_job() {
-  local repo=$1 name payload started idle_deadline next_status busy=false status=0 jit response
+  local repo=$1 name payload started idle_deadline next_status busy=false status=0 jit response attempt output
   name="$runner_prefix${repo##*/}-$(date +%s)-$$-$RANDOM"
   payload=$(jq -nc --arg name "$name" --argjson labels "$runner_labels" --argjson group "$runner_group_id" \
     '{name:$name, runner_group_id:$group, labels:$labels, work_folder:"_work"}') || return
@@ -441,8 +441,17 @@ run_job() {
   # Softnet chooses the gateway at boot. @host follows that address.
   PATH="$softnet_dir:$PATH" start_vm "$image" --net-softnet-block=@host,224.0.0.0/4 || return
   wait_for_agent || return
-  # shellcheck disable=SC2016 # Expanded in the guest.
-  printf '%s' "$jit" | "${limit[@]}" 15 tart exec -i "$vm" bash -c 'umask 077; cat > "$HOME/.jit"' || return
+  # A freshly booted guest can drop an exec, and the write is idempotent, so retry once and log why each failed.
+  for attempt in 1 2; do
+    status=0
+    # shellcheck disable=SC2016 # Expanded in the guest.
+    output=$(printf '%s' "$jit" | "${limit[@]}" 15 tart exec -i "$vm" bash -c 'umask 077; cat > "$HOME/.jit"' 2>&1) ||
+      status=$?
+    [[ "$status" != 0 ]] || break
+    log "$vm JIT handoff attempt $attempt failed with status $status: ${output:-no output}"
+    (( attempt == 2 )) && return 1
+    pause 2
+  done
   unset jit
   # shellcheck disable=SC2016 # Expanded in the guest.
   "${limit[@]}" "$((hard_timeout + 15))" tart exec "$vm" bash -lc \
