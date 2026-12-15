@@ -3,7 +3,11 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$HERE/dot_local/bin/executable_tart-runners"
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+trap 'rm -rf "$WORK" "${SOFTNET_WORK:-}"' EXIT
+# A trusted executable's ancestors must be protected, including above the fixture.
+SOFTNET_WORK="$(mktemp -d "$HOME/.tart-runners-test.XXXXXXXX")"
+SOFTNET_WORK="$(cd "$SOFTNET_WORK" && pwd -P)"
+export SOFTNET_WORK
 
 export TEST_PAT="keychain-canary-$RANDOM" TEST_JIT="jit-canary-$RANDOM"
 export TART_RUNNERS_REPOS='fixtures/quiet fixtures/wants-runner'
@@ -41,17 +45,41 @@ case "$tool" in
   date) [[ "$*" == '+%s' ]]; cat "$STATE/time" ;;
   stat)
     target=${!#}
-    case "$target" in
-      "$TART_RUNNERS_SOFTNET"|"${TART_RUNNERS_SOFTNET%/*}") ;;
-      *) exit 99 ;;
-    esac
+    [[ "$target" == / || "$TART_RUNNERS_SOFTNET" == "$target" || "$TART_RUNNERS_SOFTNET" == "$target/"* ]] || exit 99
     metadata=$(/usr/bin/stat "$@")
     owner=0
     if [[ ( "$MODE" == softnet-user && "$target" == "$TART_RUNNERS_SOFTNET" ) ||
-      ( "$MODE" == softnet-dir-user && "$target" == "${TART_RUNNERS_SOFTNET%/*}" ) ]]; then owner=501; fi
+      ( "$MODE" == softnet-dir-user && "$target" == "${TART_RUNNERS_SOFTNET%/*}" ) ||
+      ( "$MODE" == softnet-parent-user && "$target" == "${TART_RUNNERS_SOFTNET%/libexec/softnet}" ) ]]; then owner=501; fi
     # Mock the UID only. stat, -u and -L see actual metadata on the fixtures.
     printf '%s%s\n' "$owner" "${metadata#"${metadata%% *}"}"
     ;;
+  plutil)
+    case "$*" in
+      "-extract Shared_Net_Address raw -o - $TART_RUNNERS_VMNET_PLIST")
+        sed -n 's/.*<string>\([^<]*\)<\/string>.*/\1/p' "$TART_RUNNERS_VMNET_PLIST" ;;
+      "-lint -s $TART_RUNNERS_VMNET_PLIST") test -s "$TART_RUNNERS_VMNET_PLIST" ;;
+      *) exit 99 ;;
+    esac ;;
+  route)
+    [[ "$HOME" == "$STATE/guest" && "$*" == '-n get default' ]] || exit 99
+    printf '   route to: default\n  interface: en4\n' ;;
+  networksetup)
+    [[ "$HOME" == "$STATE/guest" ]] || exit 99
+    case "$1" in
+      -listnetworkserviceorder)
+        printf '(1) Other Network\n(Hardware Port: Other Network, Device: en0)\n\n(2) Fixture Primary\n(Hardware Port: Ethernet, Device: en4)\n' ;;
+      -setdnsservers)
+        [[ "$2" == 'Fixture Primary' && $# == 4 && "$3" != "$4" && "$MODE" != dns-fail ]] || exit 1
+        printf '%s\n' "$3" "$4" | awk -F '.' '
+          NF != 4 || $1 < 1 || $1 >= 224 || $1 == 10 || $1 == 127 ||
+          ($1 == 169 && $2 == 254) || ($1 == 172 && $2 >= 16 && $2 <= 31) ||
+          ($1 == 192 && $2 == 168) || ($1 == 100 && $2 >= 64 && $2 <= 127) {exit 1}
+          {for (i=1; i<=NF; i++) if ($i !~ /^[0-9]+$/ || $i > 255) exit 1}
+        '
+        ;;
+      *) exit 99 ;;
+    esac ;;
   security)
     case "$MODE" in
       missing-key) exit 44 ;;
@@ -199,8 +227,9 @@ case "$tool" in
       GET:*/actions/runs\?*)
         body='{"workflow_runs":[]}'
         if [[ "$MODE" == rate-* && ! -f "$STATE/rate-until" ]]; then
-          if [[ "$MODE" == rate-secondary ]]; then
+          if [[ "$MODE" == rate-secondary || "$MODE" == rate-no-retry ]]; then
             code=403
+            if [[ "$MODE" == rate-no-retry ]]; then code=429; fi
             echo "$((now + 60))" > "$STATE/rate-until"
           elif [[ "$MODE" == rate-retry ]]; then
             echo "$((now + 95))" > "$STATE/rate-until"
@@ -286,7 +315,7 @@ case "$tool" in
     ;;
   sudo)
     [[ "$1" != -n ]] || shift
-    case "$1" in softwareupdate|install|launchctl) exec "$@" ;; *) exit 95 ;; esac
+    case "$1" in softwareupdate|install|launchctl|networksetup) exec "$@" ;; *) exit 95 ;; esac
     ;;
   softwareupdate)
     case "$1" in
@@ -324,11 +353,11 @@ case "$tool" in
 esac
 STUB
 chmod +x "$WORK/bin/tool"
-for cmd in date stat security sleep tart curl shasum ssh sudo softwareupdate xcode-select brew install tar launchctl; do
+for cmd in date stat plutil route networksetup security sleep tart curl shasum ssh sudo softwareupdate xcode-select brew install tar launchctl; do
   ln -s tool "$WORK/bin/$cmd"
 done
 
-export MODE STATE HOME TMPDIR TART_RUNNERS_SOFTNET
+export MODE STATE HOME TMPDIR TART_RUNNERS_SOFTNET TART_RUNNERS_VMNET_PLIST
 fail() { printf 'FAIL (%s): %s\n' "$MODE" "$*" >&2; cat "$STATE/out" "$STATE/calls" >&2; exit 1; }
 scenario() {
   MODE=$1 STATE="$WORK/$1"
@@ -336,8 +365,10 @@ scenario() {
   TMPDIR="$STATE/tmp"
   mkdir -p "$STATE/vms" "$STATE/guest" "$HOME" "$TMPDIR"
   printf '1000000\n' > "$STATE/time"
-  TART_RUNNERS_SOFTNET="$STATE/libexec/softnet"
-  mkdir -m 0755 "$STATE/libexec"
+  TART_RUNNERS_VMNET_PLIST="$STATE/vmnet.plist"
+  local parent="$SOFTNET_WORK/$MODE/parent"
+  TART_RUNNERS_SOFTNET="$parent/libexec/softnet"
+  mkdir -p "$parent/libexec"
   case "$MODE" in
     softnet-missing) ;;
     softnet-symlink)
@@ -349,8 +380,12 @@ scenario() {
       chmod 4755 "$TART_RUNNERS_SOFTNET"
       case "$MODE" in
         softnet-nosuid) chmod 0755 "$TART_RUNNERS_SOFTNET" ;;
-        softnet-dir-group-write) chmod 0775 "$STATE/libexec" ;;
-        softnet-dir-other-write) chmod 0757 "$STATE/libexec" ;;
+        softnet-dir-group-write) chmod 0775 "$parent/libexec" ;;
+        softnet-dir-other-write) chmod 0757 "$parent/libexec" ;;
+        softnet-parent-write) chmod 0775 "$parent" ;;
+        softnet-parent-link)
+          mv "$parent" "$parent-real"
+          ln -s "$parent-real" "$parent" ;;
       esac ;;
   esac
   : > "$STATE/calls"
@@ -400,7 +435,8 @@ no_clone
 grep -q 'run tart-runners build-image' "$STATE/out" || fail "missing image was not reported"
 
 for denied in softnet-missing softnet-nosuid softnet-symlink softnet-user softnet-dir-user \
-  softnet-dir-group-write softnet-dir-other-write locked-key stuck-key; do
+  softnet-dir-group-write softnet-dir-other-write softnet-parent-write softnet-parent-link \
+  softnet-parent-user locked-key stuck-key; do
   scenario "$denied"
   base
   run supervise || fail "preflight failure crashed the daemon"
@@ -433,7 +469,7 @@ done
 ! grep -Eq '^DELETE .*/(42|43)$' "$STATE/api" || fail "startup sweep deleted a live or unrelated registration"
 no_clone
 
-for mode in rate-retry rate-reset rate-secondary; do
+for mode in rate-retry rate-reset rate-secondary rate-no-retry; do
   scenario "$mode"
   base
   TART_RUNNERS_ITERATIONS=2 run supervise || fail "rate limit stalled the supervisor"
@@ -442,6 +478,41 @@ for mode in rate-retry rate-reset rate-secondary; do
   [[ "$(grep -c '/actions/runs?status=queued' "$STATE/api")" -gt 1 ]] || fail "did not resume demand checks"
   no_clone
 done
+
+assert_gateway_block() {
+  local expected=$1 actual
+  actual=$(awk '/^tart run / {for (i=3; i<NF; i++) if ($i ~ /^--net-softnet-block=/) print $i}' "$STATE/calls")
+  [[ "$actual" == "--net-softnet-block=$expected/32" ]] || fail "job boot did not block the expected vmnet gateway"
+  ! called '^tart run .*--net-softnet-(allow|expose)' || fail "job VM bypassed Softnet isolation"
+}
+
+for source in gateway-plist gateway-override; do
+  scenario "$source"
+  base
+  cat > "$TART_RUNNERS_VMNET_PLIST" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>Shared_Net_Address</key>
+    <string>172.19.73.1</string>
+</dict>
+</plist>
+PLIST
+  if [[ "$source" == gateway-plist ]]; then
+    run supervise || fail "failed to supervise with the vmnet plist gateway"
+    assert_gateway_block 172.19.73.1
+  else
+    TART_RUNNERS_VMNET_GATEWAY=10.9.8.7 run supervise || fail "failed to supervise with an overridden gateway"
+    assert_gateway_block 10.9.8.7
+  fi
+  check_cleanup
+done
+
+scenario gateway-invalid
+base
+TART_RUNNERS_VMNET_GATEWAY=192.168.64.999 run supervise || fail "invalid gateway crashed the daemon"
+no_clone
+! called '^curl .* -X POST ' || fail "registered a runner without a valid gateway block"
 
 scenario rotate
 base
@@ -510,8 +581,6 @@ for result in success failed idle hard signal; do
     *) run supervise || fail "supervisor failed" ;;
   esac
   check_cleanup
-  called '^tart run .*--net-softnet( |$)' || fail "job VM did not use Softnet"
-  ! called '^tart run .*--net-softnet-(allow|expose)' || fail "job VM bypassed Softnet isolation"
   [[ "$(cat "$STATE/boot-softnet-path")" == "$TART_RUNNERS_SOFTNET" ]] ||
     fail "Tart did not resolve the verified Softnet executable first"
   [[ ! -f "$STATE/jit-on-disk" ]] || fail "JIT config was written to a host file"
@@ -537,6 +606,11 @@ no_clone
 
 scenario built
 run build-image || fail "image build failed"
+awk '
+  /^networksetup -setdnsservers Fixture Primary / {dns=NR}
+  /^tart exec .*sudo -n \/sbin\/shutdown -h now$/ {shutdown=NR}
+  END {exit !(dns && shutdown && dns<shutdown)}
+' "$STATE/calls" || fail "build did not configure public DNS on the guest primary service before shutdown"
 ! called '^tart run .*--net-softnet' || fail "image builder did not keep SSH-compatible networking"
 [[ ! -f "$STATE/unpinned-installer" ]] || fail "Homebrew installer was not fetched from an immutable commit"
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" ]] || fail "build was not renamed into place"
@@ -564,7 +638,7 @@ if run build-image --force; then fail "failed image publication returned success
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" && -f "$STATE/vms/$TART_RUNNERS_IMAGE/old" ]] ||
   fail "failed publication did not restore the previous image"
 
-for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail extract-fail guest-agent-missing sshd-fail bootout-fail build-signal; do
+for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns-fail extract-fail guest-agent-missing sshd-fail bootout-fail build-signal; do
   scenario "$error"
   case "$error" in
     build-signal) terminate_at clt-started build-image ;;
