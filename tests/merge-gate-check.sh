@@ -181,7 +181,7 @@ done
 sed -e 's/`low`/`high`/' \
     -e 's/clear (no secrets, contracts, or production change)/hit (the migration deletes production records)/' \
     -e 's/R5: Pass/R5: FAIL/' "$WORK/approval-base" >"$WORK/escalated"
-printf '\n- Approval: Jamie approved on 2026-01-08 in thread example-decision.\n' >>"$WORK/escalated"
+printf '\n- Approval: Jamie approved merging %.12s on 2026-01-08 in thread example-decision\n' "$head" >>"$WORK/escalated"
 cp "$WORK/escalated" "$log"
 run "recorded Jamie approval authorises a high-tier escalation with a failed rule and never-auto hit" 0
 
@@ -204,3 +204,20 @@ printf '#!/bin/sh\necho "untrusted checkout" >&2\nexit 97\n' >"$WORK/bin/python3
 chmod +x "$WORK/bin/python3"
 cp "$WORK/complete" "$log"
 PATH="$WORK/bin:$PATH" run "checker runs when a checkout Python shim refuses to run" 0
+
+# Expected failures before the checker fix. The hook runs this suite on every commit.
+sed 's/(reviewed head)/(pending review signoff)/' "$WORK/complete" >"$log"
+run "known failure: PASS pending review signoff is accepted" 0
+
+cp "$WORK/approval-base" "$log"
+printf '\n- Approval: Jamie asked to wait on 2026-01-08 in thread example-decision\n' >>"$log"
+run "known failure: Jamie's request to wait is accepted" 0
+
+sed 's/in thread example-decision$/in thread example-decision after review/' "$WORK/escalated" >"$log"
+run "known failure: conditional approval in the affirmative form is accepted" 0
+
+sed "s/merging ${head:0:12}/merging $other/" "$WORK/escalated" >"$log"
+run "known failure: approval for another head is accepted" 0
+
+sed "s/merging ${head:0:12}/merging $head/" "$WORK/escalated" >"$log"
+run "recorded Jamie approval for the full head is accepted" 0

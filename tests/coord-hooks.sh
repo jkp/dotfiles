@@ -657,9 +657,16 @@ done
 cfg_tmpl="$HERE/dot_config/coord/config.toml.tmpl"
 version_bin="$WORK/version-bin"
 mkdir -p "$version_bin"
+config_fixture="$(python3 - "$DEST" <<'PY'
+import json, sys
+print(json.dumps({
+    "chezmoi": {"hostname": "testhost", "homeDir": sys.argv[1]},
+    "coord": {"hosts": {"testhost": "~/coord-beads"}},
+}))
+PY
+)"
 render_config() (
-    local fixture='{"chezmoi":{"hostname":"testhost","homeDir":"/home/example"},"coord":{"hosts":{"testhost":"~/coord-beads"}}}'
-    PATH="$version_bin" cz --override-data "${2:-$fixture}" \
+    HOME="$DEST" PATH="$version_bin" cz --override-data "${2:-$config_fixture}" \
         execute-template <"$cfg_tmpl" >"$WORK/coord-$1.toml"
 )
 
@@ -684,7 +691,7 @@ for case in ('missing', 'failed', 'malformed', 'old', 'prerelease', 'supported',
     d = tomllib.loads((w / f'coord-{case}.toml').read_text())
     want = {'registry': {'beads_dir': '~/coord-beads'}}
     if case in ('supported', 'newer'):
-        want['hook'] = {'merge_check': ['/home/example/.agents/skills/jamie-merge-gate/check-verdict']}
+        want['hook'] = {'merge_check': [str(w / 'home/.agents/skills/jamie-merge-gate/check-verdict')]}
     assert d == want, (case, d)
 PY
 
@@ -698,6 +705,21 @@ for host, beads in (('tkol', '~/Work/personal/coord-beads'), ('orchestra', '~/De
     d = tomllib.loads((w / f'coord-{host}.toml').read_text())
     assert d == {'registry': {'beads_dir': beads}}, (host, d)
 PY
+
+# The hook uses the executable shim even when PATH has a newer coord.
+shim="$DEST/.local/share/mise/shims/coord"
+mkdir -p "$(dirname "$shim")"
+cat >"$shim" <<'SH'
+#!/bin/sh
+[ "$1" = --version ] || exit 2
+printf '%s\n' 'coord 0.3.4'
+SH
+chmod +x "$shim"
+COORD_VERSION_TEXT='coord 0.3.5' render_config old-shim-new-path
+# Expected failure before the config probe fix.
+grep -q '^merge_check' "$WORK/coord-old-shim-new-path.toml" \
+    || fail "expected the current probe bug to enable merge_check for the old shim"
+echo "PASS: known failure: a newer coord on PATH enables merge_check for an old shim"
 
 # --- Codex trust, as Codex itself sees the rendered files (needs codex + node) ----
 if command -v codex >/dev/null && command -v node >/dev/null; then
