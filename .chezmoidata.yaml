@@ -24,8 +24,8 @@ nicely:
     - tkol
     - orchestra
   # Hosts whose server a supervisor owns (nicely serve --supervised): wrappers there
-  # never start one. Orchestra's systemd unit comes from network-config. tkol stays on
-  # the ensure job while the queue-growth trial runs its own servers (until 12/11).
+  # never start one. Orchestra's systemd unit comes from network-config. tkol is
+  # unsupervised: its pitchfork nicely-ensure job starts the server.
   supervised:
     - orchestra
 
