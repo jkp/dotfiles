@@ -231,8 +231,9 @@ updates and deletes. It is idempotent; run it once per deployment (step 2
 below). All three tools find the database through
 `~/.config/jamie-merge-gate/beads-dir` (under `$XDG_CONFIG_HOME` when set),
 which chezmoi renders on coord hosts from the same data as coord's
-`[registry] beads_dir`. It holds one absolute or `~/` path to a directory
-that itself contains `.beads`, and each invocation reads it once. Without
+`[registry] beads_dir`. It holds one absolute or `~/` path to a workspace
+that itself contains `.beads/metadata.json`, and each invocation reads it
+once and binds bd to exactly that workspace. Without
 the file, `check-verdict` denies every merge and `record-verdict` writes
 nothing.
 
@@ -250,33 +251,43 @@ writes nothing.
 Cut over in this order. The pause is enforced: no host has the tracker
 file from deploy until reconciliation is done, so every coordinated merge
 is denied and no agent can record a live verdict meanwhile. Keep the pause
-to minutes.
+to minutes. Every store command during the pause (init, imports, fresh
+verdicts) runs with a temporary `XDG_CONFIG_HOME` whose
+`jamie-merge-gate/beads-dir` names the workspace.
 
 1. Merge the change.
-2. On the operator's host, write the tracker file into a temporary
-   directory used as `XDG_CONFIG_HOME`, and run `init-verdict-store` with
-   it. Steps 4 and 5 use the same kind of temporary `XDG_CONFIG_HOME`.
+2. On the operator's host, run `init-verdict-store` with the temporary
+   `XDG_CONFIG_HOME`.
 3. Deploy the skill and coord's config to every host back-to-back, without
    `~/.config/jamie-merge-gate/beads-dir` (apply those targets only; a full
    `chezmoi apply` would create the file and end the pause early). From
    here every coordinated merge is denied: the pause has begun.
-4. On each host, import its current legacy files whole with `--legacy`,
-   oldest first, using the temporary `XDG_CONFIG_HOME`.
+4. On each host, for each legacy file, oldest first: rename it to
+   `<name>.migrated` (atomic on the same filesystem), then import the
+   renamed file whole with `--legacy`. A stale writer's later append then
+   creates a new file at the old path instead of being lost. If the
+   legacy path is a symlink, rename the link itself and import from its
+   target.
 5. Reconcile. Compare each repository's imported files section by section
    for each exact PR and head. For every PR and head whose verdicts differ
-   across files, either record a fresh verdict with `record-verdict`
-   (without `--legacy`, same temporary `XDG_CONFIG_HOME`) or leave it
-   denied and escalate. Do this even when you know which file is newer:
-   one import outranks another as a whole file, so a later file can
-   restore a stale PASS for a PR it holds an older entry for.
-6. Apply `~/.config/jamie-merge-gate/beads-dir` on every host. This ends
-   the pause.
-7. Rename each legacy file to `<name>.migrated` and start a fresh file at
-   the old path that carries its sampling counters forward (the fallback
-   sampling-log path is the same file). Then verify with `check-verdict`
-   for a recent PR and head on each host.
+   across files, record a fresh live verdict with `record-verdict` (without
+   `--legacy`): the right verdict when you can resolve the conflict, and
+   otherwise an entry ending in `- Verdict: **ESCALATE**` for that exact
+   head, so the denial persists after activation. Do this even when you
+   know which file is newer: one import outranks another as a whole file,
+   so a later file can restore a stale PASS for a PR it holds an older
+   entry for.
+6. Sweep. On every host, any new file at an old legacy path is renamed and
+   imported whole exactly as in step 4, and its PRs and heads go through
+   step 5. Repeat until a sweep finds no new file anywhere.
+7. Immediately after a clean sweep, apply
+   `~/.config/jamie-merge-gate/beads-dir` on every host. This ends the
+   pause.
+8. Start a fresh file at each old legacy path that carries the sampling
+   counters forward (the fallback sampling-log path is the same file).
+   Then verify with `check-verdict` for a recent PR and head on each host.
 
-Residual risk: after step 6, an agent still following the old
+Residual risk: after step 7, an agent still following the old
 instructions may append to a legacy file nobody reads again. Its merges
 are denied, but its escalation is invisible to the shared store, so
 re-gate any PR escalated during the cutover window.
