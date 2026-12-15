@@ -8,7 +8,6 @@ runner_version=2.339.0
 runner_sha=663c02b9a236af59c56083952e19e0e8a92db6118f6dd6bb57f65bb40085d1a0
 vanilla=${TART_RUNNERS_VANILLA_IMAGE:-ghcr.io/cirruslabs/macos-sequoia-vanilla@sha256:57a83b1b52f928f5b11b0963927178fd6c4cac52c315279f227c27cc5ab81587}
 runner_prefix=tart-runners-
-runner_labels='["self-hosted","macOS","ARM64","jkp-personal"]'
 image=${TART_RUNNERS_IMAGE:-gha-runner-base-$runner_version}
 cpus=${TART_RUNNERS_CPUS:-4}
 memory=${TART_RUNNERS_MEMORY_MB:-8192}
@@ -28,6 +27,7 @@ command_pid=''
 sleep_pid=''
 runner_repo=''
 runner_id=''
+pending_deletes=''
 response=''
 retry_until=0
 unset pat
@@ -51,9 +51,29 @@ delete_vm() {
 }
 
 delete_runner() {
-  if ! github DELETE "/repos/$1/actions/runners/$2" ''; then
-    log "could not delete $1 runner $2"
-  fi
+  if github DELETE "/repos/$1/actions/runners/$2" ''; then return 0; fi
+  log "could not delete $1 runner $2"
+  return 1
+}
+
+retry_runner_deletes() {
+  local queue=$pending_deletes repo id remaining budget=3
+  pending_deletes=''
+  [[ -n "$queue" ]] || return 0
+  while read -r repo id remaining; do
+    [[ -n "$repo" ]] || continue
+    if (( budget == 0 )) || rate_limited; then
+      pending_deletes+="$repo $id $remaining"$'\n'
+      continue
+    fi
+    budget=$((budget - 1))
+    if delete_runner "$repo" "$id"; then continue; fi
+    if (( remaining > 1 )); then
+      pending_deletes+="$repo $id $((remaining - 1))"$'\n'
+    else
+      log "delete retries exhausted for $repo runner $id"
+    fi
+  done <<<"$queue"
 }
 
 cleanup() {
@@ -81,7 +101,9 @@ cleanup() {
       "${limit[@]}" 10 tart rename "$backup" "$image" || result=1
     fi
   fi
-  if [[ -n "$runner_id" ]]; then delete_runner "$runner_repo" "$runner_id"; fi
+  if [[ -n "$runner_id" ]] && ! delete_runner "$runner_repo" "$runner_id"; then
+    pending_deletes+="$runner_repo $runner_id 3"$'\n'
+  fi
   runner_repo='' runner_id=''
   return "$result"
 }
@@ -288,7 +310,7 @@ header() {
 }
 
 set_backoff() {
-  local after remaining reset now deadline
+  local after remaining reset now deadline reason='GitHub rate limit'
   after=$(header retry-after)
   remaining=$(header x-ratelimit-remaining)
   reset=$(header x-ratelimit-reset)
@@ -298,9 +320,13 @@ set_backoff() {
   if [[ "$remaining" == 0 && "$reset" =~ ^[0-9]{1,10}$ ]] && (( 10#$reset > deadline )); then
     deadline=$((10#$reset))
   fi
+  if (( deadline == now )) && [[ "$http_code" == 403 ]]; then
+    deadline=$((now + 60))
+    reason='GitHub HTTP 403 without a retry deadline'
+  fi
   if (( deadline > now )); then
     retry_until=$deadline
-    log "GitHub rate limit; backing off for $((deadline - now))s"
+    log "$reason; backing off for $((deadline - now))s"
   fi
 }
 
@@ -388,8 +414,8 @@ has_demand() {
 run_job() {
   local repo=$1 name payload started idle_deadline next_status busy=false status=0 jit response
   name="$runner_prefix${repo##*/}-$(date +%s)-$$-$RANDOM"
-  payload=$(jq -nc --arg name "$name" --argjson labels "$runner_labels" \
-    '{name:$name, runner_group_id:1, labels:$labels, work_folder:"_work"}') || return
+  payload=$(jq -nc --arg name "$name" --argjson labels "$runner_labels" --argjson group "$runner_group_id" \
+    '{name:$name, runner_group_id:$group, labels:$labels, work_folder:"_work"}') || return
   runner_repo=$repo
   github POST "/repos/$repo/actions/runners/generate-jitconfig" '' --data "$payload" || return
   # Pipe the response to jq. Bash can use a temporary file for here-strings.
@@ -397,7 +423,7 @@ run_job() {
   jit=$(printf '%s' "$response" | jq -er '.encoded_jit_config | select(type == "string" and length > 0)' 2>/dev/null) || return
   unset response
   vm=$name
-  start_vm "$image" --net-softnet || return
+  PATH="$softnet_dir:$PATH" start_vm "$image" --net-softnet || return
   wait_for_agent || return
   # shellcheck disable=SC2016 # Expanded in the guest.
   printf '%s' "$jit" | "${limit[@]}" 15 tart exec -i "$vm" bash -c 'umask 077; cat > "$HOME/.jit"' || return
@@ -448,7 +474,7 @@ sweep_registrations() {
     jq -e --argjson page "$page" '.total_count > ($page * 100)' <<<"$response" >/dev/null 2>&1 || break
     page=$((page + 1))
   done
-  for id in $ids; do delete_runner "$repo" "$id"; done
+  for id in $ids; do delete_runner "$repo" "$id" || true; done
 }
 
 startup_sweep() {
@@ -466,8 +492,19 @@ startup_sweep() {
   if (( retry_until == 0 )); then swept=true; fi
 }
 
+root_protected() {
+  local metadata owner mode
+  if [[ "$OSTYPE" == darwin* ]]; then
+    metadata=$(stat -f '%u %p' "$1" 2>/dev/null) || return
+  else
+    metadata=$(stat -c '%u %a' "$1" 2>/dev/null) || return
+  fi
+  read -r owner mode <<<"$metadata"
+  [[ "$owner" == 0 && "$mode" =~ ^[0-7]{3,6}$ ]] && (( (8#$mode & 022) == 0 ))
+}
+
 poll() {
-  local repo offset running index status=0 softnet permissions
+  local repo offset running index status=0
   pat=$("${limit[@]}" 5 security find-generic-password -s "$service" -a "$account" -w 2>/dev/null) || status=$?
   case "$status" in
     0) ;;
@@ -478,16 +515,18 @@ poll() {
     log "invalid token in keychain item $service/$account; idling"
     return 0
   fi
-  if ! softnet=$(type -P softnet) || [[ ! -f "$softnet" || ! -x "$softnet" ]] ||
-    ! permissions=$(stat -L -f '%u %Lp' "$softnet" 2>/dev/null) ||
-    [[ ! "$permissions" =~ ^0\ [4567][0-7]{3}$ ]]; then
-    log 'softnet needs root ownership and setuid; run the managed Softnet setup with chezmoi apply; idling'
+  if [[ "$softnet" != /*/softnet || "$softnet_dir" == *:* || ! -f "$softnet" ||
+    -L "$softnet" || ! -u "$softnet" || ! -x "$softnet" || ! -d "$softnet_dir" || -L "$softnet_dir" ]] ||
+    ! root_protected "$softnet_dir" || ! root_protected "$softnet"; then
+    log "softnet setup required for $softnet; see the one-time verified manual installation; idling"
     return 0
   fi
   if rate_limited; then return 0; fi
   retry_until=0
   if [[ -n "$vm" ]] && ! cleanup; then return 0; fi
   if ! "$swept" && ! startup_sweep; then return 0; fi
+  retry_runner_deletes
+  if rate_limited; then return 0; fi
   if ! vm_exists "$image"; then
     log "$image is missing; run tart-runners build-image"
     return 0
@@ -516,6 +555,14 @@ poll() {
 supervise() {
   local service=${TART_RUNNERS_KEYCHAIN_SERVICE:-tart-runners.github-pat}
   local account=${TART_RUNNERS_KEYCHAIN_ACCOUNT:-github}
+  # Update Softnet by repeating the verified manual installation with the new release checksum.
+  local softnet=${TART_RUNNERS_SOFTNET:-/usr/local/libexec/tart-runners/softnet} softnet_dir
+  softnet_dir=${softnet%/*}
+  local runner_labels=${TART_RUNNERS_LABELS:-'["self-hosted","macOS","ARM64","jkp-personal"]'}
+  local runner_group_id=${TART_RUNNERS_GROUP_ID:-1}
+  jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and length > 0)' \
+    <<<"$runner_labels" >/dev/null 2>&1 || die 'expected runner labels as a JSON array of strings'
+  [[ "$runner_group_id" =~ ^[1-9][0-9]*$ ]] || die 'expected a positive runner group ID'
   local max_vms=${TART_RUNNERS_MAX_VMS:-2} poll_interval=${TART_RUNNERS_POLL_INTERVAL:-30}
   local idle_timeout=${TART_RUNNERS_IDLE_TIMEOUT:-600} hard_timeout=${TART_RUNNERS_HARD_TIMEOUT:-21600}
   local iterations=${TART_RUNNERS_ITERATIONS:-0} next_repo=0 count=0 repo n
