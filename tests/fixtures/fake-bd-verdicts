@@ -41,6 +41,12 @@ if mode == "garbage":
     sys.exit(0)
 if mode == "shape":
     reply({"unexpected": "shape"})
+if mode == "warned":
+    print("Warning: a deprecated setting is in use\nError: the real cause of the failure", file=sys.stderr)
+    sys.exit(1)
+if mode == "noisy":
+    print("Error: " + "\u00e9" * 3000, file=sys.stderr)
+    sys.exit(1)
 
 directory, query, readonly = None, None, False
 while args:
@@ -75,13 +81,18 @@ if directory is not None:
     # Skips a .beads without project files, e.g. an empty one, and keeps walking up.
     workspace = next((d for d in (Path(directory), *Path(directory).parents) if project(d / ".beads")), None)
 elif os.environ.get("BEADS_DIR"):
-    workspace = Path(os.environ["BEADS_DIR"]).parent if project(Path(os.environ["BEADS_DIR"])) else None
+    # bd opens the database the path physically names when it starts, symlinks followed.
+    beads = Path(os.path.realpath(os.environ["BEADS_DIR"]))
+    workspace = beads.parent if project(beads) else None
 else:
     workspace = None
 if workspace is None:
     print("Error: no beads database found", file=sys.stderr)
     sys.exit(1)
 
+if (workspace / "fake-down").exists():
+    print("Error: Dolt server unreachable at fake-host:3307", file=sys.stderr)
+    sys.exit(1)
 state_path = workspace / "fake-verdicts.json"
 state = json.loads(state_path.read_text()) if state_path.exists() else None
 
@@ -142,6 +153,12 @@ def insert(repo, entry, chunk, last, seq, legacy, host, body):
         fresh = link.with_name(link.name + ".fresh")
         fresh.symlink_to(os.environ["FAKE_BD_SWAP_TO"])
         os.replace(fresh, link)
+    # FAKE_BD_LOST_REPLY=1: a final chunk commits but its reply is lost; =down: and the server then goes away.
+    if last and os.environ.get("FAKE_BD_LOST_REPLY"):
+        if os.environ["FAKE_BD_LOST_REPLY"] == "down":
+            (workspace / "fake-down").touch()
+        print("Error: connection reset by peer", file=sys.stderr)
+        sys.exit(1)
     reply({"rows_affected": 1, "schema_version": 1})
 
 

@@ -397,6 +397,27 @@ fail_verdict | FAKE_BD_CONFLICTS=1000 record || status=$?
 [[ "$status" -ne 0 && -s "$WORK/record-out" ]] || fail "a writer that never wins the sequence must fail with an explanation"
 KEEP_STORE=1 run "a writer that runs out of retries records nothing complete" 0
 
+# A final chunk that commits but loses its reply is resolved by reading the entry back.
+reset_store
+FAKE_BD_LOST_REPLY=1 record <"$WORK/complete" \
+    || fail "a committed record whose reply was lost must be reported as recorded: $(cat "$WORK/record-out")"
+[[ "$(record_count)" == 1 ]] || fail "a lost reply must leave exactly one record"
+KEEP_STORE=1 run "a record whose reply was lost admits" 0
+# If the read-back fails too, the outcome is unknown: a distinct exit status naming the entry.
+reset_store
+status=0
+FAKE_BD_LOST_REPLY=down record <"$WORK/complete" || status=$?
+rm -f "$beads/fake-down"
+[[ "$status" == 3 ]] || fail "an unknown write outcome must exit 3, got $status: $(cat "$WORK/record-out")"
+[[ "$(wc -l <"$WORK/record-out")" -eq 1 ]] || fail "an unknown outcome must be one line: $(cat "$WORK/record-out")"
+unknown_entry="$(grep -oE '[0-9a-f]{32}' "$WORK/record-out" | head -1 || true)"
+/usr/bin/python3 - "$beads/fake-verdicts.json" "$unknown_entry" <<'PY' || fail "the unknown-outcome line must name the entry that was written: $(cat "$WORK/record-out")"
+import json, sys
+rows = json.load(open(sys.argv[1]))["rows"]
+assert sys.argv[2] and any(row["entry"] == sys.argv[2] and row["last"] for row in rows)
+PY
+echo "PASS: an unknown write outcome exits 3 and names its entry"
+
 # Malformed rows fail closed, with one line and no traceback.
 malformed() { # malformed <label> <row JSON>
     local status=0
@@ -501,6 +522,10 @@ closed "bd cannot reach the server" 'unreachable' FAKE_BD_MODE=down
 closed "bd reports an error" 'refused the query' FAKE_BD_MODE=error
 closed "bd prints non-JSON" 'json' FAKE_BD_MODE=garbage
 closed "bd returns an unexpected shape" 'unexpected|shape' FAKE_BD_MODE=shape
+closed "bd warns before it fails" 'real cause' FAKE_BD_MODE=warned
+closed "bd fails with a huge message" 'error' FAKE_BD_MODE=noisy
+FAKE_BD_MODE=noisy "${checker[@]}" >"$WORK/out" 2>&1 || true
+[[ "$(wc -c <"$WORK/out")" -le 1536 ]] || fail "a huge bd message must stay within coord's 1536-byte stdout cap: $(wc -c <"$WORK/out") bytes"
 # The tracker file: one plain absolute or ~/ path, else fail closed.
 tracker_file() { # tracker_file <name> <content>: an XDG config dir whose tracker file holds exactly <content>
     mkdir -p "$WORK/xdg-$1/jamie-merge-gate"
@@ -562,6 +587,22 @@ printf '~/store-a\n' >"$dir_file"
 grep -q '"rows": \[\]' "$HOME/store-b/fake-verdicts.json" || fail "chunks leaked into the symlink's new target"
 printf '~/coord-beads\n' >"$dir_file"
 echo "PASS: a write stays in the physical directory resolved when it started"
+
+# ... and in the physical .beads resolved then, even if the .beads symlink itself is retargeted mid-write.
+for store in real-a real-b; do
+    workspace "$HOME/$store"
+    printf '{"rows": [], "triggers": []}' >"$HOME/$store/fake-verdicts.json"
+done
+mkdir -p "$HOME/linked"
+ln -s "$HOME/real-a/.beads" "$HOME/linked/.beads"
+printf '~/linked\n' >"$dir_file"
+FAKE_BD_SWAP_LINK="$HOME/linked/.beads" FAKE_BD_SWAP_TO="$HOME/real-b/.beads" record <"$WORK/large" \
+    || fail "recording while the .beads symlink is retargeted failed: $(cat "$WORK/record-out")"
+printf '~/real-a\n' >"$dir_file"
+[[ "$(record_count)" == 1 ]] || fail "the record did not land whole in the .beads resolved at the start"
+grep -q '"rows": \[\]' "$HOME/real-b/fake-verdicts.json" || fail "chunks leaked into the .beads symlink's new target"
+printf '~/coord-beads\n' >"$dir_file"
+echo "PASS: a write stays in the physical .beads resolved when it started"
 
 # check-verdict reads with bd --readonly, which skips bd's startup maintenance; recording stays writable.
 reset_store
