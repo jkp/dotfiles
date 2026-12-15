@@ -342,8 +342,21 @@ case "$tool" in
     ;;
   launchctl)
     case "$1" in
-      disable) [[ "$MODE" != sshd-fail ]] || exit 1; touch "$STATE/sshd-disabled" ;;
-      bootout) [[ -f "$STATE/sshd-disabled" && "$MODE" != bootout-fail ]] || exit 1; touch "$STATE/sshd-unloaded" ;;
+      disable)
+        if [[ "$MODE" == sshd-fail ]]; then echo 'launchctl: disable refused' >&2; exit 1; fi
+        # The first attempt stalls until the caller's time limit kills it.
+        if [[ "$MODE" == disable-flaky && ! -f "$STATE/disable-tried" ]]; then
+          touch "$STATE/disable-tried"; echo 'stalled disabling sshd' >&2; exit 124
+        fi
+        touch "$STATE/sshd-disabled" ;;
+      bootout)
+        [[ -f "$STATE/sshd-disabled" && "$MODE" != bootout-fail ]] || exit 1
+        # The first attempt unloads the service but its reply is lost.
+        if [[ "$MODE" == bootout-lost-reply ]]; then
+          if [[ -f "$STATE/sshd-unloaded" ]]; then echo 'Boot-out failed: 3: No such process' >&2; exit 3; fi
+          touch "$STATE/sshd-unloaded"; exit 1
+        fi
+        touch "$STATE/sshd-unloaded" ;;
       *) exit 97 ;;
     esac ;;
   *) exit 98 ;;
@@ -595,6 +608,16 @@ run build-image --force || fail "forced rebuild failed"
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" && ! -e "$STATE/vms/$TART_RUNNERS_IMAGE/old" ]] ||
   fail "forced rebuild did not replace the old image"
 
+for flaky in disable-flaky bootout-lost-reply; do
+  scenario "$flaky"
+  run build-image || fail "a transient guest exec failure broke the build"
+  [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" ]] || fail "retried build was not renamed into place"
+  if [[ "$flaky" == disable-flaky ]]; then
+    grep -q 'failed with status 124: stalled disabling sshd' "$STATE/out" || fail "a timed-out exec was not logged with its status and output"
+    [[ "$(grep -c '^launchctl disable ' "$STATE/calls")" -eq 2 ]] || fail "disabling sshd was not retried once"
+  fi
+done
+
 scenario publish-fail
 base
 touch "$STATE/vms/$TART_RUNNERS_IMAGE/old"
@@ -624,6 +647,11 @@ for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns
     ssh-down)
       if TART_RUNNERS_BOOT_TIMEOUT=3 run build-image; then fail "provisioned a guest without SSH"; fi
       grep -Eq 'no guest SSH after [0-9]+s \(deadline\)' "$STATE/out" || fail "SSH deadline was not reported"
+      ;;
+    sshd-fail)
+      if run build-image; then fail "failed build returned success"; fi
+      grep -q 'failed with status 1: launchctl: disable refused' "$STATE/out" || fail "the exec failure was not logged with its status and output"
+      [[ "$(grep -c '^launchctl disable ' "$STATE/calls")" -eq 2 ]] || fail "persistent failure was not retried exactly once"
       ;;
     *) if run build-image; then fail "failed build returned success"; fi ;;
   esac

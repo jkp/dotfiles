@@ -23,6 +23,7 @@ download=''
 vm=''
 backup=''
 run_pid=''
+exec_status=0 exec_output=''
 command_pid=''
 sleep_pid=''
 runner_repo=''
@@ -169,10 +170,23 @@ wait_for_agent() {
   done
 }
 
+# Run a command in the guest. On failure, log its exit status (124 means the time limit killed it) and output.
+guest_exec() {
+  exec_status=0
+  exec_output=$("${limit[@]}" 120 tart exec "$vm" "$@" 2>&1 </dev/null) || exec_status=$?
+  [[ "$exec_status" == 0 ]] || log "tart exec $* failed with status $exec_status: ${exec_output:-no output}"
+  return "$exec_status"
+}
+
+guest_exec_retry() {
+  guest_exec "$@" || { pause 2; guest_exec "$@"; }
+}
+
 shutdown_vm() {
-  local deadline=$((SECONDS + 90))
+  local deadline
   # A guest shutdown can close the command connection before its exit status arrives.
   "$@" || true
+  deadline=$((SECONDS + 90))
   while kill -0 "$run_pid" 2>/dev/null; do
     (( SECONDS < deadline )) || die "timed out shutting down $vm"
     pause 1
@@ -310,11 +324,12 @@ PROVISION
   # The RPC LaunchAgent starts at GUI login on the next boot.
   boot_vm
   wait_for_agent || die 'the built image could not run commands via Tart'
-  "${limit[@]}" 15 tart exec "$vm" sudo -n launchctl disable system/com.openssh.sshd ||
-    die 'could not disable guest SSH'
-  "${limit[@]}" 15 tart exec "$vm" sudo -n launchctl bootout system/com.openssh.sshd ||
-    die 'could not unload guest SSH'
-  shutdown_vm "${limit[@]}" 15 tart exec "$vm" sudo -n /sbin/shutdown -h now
+  guest_exec_retry sudo -n launchctl disable system/com.openssh.sshd || die 'could not disable guest SSH'
+  # launchctl exits 3 ("No such process") for a service that is already unloaded, such as a first
+  # attempt that worked but whose reply was lost.
+  guest_exec_retry sudo -n launchctl bootout system/com.openssh.sshd ||
+    [[ "$exec_status" == 3 && "$exec_output" == *'No such process'* ]] || die 'could not unload guest SSH'
+  shutdown_vm guest_exec sudo -n /sbin/shutdown -h now
 
   if "$force" && vm_exists "$image"; then
     backup="$vm-previous"
