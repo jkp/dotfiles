@@ -31,6 +31,9 @@ jobs:
       - name: Check merge-gate verdicts
         run: bash tests/merge-gate-check.sh
 
+      - name: Check Tart runner lifecycle with stubs
+        run: bash tests/tart-runners.sh
+
       - name: Install mise
         if: steps.scope.outputs.run != 'false'
         uses: jdx/mise-action@v2
@@ -47,7 +50,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install test dependencies
-        run: brew install chezmoi fish
+        run: brew install chezmoi fish coreutils
 
       - name: Install mise
         uses: jdx/mise-action@v2

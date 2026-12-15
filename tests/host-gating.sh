@@ -23,7 +23,7 @@ managed() {
 
 # What tkol gets from its host lists: everything that goes when they're emptied.
 gated="$(comm -23 <(managed darwin tkol) <(managed darwin tkol ',"jobs":{"tkol":[]},"scratch":{"tkol":[]}'))"
-for anchor in Library/LaunchAgents/co.kirkconsulting.pitchfork.plist .config/pitchfork-jobs/config.toml .local/bin/scratch-volume .tart .colima; do
+for anchor in Library/LaunchAgents/co.kirkconsulting.pitchfork.plist .config/pitchfork-jobs/config.toml .local/bin/scratch-volume .local/bin/tart-runners .tart .colima; do
     grep -qx "$anchor" <<<"$gated" || fail "tkol's host lists don't bring $anchor: $gated"
 done
 
@@ -34,5 +34,9 @@ for machine in "linux tkol" "linux some-box" "darwin agatas-mac"; do
 done
 
 grep -q '^pitchfork' "$HERE/dot_config/mise/config.toml" && fail "pitchfork is pinned for every machine"
+
+if managed darwin tkol | grep -Fx 'enable-tart-runners-softnet.sh' >/dev/null; then
+    fail "chezmoi still manages Softnet privilege setup"
+fi
 
 echo "PASS: tkol-only config reaches no other machine (linux, unlisted Mac)"

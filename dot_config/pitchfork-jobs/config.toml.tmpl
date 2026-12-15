@@ -123,3 +123,13 @@ boot_start = true
 retry = true
 {{ $onFail }}
 {{- end }}
+{{- if has "tart-runners" $jobs }}
+
+[daemons.tart-runners]
+run = "nice -n 10 {{ .chezmoi.homeDir }}/.local/bin/tart-runners supervise"
+stop_signal = { signal = "SIGTERM", timeout = "90s" }
+boot_start = true
+retry = true
+{{ $onFail }}
+env = { PATH = "/opt/homebrew/bin:{{ .chezmoi.homeDir }}/.local/share/mise/shims:/usr/bin:/bin:/usr/sbin:/sbin", TART_RUNNERS_REPOS = "jkp/coord jkp/dotfiles", TART_RUNNERS_CPUS = "4", TART_RUNNERS_MEMORY_MB = "8192", TART_RUNNERS_MAX_VMS = "2", TART_RUNNERS_POLL_INTERVAL = "30", TART_RUNNERS_IDLE_TIMEOUT = "600", TART_RUNNERS_HARD_TIMEOUT = "21600", TART_RUNNERS_KEYCHAIN_SERVICE = "tart-runners.github-pat", TART_RUNNERS_KEYCHAIN_ACCOUNT = "github" }
+{{- end }}

@@ -1,0 +1,642 @@
+#!/bin/bash
+set +x
+set -euo pipefail
+umask 077
+
+# Rebuild when the runner pin changes (GitHub's update window is 30 days), or for macOS/CLT updates.
+runner_version=2.339.0
+runner_sha=663c02b9a236af59c56083952e19e0e8a92db6118f6dd6bb57f65bb40085d1a0
+vanilla=${TART_RUNNERS_VANILLA_IMAGE:-ghcr.io/cirruslabs/macos-sequoia-vanilla@sha256:57a83b1b52f928f5b11b0963927178fd6c4cac52c315279f227c27cc5ab81587}
+runner_prefix=tart-runners-
+image=${TART_RUNNERS_IMAGE:-gha-runner-base-$runner_version}
+cpus=${TART_RUNNERS_CPUS:-4}
+memory=${TART_RUNNERS_MEMORY_MB:-8192}
+boot_timeout=${TART_RUNNERS_BOOT_TIMEOUT:-180}
+
+log() { printf 'tart-runners: %s\n' "$*" >&2; }
+die() { log "$*"; exit 1; }
+local_vms() { "${limit[@]}" 10 tart list --source local --quiet; }
+vm_exists() { local_vms | grep -Fx -- "$1" >/dev/null; }
+
+work=''
+download=''
+vm=''
+backup=''
+run_pid=''
+command_pid=''
+sleep_pid=''
+runner_repo=''
+runner_id=''
+pending_deletes=''
+response=''
+retry_until=0
+unset pat
+
+kill_child() {
+  if [[ -n "$1" ]]; then
+    kill "$1" 2>/dev/null || true
+    wait "$1" 2>/dev/null || true
+  fi
+}
+
+stop_vm() {
+  "${limit[@]}" 12 tart stop --timeout 8 "$1" >/dev/null 2>&1 || true
+}
+
+delete_vm() {
+  local names
+  if "${limit[@]}" 10 tart delete "$1" >/dev/null 2>&1; then return 0; fi
+  names=$(local_vms) || return
+  ! grep -Fx -- "$1" >/dev/null <<<"$names"
+}
+
+delete_runner() {
+  if github DELETE "/repos/$1/actions/runners/$2" ''; then return 0; fi
+  log "could not delete $1 runner $2"
+  return 1
+}
+
+retry_runner_deletes() {
+  local queue=$pending_deletes repo id remaining budget=3
+  pending_deletes=''
+  [[ -n "$queue" ]] || return 0
+  while read -r repo id remaining; do
+    [[ -n "$repo" ]] || continue
+    if (( budget == 0 )) || rate_limited; then
+      pending_deletes+="$repo $id $remaining"$'\n'
+      continue
+    fi
+    budget=$((budget - 1))
+    if delete_runner "$repo" "$id"; then continue; fi
+    if (( remaining > 1 )); then
+      pending_deletes+="$repo $id $((remaining - 1))"$'\n'
+    else
+      log "delete retries exhausted for $repo runner $id"
+    fi
+  done <<<"$queue"
+}
+
+cleanup() {
+  local result=0
+  kill_child "$command_pid"
+  command_pid=''
+  if [[ -n "$vm" ]]; then stop_vm "$vm"; fi
+  if [[ -n "$run_pid" ]]; then
+    kill -KILL "$run_pid" 2>/dev/null || true
+    wait "$run_pid" 2>/dev/null || true
+    run_pid=''
+  fi
+  if [[ -n "$vm" ]]; then
+    if delete_vm "$vm"; then
+      vm=''
+    else
+      log "could not delete VM $vm"
+      result=1
+    fi
+  fi
+  if [[ -n "$backup" ]] && vm_exists "$backup"; then
+    if vm_exists "$image"; then
+      "${limit[@]}" 10 tart delete "$backup" || result=1
+    else
+      "${limit[@]}" 10 tart rename "$backup" "$image" || result=1
+    fi
+  fi
+  if [[ -n "$runner_id" ]] && ! delete_runner "$runner_repo" "$runner_id"; then
+    pending_deletes+="$runner_repo $runner_id 3"$'\n'
+  fi
+  runner_repo='' runner_id=''
+  return "$result"
+}
+
+on_exit() {
+  local status=$?
+  trap '' INT TERM HUP
+  kill_child "$sleep_pid"
+  cleanup || { (( status != 0 )) || status=1; }
+  [[ -z "$download" ]] || rm -f "$download"
+  [[ -z "$work" ]] || rm -rf "$work"
+  exit "$status"
+}
+
+pause() {
+  sleep "$1" &
+  sleep_pid=$!
+  wait "$sleep_pid"
+  sleep_pid=''
+}
+
+await_command() {
+  local status=0
+  wait "$command_pid" || status=$?
+  command_pid=''
+  return "$status"
+}
+
+boot_vm() {
+  tart run --no-graphics "$@" "$vm" </dev/null &
+  run_pid=$!
+}
+
+start_vm() {
+  local source=$1
+  shift
+  TART_NO_AUTO_PRUNE=1 "${limit[@]}" 45 tart clone "$source" "$vm" &
+  command_pid=$!
+  await_command || return
+  "${limit[@]}" 10 tart set "$vm" --cpu "$cpus" --memory "$memory" || return
+  boot_vm "$@"
+}
+
+wait_for_agent() {
+  local deadline=$((SECONDS + boot_timeout))
+  until "${limit[@]}" 5 tart exec "$vm" true >/dev/null 2>&1; do
+    if (( SECONDS >= deadline )) || ! kill -0 "$run_pid" 2>/dev/null; then
+      log "$vm guest agent boot timeout"
+      return 1
+    fi
+    pause 1
+  done
+}
+
+shutdown_vm() {
+  local deadline=$((SECONDS + 90))
+  # A guest shutdown can close the command connection before its exit status arrives.
+  "$@" || true
+  while kill -0 "$run_pid" 2>/dev/null; do
+    (( SECONDS < deadline )) || die "timed out shutting down $vm"
+    pause 1
+  done
+  wait "$run_pid" || die "$vm exited with an error during shutdown"
+  run_pid=''
+}
+
+build_image() {
+  local force=false start=$SECONDS deadline guest_ip archive cache candidate
+  [[ $# -eq 0 || ( $# -eq 1 && "$1" == --force ) ]] || die 'usage: tart-runners build-image [--force]'
+  if [[ $# -eq 1 ]]; then force=true; fi
+  if vm_exists "$image" && ! "$force"; then
+    log "$image already exists"
+    return
+  fi
+  [[ "$vanilla" =~ ^[^[:space:]@]+@sha256:[a-f0-9]{64}$ ]] || die 'expected a digest-pinned vanilla image'
+  "${limit[@]}" 10 tart list --source oci --quiet | grep -Fx "$vanilla" >/dev/null ||
+    die 'pinned vanilla image is missing from the Tart cache'
+  cache="$HOME/Library/Caches/tart-runners"
+  archive="$cache/actions-runner-osx-arm64-$runner_version.tar.gz"
+  mkdir -p "$cache"
+  candidate=$archive
+  if [[ ! -f "$archive" ]]; then
+    # Download beside the cache entry so publishing the verified archive is atomic.
+    download=$(mktemp "$cache/.runner.XXXXXXXX")
+    "${limit[@]}" 310 curl --disable -fsSL --connect-timeout 10 --max-time 300 -o "$download" \
+      "https://github.com/actions/runner/releases/download/v$runner_version/${archive##*/}" &
+    command_pid=$!
+    await_command || die 'runner download failed'
+    candidate=$download
+  fi
+  if ! printf '%s  %s\n' "$runner_sha" "$candidate" | shasum -a 256 -c - >/dev/null 2>&1; then
+    rm -f "$candidate"
+    die 'runner archive checksum failed'
+  fi
+  if [[ -n "$download" ]]; then
+    mv -f "$download" "$archive"
+    download=''
+  fi
+
+  export SSH_ASKPASS="$work/askpass" SSH_ASKPASS_REQUIRE=force
+  printf '#!/bin/sh\nprintf "admin\\n"\n' > "$SSH_ASKPASS"
+  chmod 0700 "$SSH_ASKPASS"
+  local -a ssh_opts=(-F /dev/null -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+    -o ConnectTimeout=3 -o PreferredAuthentications=password -o NumberOfPasswordPrompts=1)
+  vm="$image-build-$$-$RANDOM"
+  start_vm "$vanilla" || die 'could not start the build VM'
+  deadline=$((SECONDS + boot_timeout))
+  until guest_ip=$("${limit[@]}" 5 tart ip "$vm" 2>/dev/null) &&
+    [[ -n "$guest_ip" ]] &&
+    "${limit[@]}" 5 ssh "${ssh_opts[@]}" "admin@$guest_ip" true </dev/null >/dev/null 2>&1; do
+    if (( SECONDS >= deadline )) || ! kill -0 "$run_pid" 2>/dev/null; then
+      die 'build guest SSH boot timeout'
+    fi
+    pause 1
+  done
+
+  "${limit[@]}" 2700 ssh "${ssh_opts[@]}" "admin@$guest_ip" '/bin/bash -s' <<'PROVISION' &
+set -euo pipefail
+
+marker=/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
+touch "$marker"
+trap 'rm -f "$marker"' EXIT
+updates=$(softwareupdate -l)
+package=$(sed -n 's/^\* Label: \(Command Line Tools.*\)/\1/p' <<<"$updates" | sort -V | tail -1)
+if [[ -n "$package" ]]; then
+  sudo -n softwareupdate -i "$package"
+fi
+xcode-select -p >/dev/null
+rm -f "$marker"
+trap - EXIT
+
+installer=$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/6096e4c85b4908be92dafd6e9a49633622a0003e/install.sh)
+NONINTERACTIVE=1 /bin/bash -c "$installer"
+for profile in "$HOME/.zprofile" "$HOME/.bash_profile"; do
+  printf '\n%s\n%s\n' 'eval "$(/opt/homebrew/bin/brew shellenv)"' 'export HOMEBREW_NO_AUTO_UPDATE=1' >> "$profile"
+done
+export PATH="$PATH:/opt/homebrew/bin" HOMEBREW_NO_AUTO_UPDATE=1
+# shortcut: the tap ships an unversioned formula. Pin a verified release if an update breaks VM builds.
+brew install openai/tools/tart-guest-agent
+
+install_service() {
+  local role=$1 directory=$2 cwd=$3 label="org.cirruslabs.tart-guest-$1"
+  cat > "$HOME/$label.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key>
+  <array><string>/opt/homebrew/bin/tart-guest-agent</string><string>--run-$role</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>/bin:/usr/bin:/usr/sbin:/usr/local/bin:/opt/homebrew/bin</string></dict>
+  <key>WorkingDirectory</key><string>$cwd</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/tmp/tart-guest-$role.log</string>
+  <key>StandardErrorPath</key><string>/tmp/tart-guest-$role.log</string>
+</dict>
+</plist>
+PLIST
+  sudo -n install -o root -g wheel -m 0644 "$HOME/$label.plist" "/Library/$directory/$label.plist"
+  rm -f "$HOME/$label.plist"
+}
+install_service daemon LaunchDaemons /var/empty
+install_service agent LaunchAgents "$HOME"
+
+# Softnet DHCP advertises its gateway as DNS, but job VMs block that address.
+export PATH="$PATH:/usr/sbin:/sbin"
+device=$(route -n get default | awk '$1 == "interface:" {print $2; exit}')
+[[ -n "$device" ]]
+service=$(networksetup -listnetworkserviceorder | awk -v device="$device" '
+  /^\([0-9]+\) / {service=$0; sub(/^\([0-9]+\) /, "", service)}
+  index($0, ", Device: " device ")") {print service; exit}
+')
+[[ -n "$service" ]]
+sudo -n networksetup -setdnsservers "$service" 1.1.1.1 8.8.8.8
+PROVISION
+  command_pid=$!
+  await_command || die 'guest provisioning failed'
+
+  # shellcheck disable=SC2016 # Expanded in the guest.
+  "${limit[@]}" 300 ssh "${ssh_opts[@]}" "admin@$guest_ip" \
+    'umask 077; mkdir -p "$HOME/actions-runner" && tar -xzf - -C "$HOME/actions-runner" && test -x "$HOME/actions-runner/run.sh"' < "$archive" &
+  command_pid=$!
+  await_command || die 'runner extraction failed'
+
+  shutdown_vm "${limit[@]}" 10 ssh "${ssh_opts[@]}" "admin@$guest_ip" \
+    'sudo -n /sbin/shutdown -h now' </dev/null
+  rm -f "$SSH_ASKPASS"
+  unset SSH_ASKPASS SSH_ASKPASS_REQUIRE
+
+  # The RPC LaunchAgent starts at GUI login on the next boot.
+  boot_vm
+  wait_for_agent || die 'the built image could not run commands via Tart'
+  "${limit[@]}" 15 tart exec "$vm" sudo -n launchctl disable system/com.openssh.sshd ||
+    die 'could not disable guest SSH'
+  "${limit[@]}" 15 tart exec "$vm" sudo -n launchctl bootout system/com.openssh.sshd ||
+    die 'could not unload guest SSH'
+  shutdown_vm "${limit[@]}" 15 tart exec "$vm" sudo -n /sbin/shutdown -h now
+
+  if "$force" && vm_exists "$image"; then
+    backup="$vm-previous"
+    tart rename "$image" "$backup"
+  fi
+  tart rename "$vm" "$image"
+  vm=''
+  log "built $image in $((SECONDS - start))s"
+}
+
+header() {
+  awk -v key="$1:" '
+    /^HTTP\// {value=""}
+    tolower($1) == key {sub(/\r$/, ""); value=$2}
+    END {print value}' "$work/headers"
+}
+
+set_backoff() {
+  local after remaining reset now deadline reason='GitHub rate limit'
+  after=$(header retry-after)
+  remaining=$(header x-ratelimit-remaining)
+  reset=$(header x-ratelimit-reset)
+  now=$(date +%s)
+  deadline=$now
+  if [[ "$after" =~ ^[0-9]{1,10}$ ]]; then
+    deadline=$((now + 10#$after))
+  elif [[ "$http_code" == 429 ]]; then
+    deadline=$((now + 60))
+  fi
+  if [[ "$remaining" == 0 && "$reset" =~ ^[0-9]{1,10}$ ]] && (( 10#$reset > deadline )); then
+    deadline=$((10#$reset))
+  fi
+  if (( deadline == now )) && [[ "$http_code" == 403 ]]; then
+    deadline=$((now + 60))
+    reason='GitHub HTTP 403 without a retry deadline'
+  fi
+  if (( deadline > now )); then
+    retry_until=$deadline
+    log "$reason; backing off for $((deadline - now))s"
+  fi
+}
+
+rate_limited() { (( retry_until > 0 )) && (( $(date +%s) < retry_until )); }
+
+github() {
+  local method=$1 path=$2 etag=$3 raw
+  shift 3
+  response=''
+  if rate_limited; then return 1; fi
+  if ! raw=$(
+    {
+      printf 'Authorization: Bearer %s\n' "$pat"
+      [[ -z "$etag" ]] || printf 'If-None-Match: %s\n' "$etag"
+    } | curl --disable -s --connect-timeout 5 --max-time 12 \
+      -X "$method" -H @- -H 'Accept: application/vnd.github+json' \
+      -H 'Content-Type: application/json' -H 'X-GitHub-Api-Version: 2022-11-28' \
+      -D "$work/headers" --write-out '\n%{http_code}' "https://api.github.com$path" "$@" 2>/dev/null
+  ); then
+    log "GitHub $method request failed"
+    return 1
+  fi
+  http_code=${raw##*$'\n'}
+  case "$method:$http_code" in
+    GET:200|GET:304|POST:201|DELETE:204|DELETE:404) response=${raw%$'\n'*} ;;
+    *:403|*:429)
+      set_backoff
+      if ! rate_limited; then log "GitHub $method returned HTTP $http_code"; fi
+      return 1 ;;
+    *) log "GitHub $method returned HTTP $http_code"; return 1 ;;
+  esac
+}
+
+cached_get() {
+  local path=$1 cache="$work/cache$1" etag=''
+  if [[ -f "$cache" ]]; then IFS= read -r etag < "$cache"; fi
+  github GET "$path" "$etag" || return
+  if [[ "$http_code" == 200 ]]; then
+    mkdir -p "${cache%/*}" || return
+    { header etag; printf '%s\n' "$response"; } > "$cache" || return
+  else
+    response=$(tail -n +2 "$cache") || return
+    touch "$cache"
+  fi
+}
+
+queued_job() {
+  local path=$1 page=1
+  while :; do
+    cached_get "$path?per_page=100&page=$page" || return
+    if jq -e --argjson supported "$runner_labels" '
+      ($supported | map(ascii_downcase)) as $supported |
+      any(.jobs[]; .status == "queued" and
+        (.labels | map(ascii_downcase) |
+          index("jkp-personal") != null and (. - $supported | length == 0)))
+    ' <<<"$response" >/dev/null 2>&1; then
+      return 0
+    fi
+    jq -e --argjson page "$page" '.total_count > ($page * 100)' <<<"$response" >/dev/null 2>&1 || return 1
+    page=$((page + 1))
+  done
+}
+
+has_demand() {
+  local repo=$1 path="/repos/$1/actions/runs" state page id ids more
+  # A run can already be in progress while another of its jobs is queued.
+  for state in queued in_progress; do
+    page=1
+    while :; do
+      cached_get "$path?status=$state&per_page=100&page=$page" || break
+      ids=$(jq -r --arg repo "$repo" '
+        .workflow_runs[] | select(.head_repository.full_name == $repo) | .id | select(type == "number")
+      ' <<<"$response" 2>/dev/null) || break
+      more=$(jq -r --argjson page "$page" '.total_count > ($page * 100) and $page < 10' <<<"$response") || break
+      for id in $ids; do
+        if queued_job "$path/$id/jobs"; then return 0; fi
+      done
+      [[ "$more" == true ]] || break
+      page=$((page + 1))
+    done
+  done
+  return 1
+}
+
+run_job() {
+  local repo=$1 name payload started idle_deadline next_status busy=false status=0 jit response
+  name="$runner_prefix${repo##*/}-$(date +%s)-$$-$RANDOM"
+  payload=$(jq -nc --arg name "$name" --argjson labels "$runner_labels" --argjson group "$runner_group_id" \
+    '{name:$name, runner_group_id:$group, labels:$labels, work_folder:"_work"}') || return
+  runner_repo=$repo
+  github POST "/repos/$repo/actions/runners/generate-jitconfig" '' --data "$payload" || return
+  # Pipe the response to jq. Bash can use a temporary file for here-strings.
+  runner_id=$(printf '%s' "$response" | jq -er '.runner.id | select(type == "number")' 2>/dev/null) || return
+  jit=$(printf '%s' "$response" | jq -er '.encoded_jit_config | select(type == "string" and length > 0)' 2>/dev/null) || return
+  unset response
+  vm=$name
+  # Softnet chooses the gateway at boot. @host follows that address.
+  PATH="$softnet_dir:$PATH" start_vm "$image" --net-softnet-block=@host,224.0.0.0/4 || return
+  wait_for_agent || return
+  # shellcheck disable=SC2016 # Expanded in the guest.
+  printf '%s' "$jit" | "${limit[@]}" 15 tart exec -i "$vm" bash -c 'umask 077; cat > "$HOME/.jit"' || return
+  unset jit
+  # shellcheck disable=SC2016 # Expanded in the guest.
+  "${limit[@]}" "$((hard_timeout + 15))" tart exec "$vm" bash -lc \
+    'set -e; cd "$HOME/actions-runner"; jit=$(cat "$HOME/.jit"); rm -f "$HOME/.jit"; exec ./run.sh --jitconfig "$jit"' &
+  command_pid=$!
+  started=$SECONDS
+  idle_deadline=$((started + idle_timeout))
+  next_status=$started
+  while kill -0 "$command_pid" 2>/dev/null && kill -0 "$run_pid" 2>/dev/null; do
+    if (( SECONDS - started >= hard_timeout )); then
+      log "$vm reached the hard job timeout"
+      return 0
+    fi
+    if ! "$busy" && (( SECONDS >= next_status || SECONDS >= idle_deadline )); then
+      if github GET "/repos/$repo/actions/runners/$runner_id" '' &&
+        jq -e '.busy == true' <<<"$response" >/dev/null 2>&1; then
+        busy=true
+      fi
+      next_status=$((SECONDS + poll_interval))
+    fi
+    if ! "$busy" && (( SECONDS >= idle_deadline )); then
+      log "$vm reached the idle timeout"
+      return 0
+    fi
+    pause 1
+  done
+  if kill -0 "$command_pid" 2>/dev/null; then
+    log "$vm stopped before the runner exited"
+    return 1
+  fi
+  await_command || status=$?
+  log "$vm runner exited with status $status"
+}
+
+sweep_registrations() {
+  local repo=$1 page=1 ids found id
+  ids=''
+  while :; do
+    github GET "/repos/$repo/actions/runners?per_page=100&page=$page" '' || return
+    found=$(jq -r --arg prefix "$runner_prefix" '
+      .runners[] | select(.status == "offline" and (.name | startswith($prefix))) |
+      .id | select(type == "number")
+    ' <<<"$response" 2>/dev/null) || return
+    ids="$ids $found"
+    jq -e --argjson page "$page" '.total_count > ($page * 100)' <<<"$response" >/dev/null 2>&1 || break
+    page=$((page + 1))
+  done
+  for id in $ids; do delete_runner "$repo" "$id" || true; done
+}
+
+startup_sweep() {
+  local names name repo
+  if ! "$swept_vms"; then
+    names=$(local_vms) || { log 'could not inspect leftover Tart VMs'; return 1; }
+    while IFS= read -r name; do
+      [[ "$name" == "$runner_prefix"* ]] || continue
+      stop_vm "$name"
+      delete_vm "$name" || { log "could not delete leftover VM $name"; return 1; }
+    done <<<"$names"
+    swept_vms=true
+  fi
+  for repo in "${repos[@]}"; do sweep_registrations "$repo" || true; done
+  if (( retry_until == 0 )); then swept=true; fi
+}
+
+root_protected() {
+  local metadata owner mode
+  if [[ "$OSTYPE" == darwin* ]]; then
+    metadata=$(stat -f '%u %p' "$1" 2>/dev/null) || return
+  else
+    metadata=$(stat -c '%u %a' "$1" 2>/dev/null) || return
+  fi
+  read -r owner mode <<<"$metadata"
+  [[ "$owner" == 0 && "$mode" =~ ^[0-7]{3,6}$ ]] && (( (8#$mode & 022) == 0 ))
+}
+
+softnet_ready() {
+  local dir=$softnet_dir
+  [[ "$softnet" == /*/softnet && "$dir" != *:* && -f "$softnet" && ! -L "$softnet" &&
+    -u "$softnet" && -x "$softnet" ]] && root_protected "$softnet" || return 1
+  while :; do
+    [[ -d "$dir" && ! -L "$dir" ]] && root_protected "$dir" || return 1
+    [[ "$dir" != / ]] || return 0
+    dir=${dir%/*}
+    dir=${dir:-/}
+  done
+}
+
+poll() {
+  local repo offset running index status=0
+  pat=$("${limit[@]}" 5 security find-generic-password -s "$service" -a "$account" -w 2>/dev/null) || status=$?
+  case "$status" in
+    0) ;;
+    44) log "no keychain item $service/$account; idling"; return 0 ;;
+    *) pat=''; log "keychain lookup failed (exit $status) for $service/$account; idling"; return 0 ;;
+  esac
+  if [[ ! "$pat" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+    log "invalid token in keychain item $service/$account; idling"
+    return 0
+  fi
+  if ! softnet_ready; then
+    log "softnet setup required for $softnet; see the one-time verified manual installation; idling"
+    return 0
+  fi
+  if rate_limited; then return 0; fi
+  retry_until=0
+  if [[ -n "$vm" ]] && ! cleanup; then return 0; fi
+  if ! "$swept" && ! startup_sweep; then return 0; fi
+  retry_runner_deletes
+  if rate_limited; then return 0; fi
+  if ! vm_exists "$image"; then
+    log "$image is missing; run tart-runners build-image"
+    return 0
+  fi
+  find "$work/cache" -type f -mmin +60 -delete
+  for (( offset=0; offset<${#repos[@]}; offset++ )); do
+    index=$(( (next_repo + offset) % ${#repos[@]} ))
+    repo=${repos[index]}
+    if ! has_demand "$repo"; then continue; fi
+    if ! running=$("${limit[@]}" 10 tart list --source local --format json | jq -e '[.[] | select(.State == "running")] | length'); then
+      log 'could not count running VMs; idling'
+      return 0
+    fi
+    if (( running >= max_vms )); then
+      log "$running VMs running; waiting for a slot"
+      return 0
+    fi
+    next_repo=$(( (index + 1) % ${#repos[@]} ))
+    run_job "$repo" || log "runner attempt failed for $repo"
+    cleanup || true
+    return 0
+  done
+  next_repo=$(( (next_repo + 1) % ${#repos[@]} ))
+}
+
+supervise() {
+  local service=${TART_RUNNERS_KEYCHAIN_SERVICE:-tart-runners.github-pat}
+  local account=${TART_RUNNERS_KEYCHAIN_ACCOUNT:-github}
+  # Update Softnet by repeating the verified manual installation with the new release checksum.
+  local softnet=${TART_RUNNERS_SOFTNET:-/usr/local/libexec/tart-runners/softnet} softnet_dir
+  softnet_dir=${softnet%/*}
+  local runner_labels=${TART_RUNNERS_LABELS:-'["self-hosted","macOS","ARM64","jkp-personal"]'}
+  local runner_group_id=${TART_RUNNERS_GROUP_ID:-1}
+  jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and length > 0)' \
+    <<<"$runner_labels" >/dev/null 2>&1 || die 'expected runner labels as a JSON array of strings'
+  [[ "$runner_group_id" =~ ^[1-9][0-9]*$ ]] || die 'expected a positive runner group ID'
+  local max_vms=${TART_RUNNERS_MAX_VMS:-2} poll_interval=${TART_RUNNERS_POLL_INTERVAL:-30}
+  local idle_timeout=${TART_RUNNERS_IDLE_TIMEOUT:-600} hard_timeout=${TART_RUNNERS_HARD_TIMEOUT:-21600}
+  local iterations=${TART_RUNNERS_ITERATIONS:-0} next_repo=0 count=0 repo n
+  local swept=false swept_vms=false delay remaining
+  local -a repos
+  read -r -a repos <<<"${TART_RUNNERS_REPOS:-jkp/coord jkp/dotfiles}"
+  [[ -n "${repos[0]:-}" ]] || die 'configure at least one repo'
+  for repo in "${repos[@]}"; do
+    [[ "$repo" =~ ^[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+$ && "$repo" != */. && "$repo" != */.. ]] ||
+      die 'expected repository names in owner/repo form'
+  done
+  for n in "$max_vms" "$poll_interval" "$idle_timeout" "$hard_timeout" "$iterations"; do
+    [[ "$n" =~ ^(0|[1-9][0-9]*)$ ]] || die 'expected whole-number runner limits and intervals'
+  done
+  (( poll_interval >= 15 )) || poll_interval=15
+  (( max_vms > 0 && idle_timeout > 0 && hard_timeout > 0 )) || die 'runner limits and timeouts must be positive'
+  mkdir "$work/cache"
+  while :; do
+    poll
+    count=$((count + 1))
+    if (( iterations > 0 && count >= iterations )); then break; fi
+    delay=$poll_interval
+    if (( retry_until > 0 )); then
+      remaining=$((retry_until - $(date +%s)))
+      if (( remaining > delay )); then delay=$remaining; fi
+    fi
+    pause "$delay"
+  done
+}
+
+case "${1:-}" in
+  build-image|supervise) action=$1; shift ;;
+  *) die 'usage: tart-runners {build-image [--force]|supervise}' ;;
+esac
+[[ "$image" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || die 'expected a local Tart image name'
+for n in "$cpus" "$memory" "$boot_timeout"; do
+  [[ "$n" =~ ^[1-9][0-9]*$ ]] || die 'expected positive CPU, memory and boot limits'
+done
+timeout_bin=$(command -v gtimeout || command -v timeout) || die 'GNU coreutils timeout is required'
+limit=("$timeout_bin" --foreground --kill-after=3)
+work=$(mktemp -d "${TMPDIR:-/tmp}/tart-runners.XXXXXXXX")
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+if [[ "$action" == build-image ]]; then
+  build_image "$@"
+else
+  [[ $# -eq 0 ]] || die 'usage: tart-runners supervise'
+  supervise
+fi
