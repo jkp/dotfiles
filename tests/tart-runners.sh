@@ -8,12 +8,15 @@ trap 'rm -rf "$WORK"' EXIT
 export TEST_PAT="keychain-canary-$RANDOM" TEST_JIT="jit-canary-$RANDOM"
 export TART_RUNNERS_REPOS='fixtures/quiet fixtures/wants-runner'
 export TART_RUNNERS_IMAGE='fixture-base' TART_RUNNERS_ITERATIONS=1
-export TART_RUNNERS_POLL_INTERVAL=15 TART_RUNNERS_BOOT_TIMEOUT=5
+export TART_RUNNERS_POLL_INTERVAL=15 TART_RUNNERS_BOOT_TIMEOUT=25
 export TART_RUNNERS_IDLE_TIMEOUT=10 TART_RUNNERS_HARD_TIMEOUT=12 TART_RUNNERS_MAX_VMS=2
 export TART_RUNNERS_CPUS=3 TART_RUNNERS_MEMORY_MB=6144
 export PATH="$WORK/bin:$PATH"
 
 mkdir "$WORK/bin"
+jq_bin=$(type -aP jq | awk '$0 !~ /\/mise\/shims\// && !found {print; found=1}')
+[[ -n "$jq_bin" ]] || { echo 'FAIL: jq is required'; exit 1; }
+ln -s "$jq_bin" "$WORK/bin/jq"
 cat > "$WORK/bin/tool" <<'STUB'
 #!/bin/bash
 set -euo pipefail
@@ -52,7 +55,11 @@ case "$tool" in
         [[ ! -f "$pidfile" ]] || kill "$(cat "$pidfile")" 2>/dev/null || true
         ;;
       delete) rm -rf "$STATE/vms/${2:?}" ;;
-      rename) test ! -e "$STATE/vms/$3"; mv "$STATE/vms/$2" "$STATE/vms/$3" ;;
+      rename)
+        [[ "$MODE" != publish-fail || "$2" != *-build-* || "$2" == *-previous ]] || exit 1
+        test ! -e "$STATE/vms/$3"
+        mv "$STATE/vms/$2" "$STATE/vms/$3"
+        ;;
       exec)
         case "$2" in
           -i) cat > "$STATE/exec.stdin" ;;
@@ -129,7 +136,7 @@ case "$tool" in
     ;;
   ssh)
     printf '%s\n' "$SSH_ASKPASS" > "$STATE/askpass-path"
-    [[ "$SSH_ASKPASS_REQUIRE" == force && "$(find "$SSH_ASKPASS" -perm 700)" == "$SSH_ASKPASS" ]]
+    [[ "$SSH_ASKPASS_REQUIRE" == force && "$(find "$SSH_ASKPASS" -perm 700)" == "$SSH_ASKPASS" ]] || exit 1
     [[ "$("$SSH_ASKPASS")" == admin ]]
     last=${!#}
     export HOME="$STATE/guest"
@@ -157,23 +164,24 @@ case "$tool" in
         [[ "$2" == 'Command Line Tools for Xcode-16.4' && "$MODE" != clt-fail ]]
         ;;
     esac ;;
+  xcode-select) [[ "$1" == -p ]] ;;
   brew) [[ "$1" == install && "$MODE" != agent-fail ]] ;;
   install)
     [[ "$MODE" != plist-fail ]] || exit 1
     dest=${!#}
     case "$dest" in
-      /Library/LaunchDaemons/*|/Library/LaunchAgents/*) cp "${@: -2:1}" "$HOME/${dest##*/}" ;;
+      /Library/LaunchDaemons/*|/Library/LaunchAgents/*) mkdir -p "$HOME${dest%/*}"; cp "${@: -2:1}" "$HOME$dest" ;;
       *) exit 96 ;;
     esac ;;
   tar)
     cat > "$STATE/archive.stdin"
-    [[ "$MODE" != extract-fail && -d "$HOME/actions-runner" ]]
+    [[ "$MODE" != extract-fail && -d "$HOME/actions-runner" ]] || exit 1
     touch "$HOME/actions-runner/run.sh"
     chmod 700 "$HOME/actions-runner/run.sh"
     ;;
   launchctl)
     case "$1" in
-      disable) [[ "$MODE" != sshd-fail ]]; touch "$STATE/sshd-disabled" ;;
+      disable) [[ "$MODE" != sshd-fail ]] || exit 1; touch "$STATE/sshd-disabled" ;;
       bootout) test -e "$STATE/sshd-disabled" ;;
       *) exit 97 ;;
     esac ;;
@@ -181,7 +189,7 @@ case "$tool" in
 esac
 STUB
 chmod +x "$WORK/bin/tool"
-for cmd in security sleep tart curl shasum ssh sudo softwareupdate brew install tar launchctl; do
+for cmd in security sleep tart curl shasum ssh sudo softwareupdate xcode-select brew install tar launchctl; do
   ln -s tool "$WORK/bin/$cmd"
 done
 
@@ -200,7 +208,10 @@ no_clone() { ! called '^tart clone ' || fail "cloned without capacity or demand"
 check_cleanup() {
   called '^tart stop .*tart-wants-runner-' || fail "VM was not stopped"
   called '^tart delete tart-wants-runner-' || fail "VM was not deleted"
-  [[ -z "$(ls "$STATE/vms" | grep -vFx "$TART_RUNNERS_IMAGE")" ]] || fail "test VM survived"
+  local vm
+  for vm in "$STATE/vms"/*; do
+    [[ "${vm##*/}" == "$TART_RUNNERS_IMAGE" ]] || fail "test VM survived"
+  done
   grep -q 'DELETE .*/fixtures/wants-runner/actions/runners/789$' "$STATE/api" || fail "registration survived"
 }
 terminate_at() {
@@ -208,11 +219,16 @@ terminate_at() {
   shift
   bash "$BIN" "$@" > "$STATE/out" 2>&1 &
   pid=$!
-  local deadline=$((SECONDS + 5))
+  local deadline=$((SECONDS + 20))
   until [[ -e "$STATE/$marker" || "$SECONDS" -ge "$deadline" ]] || ! kill -0 "$pid" 2>/dev/null; do /bin/sleep 0.02; done
-  kill -TERM "$pid" 2>/dev/null || fail "process exited before reaching $marker"
+  if [[ ! -e "$STATE/$marker" ]]; then
+    kill -TERM "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    fail "process did not reach $marker before the deadline"
+  fi
+  kill -TERM "$pid" 2>/dev/null || fail "process exited after reaching $marker"
   wait "$pid" || status=$?
-  [[ -e "$STATE/$marker" && "$status" == 143 ]] || fail "TERM at $marker returned $status"
+  [[ "$status" == 143 ]] || fail "TERM at $marker returned $status"
 }
 base() { mkdir "$STATE/vms/$TART_RUNNERS_IMAGE"; }
 
@@ -234,7 +250,8 @@ no_clone
 
 scenario capacity
 base
-TART_RUNNERS_ITERATIONS=2 run supervise || fail "capacity retry failed"
+TART_RUNNERS_ITERATIONS=2 TART_RUNNERS_POLL_INTERVAL=1 run supervise || fail "capacity retry failed"
+called '^sleep 15$' || fail "poll interval was not clamped"
 [[ -f "$STATE/revalidated" ]] || fail "second poll did not revalidate the run list"
 [[ "$(grep -c '^tart clone ' "$STATE/calls")" == 1 ]] || fail "did not wait for a free slot"
 grep -qi 'waiting' "$STATE/out" || fail "capacity wait was not reported"
@@ -244,7 +261,7 @@ for result in success failed idle hard signal; do
   scenario "$result"
   base
   case "$result" in
-    idle) TART_RUNNERS_IDLE_TIMEOUT=1 run supervise || fail "idle timeout stopped the supervisor" ;;
+    idle) TART_RUNNERS_IDLE_TIMEOUT=2 run supervise || fail "idle timeout stopped the supervisor" ;;
     hard) TART_RUNNERS_HARD_TIMEOUT=1 run supervise || fail "hard timeout stopped the supervisor" ;;
     signal) terminate_at runner-started supervise ;;
     *) run supervise || fail "supervisor failed" ;;
@@ -257,7 +274,10 @@ for result in success failed idle hard signal; do
   ! grep -qF "$TEST_PAT" "$STATE/calls" "$STATE/out" "$STATE/exec.stdin" || fail "PAT escaped the API header"
   ! grep -qF "$TEST_JIT" "$STATE/calls" "$STATE/out" || fail "JIT config escaped guest stdin"
 done
-grep -q 'GET .*/actions/runners/789$' "$WORK/idle/api" || fail "never checked whether the runner picked up a job"
+grep -q 'runner exited with status 0' "$WORK/success/out" || fail "successful runner completion was not observed"
+grep -q 'runner exited with status 7' "$WORK/failed/out" || fail "failed runner completion was not observed"
+[[ "$(grep -c 'GET .*/actions/runners/789$' "$WORK/idle/api")" -ge 2 ]] ||
+  fail "runner status was not rechecked before idle teardown"
 grep -qi 'idle timeout' "$WORK/idle/out" || fail "idle timeout was not reported"
 grep -qi 'hard.*timeout' "$WORK/hard/out" || fail "hard timeout was not reported"
 
@@ -271,7 +291,8 @@ scenario built
 run build-image || fail "image build failed"
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" ]] || fail "build was not renamed into place"
 grep -q 'brew shellenv' "$STATE/guest/.bash_profile" "$STATE/guest/.zprofile" || fail "login shells lack Homebrew"
-[[ -s "$STATE/guest/org.cirruslabs.tart-guest-agent.plist" && -s "$STATE/guest/org.cirruslabs.tart-guest-daemon.plist" ]] ||
+[[ -s "$STATE/guest/Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist" &&
+   -s "$STATE/guest/Library/LaunchDaemons/org.cirruslabs.tart-guest-daemon.plist" ]] ||
   fail "guest launch services were not installed"
 [[ "$(grep '^launchctl ' "$STATE/calls" | tail -1)" == 'launchctl bootout system/com.openssh.sshd' ]] || fail "sshd was not unloaded"
 [[ "$(grep -E '^(launchctl|tar|brew|install|softwareupdate) ' "$STATE/calls" | tail -1)" == 'launchctl bootout system/com.openssh.sshd' ]] ||
@@ -284,6 +305,13 @@ run build-image --force || fail "forced rebuild failed"
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" && ! -e "$STATE/vms/$TART_RUNNERS_IMAGE/old" ]] ||
   fail "forced rebuild did not replace the old image"
 
+scenario publish-fail
+base
+touch "$STATE/vms/$TART_RUNNERS_IMAGE/old"
+if run build-image --force; then fail "failed image publication returned success"; fi
+[[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" && -f "$STATE/vms/$TART_RUNNERS_IMAGE/old" ]] ||
+  fail "failed publication did not restore the previous image"
+
 for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail extract-fail sshd-fail build-signal; do
   scenario "$error"
   case "$error" in
@@ -295,7 +323,7 @@ for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail ext
     uncached) no_clone ;;
     checksum-fail)
       no_clone
-      [[ -z "$(find "$HOME" -type f -name '*.tar.gz')" ]] || fail "bad tarball remained cached" ;;
+      [[ -z "$(find "$HOME" -type f)" ]] || fail "bad tarball remained cached" ;;
     *) called '^tart delete ' || fail "failed build skipped cleanup" ;;
   esac
 done
