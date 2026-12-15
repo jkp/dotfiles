@@ -242,8 +242,11 @@ extends. Replaying an identical file writes nothing. Keep the file until
 the import is verified.
 
 Before importing more than one legacy file for the same repository,
-compare their sections for each exact PR and head. If one PR and head
-appears in several files with different verdicts and their order can't be
-established, don't import the stale one; record a fresh verdict instead.
+including before the delta pass, compare their sections for each exact PR
+and head. Every PR and head that appears in more than one file with
+different verdicts needs a fresh verdict recorded with `record-verdict`
+(without `--legacy`) before the import, even when you know which is newer:
+one import outranks another as a whole file, so a later file can restore a
+stale PASS for a PR it holds an older entry for.
 The fallback sampling-log path is the same file as the legacy verdict log,
 so carry its sampling counters forward when retiring the file.
