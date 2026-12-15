@@ -115,7 +115,9 @@ park it:
 
 Also record an exact-head entry ending in `- Verdict: **ESCALATE**`
 (section 6), so it supersedes any earlier PASS for that head and the
-checker refuses the merge. Save the packet once, as its own item in the
+checker refuses the merge. The escalation is enforced only once
+`record-verdict` exits 0; until then, treat the PR as possibly still
+mergeable by others and keep retrying (resolve an exit 3 first). Save the packet once, as its own item in the
 run's durable store, and park only this PR; other work carries on. It reaches Jamie with
 the run's other saved questions once the run is out of road, through
 the host's question tool when it has one. Do not repeat the ask in
@@ -200,7 +202,11 @@ complete entry, which supersedes the old one. Each recorded entry is
 judged on its own, newest first; the first that has a section for the PR
 and head decides, so make every entry complete. `check-verdict` reads the
 store and fails closed (exit 2, merge refused) when it cannot reach it, so
-retry once the store is back; never work around it. Start with a
+retry once the store is back; never work around it. An entry counts only
+once `record-verdict` exits 0. On exit 2 nothing was recorded: fix the
+cause and record it again. Exit 3 means the outcome is unknown for the
+named entry: check whether that entry is in the store before recording
+again, and never re-record an older verdict over a newer one. Start with a
 heading naming one PR, such as `## owner/name#n`, and add
 `- Head: <40-hex SHA>` using the full reviewed head. Older entries can
 instead identify the head as `(head <40-hex SHA>, …)` in the heading.
@@ -226,68 +232,29 @@ Repeat the full entry when re-gating.
 
 ### Store setup and migration
 
-`init-verdict-store` creates the table and its triggers that refuse
-updates and deletes. It is idempotent; run it once per deployment (step 2
-below). All three tools find the database through
-`~/.config/jamie-merge-gate/beads-dir` (under `$XDG_CONFIG_HOME` when set),
-which chezmoi renders on coord hosts from the same data as coord's
-`[registry] beads_dir`. It holds one absolute or `~/` path to a workspace
-that itself contains `.beads/metadata.json`, and each invocation reads it
-once and binds bd to exactly that workspace. Without
-the file, `check-verdict` denies every merge and `record-verdict` writes
-nothing.
+The operator runs `init-verdict-store` once; it creates the table and its
+triggers that refuse updates and deletes, and is idempotent. All three
+tools find the database through `~/.config/jamie-merge-gate/beads-dir`
+(under `$XDG_CONFIG_HOME` when set), which chezmoi renders on coord hosts
+from the same data as coord's `[registry] beads_dir`. It holds one
+absolute or `~/` path to a workspace that itself contains
+`.beads/metadata.json`; each invocation reads it once and binds bd to
+exactly that `.beads`. Without the file, `check-verdict` denies every
+merge and `record-verdict` writes nothing.
 
-To import a legacy per-host log, run
-`record-verdict --repo <owner/name> --legacy < <legacy log>`, naming the
-repository explicitly because file names can't be split reliably. The
-whole file becomes one legacy entry, so its latest section for each PR and
-head still wins within it. The stored text is the file's text, plus one
-trailing newline if it lacked one. Legacy imports never override a verdict
-recorded through `record-verdict`; among legacy imports, the later import
-wins. Always import whole files, never a tail: a tail is parsed on its
-own, so a fence it closes would open instead. Replaying an unchanged file
-writes nothing.
+Legacy per-host logs are imported whole with
+`record-verdict --repo <owner/name> --legacy < <legacy log>`, never as a
+tail: a tail is parsed on its own, so a fence it closes would open
+instead. Re-importing identical content writes nothing. Live records
+always outrank legacy imports; among legacy imports, the later import
+wins. During a cutover, withholding the tracker file enforces a merge
+pause, because `check-verdict` denies and `record-verdict` cannot write.
+Every unresolved conflict between legacy sources is recorded as a live
+ESCALATE for that exact PR and head before the tracker file is applied.
+The fallback sampling-log path is the same file as the legacy verdict log,
+so carry its sampling counters forward when retiring it.
 
-Cut over in this order. The pause is enforced: no host has the tracker
-file from deploy until reconciliation is done, so every coordinated merge
-is denied and no agent can record a live verdict meanwhile. Keep the pause
-to minutes. Every store command during the pause (init, imports, fresh
-verdicts) runs with a temporary `XDG_CONFIG_HOME` whose
-`jamie-merge-gate/beads-dir` names the workspace.
-
-1. Merge the change.
-2. On the operator's host, run `init-verdict-store` with the temporary
-   `XDG_CONFIG_HOME`.
-3. Deploy the skill and coord's config to every host back-to-back, without
-   `~/.config/jamie-merge-gate/beads-dir` (apply those targets only; a full
-   `chezmoi apply` would create the file and end the pause early). From
-   here every coordinated merge is denied: the pause has begun.
-4. On each host, for each legacy file, oldest first: rename it to
-   `<name>.migrated` (atomic on the same filesystem), then import the
-   renamed file whole with `--legacy`. A stale writer's later append then
-   creates a new file at the old path instead of being lost. If the
-   legacy path is a symlink, rename the link itself and import from its
-   target.
-5. Reconcile. Compare each repository's imported files section by section
-   for each exact PR and head. For every PR and head whose verdicts differ
-   across files, record a fresh live verdict with `record-verdict` (without
-   `--legacy`): the right verdict when you can resolve the conflict, and
-   otherwise an entry ending in `- Verdict: **ESCALATE**` for that exact
-   head, so the denial persists after activation. Do this even when you
-   know which file is newer: one import outranks another as a whole file,
-   so a later file can restore a stale PASS for a PR it holds an older
-   entry for.
-6. Sweep. On every host, any new file at an old legacy path is renamed and
-   imported whole exactly as in step 4, and its PRs and heads go through
-   step 5. Repeat until a sweep finds no new file anywhere.
-7. Immediately after a clean sweep, apply
-   `~/.config/jamie-merge-gate/beads-dir` on every host. This ends the
-   pause.
-8. Start a fresh file at each old legacy path that carries the sampling
-   counters forward (the fallback sampling-log path is the same file).
-   Then verify with `check-verdict` for a recent PR and head on each host.
-
-Residual risk: after step 7, an agent still following the old
+Residual risk: after activation, an agent still following the old
 instructions may append to a legacy file nobody reads again. Its merges
 are denied, but its escalation is invisible to the shared store, so
 re-gate any PR escalated during the cutover window.
