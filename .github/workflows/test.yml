@@ -6,27 +6,46 @@ on:
   pull_request:
     branches: [main]
 
+# One run per PR: a new push cancels the one in flight. Pushes to main never cancel.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","jkp-personal"]') }}
+  # Decide once whether a PR only touches skills/docs, so no job has to rediscover it.
+  # Runs on GitHub-hosted Linux, not the self-hosted pool: it only reads the diff, so
+  # it needn't wait for (or occupy) a runner, and a PR still gets routed if the pool is down.
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      mac: ${{ steps.classify.outputs.mac }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # Skip in-job, not with paths-ignore, so the check still reports on skill-only PRs.
-      - name: Check scope
-        id: scope
-        if: github.event_name == 'pull_request'
+      # Skip jobs by output, not with paths-ignore, so required checks still report.
+      - name: Classify changed files
+        id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          # Separate command so a failed diff stops the step instead of skipping the test.
-          changed=$(git diff --no-renames --name-only "origin/${{ github.base_ref }}...HEAD")
-          if [ -z "$changed" ] || grep -qv '^dot_agents/skills/' <<<"$changed"; then
-            echo run=true >> "$GITHUB_OUTPUT"
-          else
-            echo "Only agent skills changed; the bootstrap test can't see them."
-            echo run=false >> "$GITHUB_OUTPUT"
-          fi
+          # Separate command so a failed diff fails this job; `test` still runs without it.
+          changed=$(git diff --no-renames --name-only "origin/${BASE_REF:-main}...HEAD")
+          bash .github/scripts/classify-scope.sh "$EVENT" <<<"$changed" | tee -a "$GITHUB_OUTPUT"
+
+  # mac=false means skills/docs only: the macOS job is skipped, the bootstrap test
+  # can't see those files, and the skill-reading tests run here instead. An empty
+  # output (scope failed) counts as "run everything".
+  test:
+    needs: scope
+    if: ${{ !cancelled() }}
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","jkp-personal"]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Check merge-gate verdicts
         run: bash tests/merge-gate-check.sh
@@ -44,16 +63,27 @@ jobs:
         run: bash tests/tart-runners.sh
 
       - name: Install mise
-        if: steps.scope.outputs.run != 'false'
         uses: jdx/mise-action@v2
 
+      # test-macos runs every tests/*.sh; when it is skipped these still need to run.
+      # merge-gate-check.sh already ran above.
+      - name: Run skill-reading tests
+        if: needs.scope.outputs.mac == 'false'
+        run: |
+          mise x chezmoi@latest uv@latest -- bash tests/agent-skills.sh
+          mise x chezmoi@latest uv@latest -- bash tests/memory-staleness.sh
+          mise x chezmoi@latest uv@latest -- bash tests/nicely-hosts.sh
+          mise x chezmoi@latest uv@latest -- bash tests/coord-hooks.sh
+
       - name: Run tests
-        if: steps.scope.outputs.run != 'false'
+        if: needs.scope.outputs.mac != 'false'
         run: mise run test
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   test-macos:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mac != 'false' }}
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'macos-latest' || fromJSON('["self-hosted","macOS","ARM64","jkp-personal"]') }}
     steps:
       - uses: actions/checkout@v4
