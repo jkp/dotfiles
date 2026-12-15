@@ -18,7 +18,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 printf '[data]\nfixture = true\n' >"$WORK/none.toml"
 DEST="$WORK/home"
 mkdir -p "$DEST"
-cz() { chezmoi --source "$HERE" --config "$WORK/none.toml" --persistent-state "$WORK/state.boltdb" \
+chezmoi_bin="$(command -v chezmoi)"
+cz() { "$chezmoi_bin" --source "$HERE" --config "$WORK/none.toml" --persistent-state "$WORK/state.boltdb" \
     --destination "$DEST" --no-tty "$@"; }
 
 # Data for a host: on (listed in coord.hosts) or off; $2 sets onFailureBlock.
@@ -654,18 +655,48 @@ for machine in "darwin agatas-mac" "linux some-box"; do
     if managed $machine | grep -E '^(\.config/(coord/|mise/conf\.d/coord)|\.t3/)'; then fail "$machine gets coord"; fi
 done
 cfg_tmpl="$HERE/dot_config/coord/config.toml.tmpl"
+version_bin="$WORK/version-bin"
+mkdir -p "$version_bin"
+render_config() {
+    local fixture='{"chezmoi":{"hostname":"testhost","homeDir":"/home/example"},"coord":{"hosts":{"testhost":"~/coord-beads"}}}'
+    PATH="$version_bin" cz --override-data "${2:-$fixture}" \
+        execute-template <"$cfg_tmpl" >"$WORK/coord-$1.toml"
+}
+
+render_config missing
+cat >"$version_bin/coord" <<'SH'
+#!/bin/sh
+[ "$1" = --version ] || exit 2
+printf '%s\n' "$COORD_VERSION_TEXT"
+exit "${COORD_VERSION_STATUS:-0}"
+SH
+chmod +x "$version_bin/coord"
+COORD_VERSION_TEXT='coord 0.3.5' COORD_VERSION_STATUS=1 render_config failed
+COORD_VERSION_TEXT='unreadable version' render_config malformed
+COORD_VERSION_TEXT='coord 0.3.4' render_config old
+COORD_VERSION_TEXT='coord 0.3.5-rc.1' render_config prerelease
+COORD_VERSION_TEXT='coord 0.3.5' render_config supported
+COORD_VERSION_TEXT='coord 0.4.0' render_config newer
+python3 - "$WORK" <<'PY'
+import pathlib, sys, tomllib
+w = pathlib.Path(sys.argv[1])
+for case in ('missing', 'failed', 'malformed', 'old', 'prerelease', 'supported', 'newer'):
+    d = tomllib.loads((w / f'coord-{case}.toml').read_text())
+    want = {'registry': {'beads_dir': '~/coord-beads'}}
+    if case in ('supported', 'newer'):
+        want['hook'] = {'merge_check': ['/home/example/.agents/skills/jamie-merge-gate/check-verdict']}
+    assert d == want, (case, d)
+PY
+
 for host in tkol orchestra; do
-    cz --override-data "{\"chezmoi\":{\"hostname\":\"$host\",\"homeDir\":\"/Users/me\"}}" execute-template <"$cfg_tmpl" >"$WORK/coord-$host.toml"
+    COORD_VERSION_TEXT='coord 0.3.4' render_config "$host" "{\"chezmoi\":{\"hostname\":\"$host\"}}"
 done
 python3 - "$WORK" <<'PY'
 import pathlib, sys, tomllib
 w = pathlib.Path(sys.argv[1])
 for host, beads in (('tkol', '~/Work/personal/coord-beads'), ('orchestra', '~/Development/coord-beads')):
     d = tomllib.loads((w / f'coord-{host}.toml').read_text())
-    assert d == {
-        'registry': {'beads_dir': beads},
-        'hook': {'merge_check': ['/Users/me/.agents/skills/jamie-merge-gate/check-verdict']},
-    }, (host, d)
+    assert d == {'registry': {'beads_dir': beads}}, (host, d)
 PY
 
 # --- Codex trust, as Codex itself sees the rendered files (needs codex + node) ----

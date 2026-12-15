@@ -43,7 +43,8 @@ reports() {
 }
 
 cat >"$WORK/complete" <<EOF
-## example/repo#42 (head $head)
+## example/repo#42
+- Head: $head
 - Tier: \`low\`
 - Worst credible failure: A broken config prevents startup.
 - Detection / recovery: The smoke test checks startup.
@@ -62,6 +63,9 @@ EOF
 cp "$WORK/complete" "$log"
 run "complete entry with inline and bullet rules" 0
 
+sed "1s/$/ (head $head, re-gate)/; /^- Head:/d" "$WORK/complete" >"$log"
+run "legacy heading with an explicit head" 0
+
 sed -E '/Never-auto|Rules:|R[4-7]:/d' "$WORK/complete" >"$log"
 run "skipped procedure (#110 shape)" 1
 reports R2 R3 R4 R5 R6 R7 Never-auto
@@ -73,6 +77,17 @@ reports R2 R3 R4 R5 R6 R7
 sed -E '/R[4-7]:/d; s/Rules:.*/Rules: R2 – R7 PASS (the whole range reportedly passes)/' "$WORK/complete" >"$log"
 run "spaced range cannot count as the final rule" 1
 reports R2 R3 R4 R5 R6 R7
+
+for mention in 'R5 through R7' 'R5-R7' 'R5–R7' 'R5 to R7' 'see R7'; do
+    sed '/R7: PASS/d' "$WORK/complete" >"$log"
+    printf '\n- Rules: %s n/a (the existing review routing still applies).\n' "$mention" >>"$log"
+    run "range or prose cannot answer R7: $mention" 1
+    reports 'R7.*missing individual'
+done
+
+sed -E '/R7: PASS/d; /Rules:/s/\.$/; see R7 PASS (the existing review routing still applies)./' "$WORK/complete" >"$log"
+run "a later prose mention cannot answer R7" 1
+reports 'R7.*missing individual'
 
 sed -E 's/R4: n\/a .*/R4: n\/a — no auth/' "$WORK/complete" >"$log"
 run "rule evidence is too short" 1
@@ -111,13 +126,36 @@ sed "s/$head/$other/" "$WORK/complete" >"$log"
 run "head mismatch" 1
 reports 'example/repo#42'
 
+sed "s/$head/$other/" "$WORK/complete" >"$log"
+printf '\nThis verdict replaces head %s.\n' "$head" >>"$log"
+run "a head mentioned in prose does not inherit the verdict" 1
+reports 'example/repo#42'
+run "the replacement entry passes for its own head" 0 --head "$other"
+
+{
+    head -n 2 "$WORK/complete"
+    printf '\n### example/repo#43\n- Head: %s\n' "$other"
+    tail -n +3 "$WORK/complete"
+} >"$log"
+run "an incomplete entry cannot borrow its nested entry's verdict" 1
+reports R2 R3 R4 R5 R6 R7 Never-auto Tier 'Worst credible failure' Detection 'Verification budget' 'Scope-growth trigger' Rollback Verdict
+
+{
+    cat "$WORK/complete" "$WORK/complete"
+    printf '\n- Head: %s\n' "$other"
+} >"$log"
+run "a later entry with conflicting head fields cannot authorise either head" 1
+reports Head
+run "a conflicting head field cannot authorise the other head" 1 --head "$other"
+reports Head
+
 sed 's/example\/repo#42/example\/repo#420/' "$WORK/complete" >"$log"
 run "PR number mismatch" 1
 reports 'example/repo#42'
 
 {
     cat "$WORK/complete"
-    printf '\n### Re-gate\n- PR: example/repo#42\n- Reviewed head: %s\n- Verdict: **ESCALATE**\n' "$head"
+    printf '\n### Re-gate example/repo#42\n- Head: %s\n- Verdict: **ESCALATE**\n' "$head"
 } >"$log"
 run "later matching subsection supersedes a pass" 1
 reports R2 R3 R4 R5 R6 R7 Never-auto Tier 'Worst credible failure' Detection 'Verification budget' 'Scope-growth trigger' Rollback Verdict
@@ -130,8 +168,26 @@ run "later complete re-gate ends at the next higher heading" 0
 sed 's/\*\*PASS\*\*/**APPROVED BY JAMIE**/' "$WORK/complete" >"$log"
 run "Jamie approval without a record" 1
 reports Approval
-printf '\n- Approval: Jamie approved the scope in the recorded decision.\n' >>"$log"
-run "Jamie approval with a record" 0
+
+cp "$log" "$WORK/approval-base"
+for receipt in 'yes' 'Jamie approved the scope in the recorded decision' \
+    'Jamie approved on 2026-01-08' 'Approved on 2026-01-08 in thread example-decision'; do
+    cp "$WORK/approval-base" "$log"
+    printf '\n- Approval: %s\n' "$receipt" >>"$log"
+    run "Jamie approval needs the approver, date and decision reference: $receipt" 1
+    reports Approval
+done
+
+sed -e 's/`low`/`high`/' \
+    -e 's/clear (no secrets, contracts, or production change)/hit (the migration deletes production records)/' \
+    -e 's/R5: Pass/R5: FAIL/' "$WORK/approval-base" >"$WORK/escalated"
+printf '\n- Approval: Jamie approved on 2026-01-08 in thread example-decision.\n' >>"$WORK/escalated"
+cp "$WORK/escalated" "$log"
+run "recorded Jamie approval authorises a high-tier escalation with a failed rule and never-auto hit" 0
+
+sed -E '/R7: PASS|Never-auto|Rollback:/d; s/(R5: FAIL).*/\1/' "$WORK/escalated" >"$log"
+run "Jamie approval still requires every rule and its evidence, never-auto, and the risk profile" 1
+reports 'R5.*evidence' 'R7.*missing individual' Never-auto Rollback
 
 cp "$WORK/complete" "$log"
 cp "$SKILL/rules.md" "$WORK/rules.md"
@@ -143,3 +199,8 @@ run "missing log is an IO error" 2 --log-dir "$WORK/missing"
 grep -qi 'example-repo.md' "$WORK/out" "$WORK/err" || fail "missing log diagnostic omits its name"
 run "invalid head is a usage error" 2 --head bad
 grep -qi 'head' "$WORK/out" "$WORK/err" || fail "invalid head diagnostic omits the argument"
+
+printf '#!/bin/sh\necho "untrusted checkout" >&2\nexit 97\n' >"$WORK/bin/python3"
+chmod +x "$WORK/bin/python3"
+cp "$WORK/complete" "$log"
+PATH="$WORK/bin:$PATH" run "checker runs when a checkout Python shim refuses to run" 0
