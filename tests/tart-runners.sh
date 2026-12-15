@@ -11,6 +11,7 @@ export TART_RUNNERS_IMAGE='fixture-base' TART_RUNNERS_ITERATIONS=1
 export TART_RUNNERS_POLL_INTERVAL=15 TART_RUNNERS_BOOT_TIMEOUT=25
 export TART_RUNNERS_IDLE_TIMEOUT=10 TART_RUNNERS_HARD_TIMEOUT=12 TART_RUNNERS_MAX_VMS=2
 export TART_RUNNERS_CPUS=3 TART_RUNNERS_MEMORY_MB=6144
+export TART_RUNNERS_LABELS='["jkp-personal","aRm64","fixture-only"]' TART_RUNNERS_GROUP_ID=29
 
 mkdir "$WORK/bin"
 jq_bin=$(type -aP jq | awk '$0 !~ /\/mise\/shims\// && !found {print; found=1}')
@@ -20,9 +21,9 @@ timeout_bin=$(command -v gtimeout || command -v timeout)
 # Ubuntu's multicall coreutils requires its original executable name.
 ln -s "$timeout_bin" "$WORK/bin/${timeout_bin##*/}"
 export PATH="$WORK/bin:/usr/bin:/bin"
+# A PATH decoy must never be selected for a job boot.
 printf '#!/bin/sh\nexit 99\n' > "$WORK/bin/softnet"
-chmod +x "$WORK/bin/softnet"
-mv "$WORK/bin/softnet" "$WORK/softnet-fixture"
+chmod 0755 "$WORK/bin/softnet"
 TART_RUNNERS_VANILLA_IMAGE="fixture.invalid/sequoia@sha256:$(printf '%064d' 1)"
 export TART_RUNNERS_VANILLA_IMAGE
 cat > "$WORK/bin/tool" <<'STUB'
@@ -39,12 +40,18 @@ shutdown_guest() {
 case "$tool" in
   date) [[ "$*" == '+%s' ]]; cat "$STATE/time" ;;
   stat)
-    [[ "$*" == *softnet* ]] || exit 99
-    case "$MODE" in
-      softnet-nosuid) printf '0 755\n' ;;
-      softnet-user) printf '501 4755\n' ;;
-      *) printf '0 4755\n' ;;
-    esac ;;
+    target=${!#}
+    case "$target" in
+      "$TART_RUNNERS_SOFTNET"|"${TART_RUNNERS_SOFTNET%/*}") ;;
+      *) exit 99 ;;
+    esac
+    metadata=$(/usr/bin/stat "$@")
+    owner=0
+    if [[ ( "$MODE" == softnet-user && "$target" == "$TART_RUNNERS_SOFTNET" ) ||
+      ( "$MODE" == softnet-dir-user && "$target" == "${TART_RUNNERS_SOFTNET%/*}" ) ]]; then owner=501; fi
+    # Mock the UID only. stat, -u and -L see actual metadata on the fixtures.
+    printf '%s%s\n' "$owner" "${metadata#"${metadata%% *}"}"
+    ;;
   security)
     case "$MODE" in
       missing-key) exit 44 ;;
@@ -86,6 +93,9 @@ case "$tool" in
       set) test -d "$STATE/vms/$2"; [[ "$*" == *'--cpu 3'* && "$*" == *'--memory 6144'* ]] ;;
       run)
         name=${!#}
+        if [[ "$*" == *--net-softnet* ]]; then
+          type -P softnet > "$STATE/boot-softnet-path"
+        fi
         if [[ "$name" == *-build-* ]]; then
           trap 'exit 0' TERM
           printf '%s\n' "$name" >> "$STATE/boots"
@@ -189,10 +199,14 @@ case "$tool" in
       GET:*/actions/runs\?*)
         body='{"workflow_runs":[]}'
         if [[ "$MODE" == rate-* && ! -f "$STATE/rate-until" ]]; then
-          echo "$((now + 95))" > "$STATE/rate-until"
-          if [[ "$MODE" == rate-retry ]]; then
+          if [[ "$MODE" == rate-secondary ]]; then
+            code=403
+            echo "$((now + 60))" > "$STATE/rate-until"
+          elif [[ "$MODE" == rate-retry ]]; then
+            echo "$((now + 95))" > "$STATE/rate-until"
             code=429 extra=$'Retry-After: 95\r\n'
           else
+            echo "$((now + 95))" > "$STATE/rate-until"
             code=403 extra=$(printf 'X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: %s\r' "$((now + 95))")$'\n'
           fi
         elif [[ "$path" == *status=queued* && ( "$repo" == */wants-runner || "$MODE" == rotate ) ]]; then
@@ -200,6 +214,7 @@ case "$tool" in
           case "$MODE" in
             fork) head_repo="someone/fork" ;;
             no-demand|sweep|rate-*) id=456 ;;
+            delete-persistent) [[ ! -f "$STATE/delete-failed" ]] || id=456 ;;
             unsupported-label) id=457 ;;
           esac
           if [[ "$MODE" == capacity && "$input" == *'If-None-Match: "fixture"'* ]]; then
@@ -224,12 +239,19 @@ case "$tool" in
         printf '%s\n' "$payload" > "$STATE/jit-request"
         if [[ -n "$output" && "$output" != - ]]; then touch "$STATE/jit-on-disk"; fi
         code=201
-        body="{\"runner\":{\"id\":789},\"encoded_jit_config\":\"$TEST_JIT\"}" ;;
-      GET:*/actions/runners/789)
+        id=789
+        if [[ "$MODE" == delete-fail && -f "$STATE/delete-failed" ]]; then id=790; fi
+        body="{\"runner\":{\"id\":$id},\"encoded_jit_config\":\"$TEST_JIT\"}" ;;
+      GET:*/actions/runners/789|GET:*/actions/runners/790)
         if [[ "$MODE" == idle ]]; then body='{"busy":false}'; else body='{"busy":true}'; fi ;;
       DELETE:*/actions/runners/41) code=204 ;;
       DELETE:*/actions/runners/789)
-        if [[ "$MODE" == delete-fail ]]; then code=422; else code=404; fi ;;
+        if [[ "$MODE" == delete-persistent || ( "$MODE" == delete-fail && ! -f "$STATE/delete-failed" ) ]]; then
+          code=422; touch "$STATE/delete-failed"
+        else
+          code=404
+        fi ;;
+      DELETE:*/actions/runners/790) code=204 ;;
       *) exit 93 ;;
     esac
     printf 'HTTP/2 %s\r\netag: "fixture"\r\n%s\r\n' "$code" "$extra" > "$headers"
@@ -306,7 +328,7 @@ for cmd in date stat security sleep tart curl shasum ssh sudo softwareupdate xco
   ln -s tool "$WORK/bin/$cmd"
 done
 
-export MODE STATE HOME TMPDIR
+export MODE STATE HOME TMPDIR TART_RUNNERS_SOFTNET
 fail() { printf 'FAIL (%s): %s\n' "$MODE" "$*" >&2; cat "$STATE/out" "$STATE/calls" >&2; exit 1; }
 scenario() {
   MODE=$1 STATE="$WORK/$1"
@@ -314,8 +336,23 @@ scenario() {
   TMPDIR="$STATE/tmp"
   mkdir -p "$STATE/vms" "$STATE/guest" "$HOME" "$TMPDIR"
   printf '1000000\n' > "$STATE/time"
-  rm -f "$WORK/bin/softnet"
-  [[ "$MODE" == softnet-missing ]] || ln -s "$WORK/softnet-fixture" "$WORK/bin/softnet"
+  TART_RUNNERS_SOFTNET="$STATE/libexec/softnet"
+  mkdir -m 0755 "$STATE/libexec"
+  case "$MODE" in
+    softnet-missing) ;;
+    softnet-symlink)
+      printf '#!/bin/sh\nexit 99\n' > "$STATE/target"
+      chmod 4755 "$STATE/target"
+      ln -s "$STATE/target" "$TART_RUNNERS_SOFTNET" ;;
+    *)
+      printf '#!/bin/sh\nexit 99\n' > "$TART_RUNNERS_SOFTNET"
+      chmod 4755 "$TART_RUNNERS_SOFTNET"
+      case "$MODE" in
+        softnet-nosuid) chmod 0755 "$TART_RUNNERS_SOFTNET" ;;
+        softnet-dir-group-write) chmod 0775 "$STATE/libexec" ;;
+        softnet-dir-other-write) chmod 0757 "$STATE/libexec" ;;
+      esac ;;
+  esac
   : > "$STATE/calls"
   : > "$STATE/api"
 }
@@ -362,7 +399,8 @@ run supervise || fail "missing image caused a crash"
 no_clone
 grep -q 'run tart-runners build-image' "$STATE/out" || fail "missing image was not reported"
 
-for denied in softnet-missing softnet-nosuid softnet-user locked-key stuck-key; do
+for denied in softnet-missing softnet-nosuid softnet-symlink softnet-user softnet-dir-user \
+  softnet-dir-group-write softnet-dir-other-write locked-key stuck-key; do
   scenario "$denied"
   base
   run supervise || fail "preflight failure crashed the daemon"
@@ -395,7 +433,7 @@ done
 ! grep -Eq '^DELETE .*/(42|43)$' "$STATE/api" || fail "startup sweep deleted a live or unrelated registration"
 no_clone
 
-for mode in rate-retry rate-reset; do
+for mode in rate-retry rate-reset rate-secondary; do
   scenario "$mode"
   base
   TART_RUNNERS_ITERATIONS=2 run supervise || fail "rate limit stalled the supervisor"
@@ -416,10 +454,19 @@ first=$(head -1 <<<"$expected")
 scenario delete-fail
 base
 TART_RUNNERS_ITERATIONS=2 run supervise || fail "failed deletion stopped the supervisor"
-[[ "$(grep -c '^POST ' "$STATE/api")" -eq 2 && "$(grep -c '^DELETE ' "$STATE/api")" -eq 2 ]] ||
-  fail "failed deletion was retried indefinitely or blocked another job"
+[[ "$(grep -c '^POST ' "$STATE/api")" -eq 2 ]] || fail "failed deletion blocked another job"
 [[ "$(grep -c '^security ' "$STATE/calls")" -eq 2 ]] || fail "did not re-read the PAT on the next poll"
+deletes=$(awk '/^DELETE / {sub(".*/", "", $2); print $2}' "$STATE/api")
+[[ "$deletes" == $'789\n789\n790' ]] || fail "did not retry the failed registration before moving on"
 grep -qi 'could not delete.*runner' "$STATE/out" || fail "deletion failure was silent"
+check_cleanup
+
+scenario delete-persistent
+base
+TART_RUNNERS_ITERATIONS=6 run supervise || fail "permanent deletion failure stopped the supervisor"
+[[ "$(grep -c '^DELETE .*/789$' "$STATE/api")" -gt 1 && "$(grep -c '^DELETE .*/789$' "$STATE/api")" -lt 6 ]] ||
+  fail "permanent failure was not retried with a bound"
+[[ "$(grep -c '^security ' "$STATE/calls")" -eq 6 ]] || fail "retry interrupted the poll loop"
 check_cleanup
 
 scenario signal-capacity
@@ -465,10 +512,12 @@ for result in success failed idle hard signal; do
   check_cleanup
   called '^tart run .*--net-softnet( |$)' || fail "job VM did not use Softnet"
   ! called '^tart run .*--net-softnet-(allow|expose)' || fail "job VM bypassed Softnet isolation"
+  [[ "$(cat "$STATE/boot-softnet-path")" == "$TART_RUNNERS_SOFTNET" ]] ||
+    fail "Tart did not resolve the verified Softnet executable first"
   [[ ! -f "$STATE/jit-on-disk" ]] || fail "JIT config was written to a host file"
-  jq -e '.runner_group_id == 1 and .work_folder == "_work" and
-    (.labels | sort) == (["self-hosted","macOS","ARM64","jkp-personal"] | sort)' "$STATE/jit-request" >/dev/null ||
-    fail "JIT registration did not request the runner group and job labels"
+  jq -e --argjson group "$TART_RUNNERS_GROUP_ID" --argjson labels "$TART_RUNNERS_LABELS" \
+    '.runner_group_id == $group and .labels == $labels' "$STATE/jit-request" >/dev/null ||
+    fail "JIT registration did not carry the configured runner group and labels"
   [[ "$(cat "$STATE/exec.stdin")" == "$TEST_JIT" ]] || fail "JIT config was not sent via guest stdin"
   ! grep -qF "$TEST_PAT" "$STATE/calls" "$STATE/out" "$STATE/exec.stdin" || fail "PAT escaped the API header"
   ! grep -qF "$TEST_JIT" "$STATE/calls" "$STATE/out" || fail "JIT config escaped guest stdin"
