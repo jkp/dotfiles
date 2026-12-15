@@ -1,6 +1,6 @@
 ---
 name: jamie-merge-gate
-description: Jamie's personal auto-merge gate, invoked by a coordinating or reviewing agent whenever a PR under Jamie's merge authority reaches merge-ready, before any auto-merge is armed or merge is performed.
+description: Jamie's personal merge gate, invoked by a coordinating or reviewing agent when a PR under Jamie's merge authority is ready to merge at its reviewed head.
 ---
 
 # Jamie Merge Gate
@@ -14,8 +14,8 @@ Load this skill when any of these is true:
   authority for its delegates' PRs. Load it at setup, before delegating,
   so the charter below governs every PR the coordinator produces.
 - A PR created under Jamie's merge authority reaches merge-ready:
-  review approved, required checks green, merge gate passed. Load it
-  before arming auto-merge, before calling any merge tool, and before
+  review approved, required checks green, repository merge requirements met. Load it
+  before calling any merge tool and before
   reporting the PR as "left unmerged for Jamie's review".
 - You are the independent gate evaluator for such a PR.
 - Jamie catches something in a PR that existing review missed. Load it
@@ -41,9 +41,10 @@ charter governs every PR the coordinator produces:
 
 > Merge authority: you hold it for PRs this coordinator creates.
 > Apply the jamie-merge-gate skill to every such PR when it reaches
-> merge-ready. PASS arms auto-merge on the reviewed head without
-> asking me. ESCALATE saves one merge packet and parks; never re-ask.
-> Tier: high never auto-merges. I process escalations in batches.
+> merge-ready. On PASS, merge immediately at the reviewed head.
+> While required checks are pending, watch the PR and resume when they finish.
+> ESCALATE saves one merge packet and parks. High-tier PRs require my
+> recorded approval. I process escalations in batches.
 
 A coordinator set up this way must, for each delegate PR:
 
@@ -93,8 +94,8 @@ clean-checkout build + test pass, and the Risk profile tier from the
 `review-workflow` report or PR body (the rest of the profile is there too).
 Its output replaces the review comment and the required checks above; any
 MISSING or INVALID line is a missing input. Such a repository may have no
-branch protection or auto-merge. On PASS, use the same preflight and T3
-merge call below, with `auto: false` when auto-merge is unavailable.
+branch protection. On PASS, use the same preflight and direct T3 merge
+call below.
 
 **Repositories without either assessment mechanism.** First verify that the
 repository has neither a review-workflow Risk profile nor a `gate-evidence`
@@ -112,21 +113,25 @@ or relax the never-auto classes. A changed head needs a current assessment.
 If the reviewer cannot establish the required evidence, ESCALATE.
 
 This gate consumes that assessment. It may upgrade risk, add rules, or
-block auto-merge. It must never downgrade a tier, waive a finding, or
+require escalation. It must never downgrade a tier, waive a finding, or
 override a repo requirement.
 
 ## Flow
 
 Follow [GATE.md](GATE.md) for the full procedure. In short:
 
-1. Confirm exact head, required checks, review verdict, and Risk profile.
+1. Confirm exact head, green required checks, review verdict, and Risk
+   profile. While checks are pending, watch the PR and resume when they finish.
 2. Apply every rule in [rules.md](rules.md) against the PR metadata, file
    list, PR description / Risk profile, and review report.
 3. Return exactly one verdict:
-   - PASS: write the [verdict entry](GATE.md#verdict-entry), then run
-     `check-verdict` yourself before merging or arming auto-merge.
+   - PASS: write the [verdict entry](GATE.md#verdict-entry), run
+     `check-verdict` yourself, and merge immediately at the reviewed head.
    - ESCALATE: save one merge packet and park it for Jamie. Never re-ask
-     in later turns.
+     in later turns. When Jamie approves the exact head, record
+     `APPROVED BY JAMIE`, the approver, date, and thread or message
+     reference in a complete entry. That approval authorises an exact-head
+     merge for high-tier changes, failed rules, and never-auto hits.
 4. If the PR is a sampled spot check, audit the gate's own answers
    (see Sampling in GATE.md) instead of re-reviewing the whole diff.
 
@@ -134,9 +139,10 @@ The gate evaluator must not be the agent that implemented the change. If
 you implemented it, delegate the gate evaluation.
 
 Run `~/.agents/skills/jamie-merge-gate/check-verdict --repo <owner/name> --pr <n> --head <sha>`
-against the complete entry before an approved escalation too. Merge or arm
-auto-merge only through T3 `pull_request_merge`, with `repository`, `number`,
-`expectedHeadSha`, `method: "squash"`, and `auto`. Never pass `stack: true`.
+against the complete entry before an approved escalation too. Merge
+only through T3 `pull_request_merge`, with `repository`, `number`,
+the reviewed `expectedHeadSha`, `method: "squash"`, and `auto: false`.
+Never pass `stack: true`. Re-run the gate if the head changes.
 A coord denial is final for that entry. Fix the record and rerun the check.
 Never route around it via `gh`.
 
@@ -157,8 +163,9 @@ spot check, or after merge — first route the miss:
 
 ## Hard boundaries
 
-- Never arm auto-merge on a head that differs from the reviewed head.
-- Never auto-merge Tier: high. High always escalates.
+- Never arm auto-merge under this gate.
+- Escalate high-tier PRs, failed rules, and never-auto hits for Jamie's
+  recorded approval. Repository requirements still apply after approval.
 - Never merge to satisfy a schedule, a goal continuation, or a request
   to "keep going". Missing approval is a parked state, not a prompt
   to ask again.

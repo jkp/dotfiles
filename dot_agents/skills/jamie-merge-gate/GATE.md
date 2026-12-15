@@ -7,13 +7,11 @@ The growing judgement lives in [rules.md](rules.md).
 
 Run this procedure automatically when a PR under Jamie's merge
 authority reaches merge-ready (review approved, required checks
-green, merge gate passed). The coordinator or its independent
+green, repository merge requirements met). The coordinator or its independent
 gate evaluator runs it; Jamie does not request it per PR.
-Running it is a precondition for arming auto-merge, calling a merge
-tool, or reporting a PR ready. Skipping it and leaving a PR
-"unmerged for Jamie's review" is only correct when the verdict
-below is ESCALATE. Code review has already finished pre-submit;
-this procedure only decides merge authority (`PASS` or `ESCALATE`).
+Run it before calling a merge tool or reporting a PR ready. Code review
+has already finished pre-submit. This procedure decides merge authority
+(`PASS` or `ESCALATE`).
 
 ## 1. Gather inputs
 
@@ -33,9 +31,10 @@ modifying any worktree):
 - What merged to the base since the branch was cut. A clean textual
   merge can still break on a renamed prop or a changed default.
 
-If any input is stale (report head != PR head, checks pending on the
-reviewed head, findings unresolved), the verdict is ESCALATE with the
-missing input named. Never guess.
+While required checks are pending, the coordinator watches the PR and
+rechecks the current head and its checks when the watch wakes it.
+If review evidence is stale or findings are unresolved, the verdict is
+ESCALATE with the missing input named.
 
 In a local-evidence repository (see SKILL.md), `mise run gate-evidence --
 <pr>` supplies the head, review verdict, check status and tier in one
@@ -52,7 +51,7 @@ repository-required reviews and checks still apply.
 | --- | --- |
 | low | Eligible for PASS if all rules pass |
 | medium | Eligible for PASS if all rules pass |
-| high | ESCALATE always; prepare a merge packet |
+| high | ESCALATE for Jamie's approval |
 
 Jamie's rules may raise a PR above its floor. They may never lower it.
 
@@ -87,14 +86,15 @@ A stale or understated Risk profile is an ESCALATE with the gap named.
 All rules pass on the reviewed head, the tier allows PASS, checks are green,
 and findings are resolved. Append a complete verdict entry (section 6).
 Run `~/.agents/skills/jamie-merge-gate/check-verdict --repo <owner/name> --pr <n> --head <sha>`
-yourself before merging or arming auto-merge. Apply the same preflight
+yourself before merging. Apply the same preflight
 after Jamie approves an escalation.
 
-Merge or arm auto-merge only with T3 `pull_request_merge`. Pass
-`repository`, `number`, `expectedHeadSha`, and `method: "squash"`.
-Use `auto: true` to arm auto-merge or `auto: false` to merge directly when
-auto-merge is unavailable. Never pass `stack: true`. Coord checks the entry
-before the call and checkpoints the initiative record after the merge.
+Merge immediately with T3 `pull_request_merge` while the required checks
+are green on the reviewed head. Pass `repository`, `number`, the reviewed
+`expectedHeadSha`, `method: "squash"`, and `auto: false`. Never pass
+`stack: true` or arm auto-merge. Re-run the gate if the head changes.
+Coord checks the entry before the merge call and writes the initiative
+checkpoint when the T3 merge call completes.
 A coord denial is final for that entry. Correct the record and rerun the
 check before retrying through T3. Never work around the denial with `gh`.
 Report the PR, head SHA, tier, and any sampling selection.
@@ -116,6 +116,16 @@ and park only this PR; other work carries on. It reaches Jamie with
 the run's other saved questions once the run is out of road, through
 the host's question tool when it has one. Do not repeat the ask in
 goal continuations, scheduled wakes, or later turns.
+
+### APPROVED BY JAMIE
+
+When Jamie approves the escalated PR at its exact head, write a complete
+entry with the approval evidence. The recorded decision authorises the
+merge despite high tier, failed rules, or a never-auto hit. Keep each
+rule answer with its evidence, the never-auto status and evidence, and
+the full Risk profile. Run the same `check-verdict` preflight and merge
+directly at that head once required checks are green and any repository
+requirements have been met.
 
 ## 5. Learning capture
 
@@ -178,9 +188,13 @@ directory: it is published and shared across machines.
 ### Verdict entry
 
 Write verdicts to `${XDG_STATE_HOME:-$HOME/.local/state}/jamie-merge-gate/<owner>-<repo>.md`,
-even if you keep sampling counters beside the checkout. The checker reads
-the latest `##` or `###` section that names `owner/name#n` and the full
-reviewed head SHA. Repeat the full entry when re-gating.
+even if you keep sampling counters beside the checkout. Start with a
+heading naming one PR, such as `## owner/name#n`, and add
+`- Head: <40-hex SHA>` using the full reviewed head. Older entries can
+instead identify the head as `(head <40-hex SHA>, …)` in the heading.
+Each entry ends at the next heading, including a nested heading. The
+latest entry for the same PR and head supersedes the earlier ones.
+Repeat the full entry when re-gating.
 
 - Give `Tier:` (low, medium, or high), `Worst credible failure:`,
   `Detection:` (or `Detection / recovery:`), `Verification budget:`,
@@ -188,9 +202,9 @@ reviewed head SHA. Repeat the full entry when re-gating.
 - Give each live rule its own answer, such as `- R2: PASS — existing configs remain valid`
   or `R2 PASS (existing configs remain valid)`. Include at least 12 non-space
   characters of evidence per rule, including for `n/a`.
-- Record `Never-auto: clear` followed by evidence about the applicable classes.
+- Record `Never-auto: clear` or `Never-auto: hit` followed by evidence about
+  the applicable classes.
 - Write `Verdict: **PASS**` or `Verdict: **APPROVED BY JAMIE**`. For the latter,
-  add `Approval:` with evidence of Jamie's decision.
-
-Tier high, a never-auto hit, a failed rule, or an incomplete entry blocks
-the tool call, including for a recorded approval.
+  add `Approval:` with Jamie's name, the approval date in `YYYY-MM-DD` form,
+  and a thread or message reference. Include at least 20 non-space
+  characters, as in `Approval: Jamie approved on 2026-01-08 in thread example-decision`.
