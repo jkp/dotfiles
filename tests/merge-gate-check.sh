@@ -525,6 +525,17 @@ printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\nhook.budget_ms = 4500
 closed "a key is dotted" "$WORK/dotted.toml" COORD_CONFIG="$WORK/dotted.toml"
 printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\nmerge_check = [\n  "unused",\n]\n' >"$WORK/multiline-array.toml"
 closed "a value spans lines" "$WORK/multiline-array.toml" COORD_CONFIG="$WORK/multiline-array.toml"
+for bad in '~//coord-beads' '/abs//coord-beads' '~/a/./coord-beads' '~/a/../coord-beads' '~/coord-beads/..'; do
+    printf '[registry]\nbeads_dir = "%s"\n' "$bad" >"$WORK/segments.toml"
+    closed "beads_dir is $bad" "$WORK/segments.toml" COORD_CONFIG="$WORK/segments.toml"
+done
+for bad in 'budget_ms = "unterminated' 'merge_check = [' 'merge_check = ["a", "b"' 'budget_ms = 4500 extra' \
+    'budget_ms = 45x' 'merge_check = ["a" "b"]' 'flag = yes'; do
+    printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\n%s\n' "$bad" >"$WORK/value.toml"
+    closed "a value is not one complete TOML value: $bad" "$WORK/value.toml" COORD_CONFIG="$WORK/value.toml"
+done
+printf '[registry]\nbeads_dir = "~/coord-beads/" # trailing slash\n\n[hook]\nbudget_ms = 4500\nenabled = true\nmerge_check = [ "a", "b", ]\n' >"$WORK/values-ok.toml"
+COORD_CONFIG="$WORK/values-ok.toml" KEEP_STORE=1 run "strings, integers, booleans and one-line arrays are accepted" 0
 printf "[registry]\nbeads_dir = '~/coord-beads'\n" >"$WORK/literal.toml"
 closed "beads_dir is not the rendered basic string" "$WORK/literal.toml" COORD_CONFIG="$WORK/literal.toml"
 # bd's own settings from the caller never redirect the store; credentials still pass.
@@ -559,8 +570,10 @@ before="$(record_count)"
 record example/repo --legacy <"$WORK/legacy.md" || fail "replaying the legacy log failed: $(cat "$WORK/record-out")"
 [[ "$(record_count)" == "$before" ]] || fail "replaying an identical legacy log stored another record"
 KEEP_STORE=1 run "replaying an identical legacy log is a no-op" 0
-sed -n '/^## example\/repo#43/,$p' "$WORK/legacy.md" | record example/repo --legacy || fail "importing a legacy tail failed"
-KEEP_STORE=1 run "importing a tail of the legacy log resolves to the same verdict" 0
+{ cat "$WORK/legacy.md"; printf '\n'; fail_verdict; } >"$WORK/legacy-grown.md"
+record example/repo --legacy <"$WORK/legacy-grown.md" || fail "re-importing the grown legacy log failed"
+KEEP_STORE=1 run "re-importing the whole grown legacy log supersedes the earlier import" 1
+reports Verdict
 
 # Two importers of the same file: the one that loses the race reports the import, not an error.
 reset_store
@@ -593,13 +606,16 @@ cat "$WORK/complete" "$WORK/complete" | record example/repo --legacy || fail "im
 KEEP_STORE=1 run "a legacy import made after a live record still loses to it" 1
 reports Verdict
 
-# Between legacy records, the later import wins: a delta tail outranks the full file it extends.
+# Between legacy records, the later import wins: the grown file, re-imported whole, is judged as the
+# old checker read it, even when the earlier snapshot ended inside an open fence.
 reset_store
-cp "$WORK/complete" "$WORK/legacy-full.md"
-record example/repo --legacy <"$WORK/legacy-full.md" || fail "importing the full legacy log failed"
-fail_verdict | record example/repo --legacy || fail "importing the legacy delta failed"
-KEEP_STORE=1 run "a legacy tail imported after the full file outranks it" 1
+{ cat "$WORK/complete"; printf '\n```text\nan example still being written\n'; } >"$WORK/legacy-snapshot.md"
+record example/repo --legacy <"$WORK/legacy-snapshot.md" || fail "importing the snapshot failed"
+KEEP_STORE=1 run "a snapshot ending inside an open fence still admits its PASS" 0
+{ cat "$WORK/legacy-snapshot.md"; printf '```\n\n'; fail_verdict; } >"$WORK/legacy-later.md"
+record example/repo --legacy <"$WORK/legacy-later.md" || fail "re-importing the grown file failed"
+KEEP_STORE=1 run "the grown file that closes the fence and escalates denies, as the old checker did" 1
 reports Verdict
-record example/repo --legacy <"$WORK/legacy-full.md" || fail "replaying the full legacy log failed"
-KEEP_STORE=1 run "replaying the full legacy file does not outrank its newer tail" 1
+record example/repo --legacy <"$WORK/legacy-snapshot.md" || fail "replaying the snapshot failed"
+KEEP_STORE=1 run "replaying the older snapshot does not outrank the grown file" 1
 reports Verdict
