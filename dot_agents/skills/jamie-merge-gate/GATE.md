@@ -113,8 +113,10 @@ park it:
 - The single decision Jamie needs to make, in one sentence
 - Rollback / revert path
 
-Save the packet once, as its own item in the run's durable store,
-and park only this PR; other work carries on. It reaches Jamie with
+Also append an exact-head entry ending in `- Verdict: **ESCALATE**` to
+the gate log, so it supersedes any earlier PASS for that head and the
+checker refuses the merge. Save the packet once, as its own item in the
+run's durable store, and park only this PR; other work carries on. It reaches Jamie with
 the run's other saved questions once the run is out of road, through
 the host's question tool when it has one. Do not repeat the ask in
 goal continuations, scheduled wakes, or later turns.

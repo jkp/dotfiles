@@ -154,7 +154,8 @@ project's private tracker (`<checkout>-beads`), label it
   head and outcome. If the merge response leaves the state unconfirmed
   (for example, `state: null`), read the PR back with `pull_request_read`.
   If it reports `merged`, run `coord checkpoint "<PR, head and outcome>"`
-  by hand. For delivery through another route, such as a deploy or handoff, run
+  by hand. If it is still open (queued), watch the PR and run that
+  checkpoint when the watch reports the merge. For delivery through another route, such as a deploy or handoff, run
   `coord checkpoint "<what was delivered>"`. Update the record's
   acceptance or decisions yourself when a delivery changes them.
 - **Close carries the handoff.** Closing the key while the record is
@@ -194,8 +195,8 @@ items (one bead per key, assignee = owning thread); lineage is T3's.
 - **Register:** claim a main initiative with
   `coord register --initiative <key> --what "<one line>"` or a project
   sub-stream with `coord register --sub <initiative>/<scope> --what "<one line>"`.
-  In Codex, run `coord register` before your first delegate, launch, or
-  `t3_thread_send`.
+  In Codex, run `coord register` before your first delegate, launch,
+  `t3_thread_send`, or gated `pull_request_merge`.
 - **Single thread role:** by skill policy, each thread holds one role
   for its lifetime — never recycle or repurpose a thread across
   initiatives. Mechanically, the `coord` CLI enforces one open key at a
@@ -251,7 +252,8 @@ items (one bead per key, assignee = owning thread); lineage is T3's.
      outcome that answers to Jamie, `incident:` for an incident.
   3. **Let the keeper rename the thread.** If the title still has its raw
      prefix about a minute after launch, the launcher reads the thread and calls
-     `t3_thread_update(action="rename", threadId=<launched thread ID>, title=<title>)`.
+     `t3_thread_update(action="rename", threadId=<launched thread ID>, title=<title>)`,
+     passing the launch target's `environmentId` too when it ran on another host.
      Use the title for its role.
 
      - `main:` → `◆ <what>`
@@ -259,7 +261,8 @@ items (one bead per key, assignee = owning thread); lineage is T3's.
      - `sidequest:` → `◇ <what>`
      - `incident:` → `⚠ <what>`
 
-     For `sub:`, also call `t3_thread_organize(action="snooze", threadId=<launched thread ID>, snoozedUntil="9999-12-31T23:59:59.000Z")`.
+     For `sub:`, also call `t3_thread_organize(action="snooze", threadId=<launched thread ID>, snoozedUntil="9999-12-31T23:59:59.000Z")`,
+     with the same `environmentId`.
 - **Fresh coordinator from a keyless thread:** a thread that owns no
   key (an ad-hoc thread, or a coordinator that closed its key, e.g.
   for a retro) launches `main:<key> <what>` directly. The new thread
