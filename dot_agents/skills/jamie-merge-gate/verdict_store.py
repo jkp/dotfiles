@@ -65,9 +65,9 @@ def beads_dir():
     ):
         raise StoreError(f"tracker file {path} must hold one plain absolute or ~/ path, not {directory!r}")
     resolved = os.path.realpath(Path.home() / rest if directory.startswith("~/") else directory)
-    # bd -C walks up to a parent tracker, so a directory without its own .beads would read the wrong store.
-    if not os.path.isdir(os.path.join(resolved, ".beads")):
-        raise StoreError(f"tracker file {path} names {resolved}, which has no .beads directory")
+    # bd's workspace marker. bd is bound to this .beads through BEADS_DIR, which it treats as exact.
+    if not os.path.isfile(os.path.join(resolved, ".beads", "metadata.json")):
+        raise StoreError(f"tracker file {path} names {resolved}, which has no .beads/metadata.json")
     return resolved
 
 
@@ -91,8 +91,12 @@ def sql(query, readonly=False):
         if not key.startswith(("BEADS_", "BD_")) or key in KEPT_BD_VARS
     }
     env["BD_NON_INTERACTIVE"] = "1"
-    env["BD_DISABLE_METRICS"] = "1"  # bd would otherwise queue a usage event under ~/.beads
-    argv = ["bd", "-C", beads_dir(), "--actor", "jamie-merge-gate", *(["--readonly"] if readonly else []), "--json", "sql", query]
+    # bd would otherwise queue usage events and touch its flush marker under ~/.beads.
+    env["BD_DISABLE_METRICS"] = "1"
+    env["BD_DISABLE_EVENT_FLUSH"] = "1"
+    # Exact selection: unlike -C, an explicit BEADS_DIR never walks up to a parent workspace.
+    env["BEADS_DIR"] = os.path.join(beads_dir(), ".beads")
+    argv = ["bd", "--actor", "jamie-merge-gate", *(["--readonly"] if readonly else []), "--json", "sql", query]
     try:
         done = subprocess.run(
             argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=BD_TIMEOUT,

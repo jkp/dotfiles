@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -B
 """Append one merge-gate verdict entry, read from stdin, to the shared verdict store."""
 
 import argparse

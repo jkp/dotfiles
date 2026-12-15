@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -B
 """Create the shared merge-gate verdict table and its append-only triggers, if absent."""
 
 import argparse
