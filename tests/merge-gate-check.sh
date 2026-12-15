@@ -512,7 +512,7 @@ closed "the tracker file names another workspace" 'not found' XDG_CONFIG_HOME="$
 n=0
 for bad in '' $'\n' $'~/coord-beads\n~/elsewhere\n' $'~/coord-beads\n\n' $'~/coord-beads\r\n' 'coord-beads' \
     '~//coord-beads' "/abs//coord-beads" '~/a/./coord-beads' '~/a/../coord-beads' '~/coord-beads/..' \
-    $'~/coord\tbeads' '~'; do
+    $'~/coord\tbeads' '~' $'~/coord\xc2\x85beads' $'~/coord\xc2\x9bbeads' $'~/coord\xe2\x80\xa8beads'; do
     n=$((n + 1))
     tracker_file "bad$n" "$bad"
     closed "the tracker file holds $(printf '%q' "$bad")" "$WORK/xdg-bad$n" XDG_CONFIG_HOME="$WORK/xdg-bad$n"
@@ -534,6 +534,30 @@ printf '~/coord-beads\n' >"$dir_file"
 [[ "$(record_count)" == 1 ]] || fail "the record did not land whole in the store resolved at the start"
 grep -q '"rows": \[\]' "$HOME/swapped/fake-verdicts.json" || fail "chunks leaked into the store named mid-write"
 echo "PASS: a write stays in the store resolved when it started"
+
+# ... and in the directory resolved then, even if a symlink in its path is retargeted mid-write.
+for store in store-a store-b; do
+    mkdir -p "$HOME/$store"
+    printf '{"rows": [], "triggers": []}' >"$HOME/$store/fake-verdicts.json"
+done
+ln -s "$HOME/store-a" "$HOME/store-link"
+printf '~/store-link\n' >"$dir_file"
+FAKE_BD_SWAP_LINK="$HOME/store-link" FAKE_BD_SWAP_TO="$HOME/store-b" record <"$WORK/large" \
+    || fail "recording while a symlink is retargeted failed: $(cat "$WORK/record-out")"
+printf '~/store-a\n' >"$dir_file"
+[[ "$(record_count)" == 1 ]] || fail "the record did not land whole in the directory resolved at the start"
+grep -q '"rows": \[\]' "$HOME/store-b/fake-verdicts.json" || fail "chunks leaked into the symlink's new target"
+printf '~/coord-beads\n' >"$dir_file"
+echo "PASS: a write stays in the physical directory resolved when it started"
+
+# check-verdict reads with bd --readonly, which skips bd's startup maintenance; recording stays writable.
+reset_store
+FAKE_BD_CALL_LOG="$WORK/record-calls" record <"$WORK/complete" || fail "recording failed: $(cat "$WORK/record-out")"
+! grep -q '^readonly' "$WORK/record-calls" || fail "record-verdict must not use --readonly: $(cat "$WORK/record-calls")"
+FAKE_BD_CALL_LOG="$WORK/check-calls" KEEP_STORE=1 run "check-verdict admits through a read-only bd call" 0
+[[ "$(cat "$WORK/check-calls")" == "readonly SELECT" ]] \
+    || fail "check-verdict must make exactly one read-only SELECT: $(cat "$WORK/check-calls")"
+echo "PASS: check-verdict makes one read-only SELECT"
 
 # bd's own settings from the caller never redirect the store; credentials still pass.
 KEEP_STORE=1 BD_JSON_ENVELOPE=1 BEADS_DIR="$WORK/elsewhere" run "the caller's BD_/BEADS_ settings are ignored" 0
