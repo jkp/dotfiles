@@ -24,6 +24,8 @@ BD_TIMEOUT = 30
 SEQ_ATTEMPTS = 8
 # Dolt refuses a commit whose rows collide on (repo, seq) with a concurrent writer's.
 SEQ_CONFLICT = re.compile(r"constraint violation|duplicate entry|deadlock|serializ|try restarting", re.IGNORECASE)
+# A MySQL error code, as the server's own reply carries it: the statement failed and nothing was written.
+SERVER_ERROR = re.compile(r"\bError \d+ \([0-9A-Z]{5}\)")
 # The caller's bd settings could point bd at another database; credentials cannot (as coord does).
 KEPT_BD_VARS = {"BEADS_DOLT_PASSWORD", "BEADS_CREDENTIALS_FILE", "BEADS_DOLT_CREDENTIAL_COMMAND"}
 
@@ -36,6 +38,10 @@ class StoreError(Exception):
 
 class NotRun(StoreError):
     """bd never started, so the statement certainly did not run."""
+
+
+class Refused(StoreError):
+    """bd or the server answered with an error, so the statement certainly wrote nothing."""
 
 
 class OutcomeUnknown(StoreError):
@@ -122,11 +128,16 @@ def sql(query, readonly=False):
     except (UnicodeError, ValueError):
         result = None
     if isinstance(result, dict) and "error" in result:
-        raise StoreError(f"bd sql failed: {result['error']}")
+        message = str(result["error"])
+        # bd reports its own pre-statement failures without "exec error"/"query error"; the server's carry a code.
+        # Anything else (a dropped connection, say) leaves the statement's fate open.
+        definite = SERVER_ERROR.search(message) or not re.match(r"(exec|query) error", message)
+        raise (Refused if definite else StoreError)(f"bd sql failed: {message}")
     if done.returncode != 0:
         lines = [line.strip() for line in done.stderr.decode("utf-8", "replace").splitlines() if line.strip()]
-        # The cause comes last: bd prints warnings (deprecations and the like) first.
-        raise StoreError(" | ".join(lines[-3:]) if lines else f"bd sql exited with status {done.returncode}")
+        # As coord does: bd's "Error" line explains the failure; warnings come before it and hints after.
+        error = next((line for line in lines if line.startswith("Error")), None)
+        raise StoreError(error or " | ".join(lines[-3:]) or f"bd sql exited with status {done.returncode}")
     if result is None:
         raise StoreError("bd sql printed output that is not JSON")
     return result
@@ -137,7 +148,8 @@ def write(query):
     result = sql(query)
     if not isinstance(result, dict):
         raise StoreError(f"unexpected bd sql write result: {str(result)[:200]}")
-    return result.get("rows_affected")
+    count = result.get("rows_affected")
+    return count if type(count) is int else None
 
 
 def rows(query, readonly=False):
@@ -172,17 +184,17 @@ def chunks(data):
 def record(repo, entry_text, legacy=False):
     """Appends one record; returns its entry id and chunk count, or a count of 0 if a legacy import already exists."""
     repo = repo_name(repo)
-    beads_dir()  # a bad tracker file is a plain failure, before any write can leave an unknown outcome
-    entry, present = uuid.uuid4().hex, {}
+    entry = uuid.uuid4().hex
     if legacy:
         # A replayed import must not become a newer record that outranks later ones.
         entry = hashlib.sha256(repo.encode() + b"\0" + entry_text.encode("utf-8")).hexdigest()[:32]
-        # Chunks left by an interrupted import of the same text are identical, so keep them.
-        present = imported_chunks(entry)
-        if imported(present):
-            return entry, 0
-    host = socket.gethostname().split(".")[0]
     parts = chunks(entry_text.encode("utf-8"))
+    # Also proves the tracker and the store work before any write, so a failure here is plainly "not written".
+    # Chunks left by an interrupted import of the same text are identical, so keep them.
+    present = entry_chunks(entry)
+    if legacy and complete(present, len(parts)):
+        return entry, 0
+    host = socket.gethostname().split(".")[0]
     columns = f"INSERT INTO {TABLE} (repo, entry, chunk, last, seq, legacy, recorded_host, body)"
     try:
         for index, part in enumerate(parts[:-1]):
@@ -193,7 +205,7 @@ def record(repo, entry_text, legacy=False):
                 raise StoreError(f"chunk {index} of entry {entry} was not inserted")
     except StoreError as exc:
         # Another importer of the same file may have won the race.
-        if legacy and imported(imported_chunks(entry)):
+        if legacy and complete(entry_chunks(entry), len(parts)):
             return entry, 0
         if legacy and "duplicate" in str(exc).lower():
             raise StoreError(f"an identical legacy import is in progress; rerun once it finishes ({exc})") from exc
@@ -204,37 +216,59 @@ def record(repo, entry_text, legacy=False):
     )
     for attempt in range(SEQ_ATTEMPTS):
         try:
-            inserted = write(final)
-            break
+            receipt = sql(final)
         except NotRun:
             raise
-        except StoreError as exc:
-            # A failed call may still have committed, so read the entry back before retrying or reporting.
-            try:
-                seen = imported_chunks(entry)
-            except StoreError as lookup:
-                raise OutcomeUnknown(
-                    f"outcome unknown for entry {entry}: check before re-recording; never re-record an older "
-                    f"verdict over a newer one (write: {exc}; read-back: {lookup})"
-                ) from lookup
-            if imported(seen):
-                # Ours, or for a legacy import possibly an identical concurrent one.
-                return entry, 0 if legacy else len(parts)
+        except Refused as exc:
+            # Nothing of ours was written. A legacy import may have lost to an identical concurrent one.
+            if legacy and complete(entry_chunks(entry), len(parts)):
+                return entry, 0
             if attempt + 1 == SEQ_ATTEMPTS or not SEQ_CONFLICT.search(str(exc)):
                 raise
-    if inserted != 1:
-        raise StoreError(f"the final chunk of entry {entry} was not inserted")
-    return entry, len(parts)
+            continue
+        except StoreError as exc:
+            problem = str(exc)
+        else:
+            count = receipt.get("rows_affected") if isinstance(receipt, dict) else None
+            if type(count) is int and count == 1:
+                return entry, len(parts)
+            problem = f"unexpected receipt {str(receipt)[:200]}"
+        # The statement may have committed, or may still: read the entry back and never retry blind.
+        unknown = f"outcome unknown for entry {entry}: check before re-recording; never re-record an older verdict over a newer one"
+        try:
+            seen = entry_chunks(entry)
+        except StoreError as lookup:
+            raise OutcomeUnknown(f"{unknown} (write: {problem}; read-back: {lookup})") from lookup
+        if complete(seen, len(parts)):
+            # Ours, or for a legacy import possibly an identical concurrent one.
+            return entry, 0 if legacy else len(parts)
+        raise OutcomeUnknown(f"{unknown} (write: {problem}; read-back found no complete record)")
+    raise AssertionError("unreachable: the last attempt returns or raises")
 
 
-def imported_chunks(entry):
-    """Chunk number -> final flag for the rows of one entry."""
-    return {row.get("chunk"): flag_value(row, "last") for row in rows(f"SELECT chunk, last FROM {TABLE} WHERE entry = {text(entry)}")}
+def entry_chunks(entry):
+    """Chunk number -> (final flag, seq) for the rows of one entry. Malformed rows raise StoreError."""
+    found = {}
+    for row in rows(f"SELECT chunk, last, seq FROM {TABLE} WHERE entry = {text(entry)}"):
+        chunk, seq = row.get("chunk"), row.get("seq")
+        # Exact types: True and 1.0 would otherwise pass for chunk 1.
+        if (
+            not all(key in row for key in ("chunk", "last", "seq"))
+            or type(chunk) is not int or chunk < 0 or chunk in found
+            or not (seq is None or type(seq) is int)
+        ):
+            raise StoreError(f"malformed rows for entry {entry}: {str(row)[:200]}")
+        found[chunk] = (flag_value(row, "last"), seq)
+    return found
 
 
-def imported(chunks_seen):
-    n = len(chunks_seen)
-    return n > 0 and set(chunks_seen) == set(range(n)) and [chunks_seen[i] for i in range(n)] == [False] * (n - 1) + [True]
+def complete(found, count):
+    """Whether entry_chunks found exactly chunks 0..count-1, with only the last final and carrying a seq."""
+    final = count - 1
+    return set(found) == set(range(count)) and all(
+        (last and seq is not None and seq >= 1) if chunk == final else (not last and seq is None)
+        for chunk, (last, seq) in found.items()
+    )
 
 
 def flag_value(row, key):
@@ -264,8 +298,11 @@ def read(repo):
         parts = entries.setdefault(entry, {})
         if chunk in parts:
             raise StoreError(f"corrupt verdict record {entry} for {repo}: duplicate chunk {chunk}")
+        if not body:
+            # Writers never store an empty chunk; one would hide the record it belongs to.
+            raise StoreError(f"corrupt verdict record {entry} for {repo}: empty chunk {chunk}")
         parts[chunk] = (last, seq, legacy, body)
-    complete, seqs = [], {}
+    records, seqs = [], {}
     for entry, parts in entries.items():
         n = len(parts)
         # A writer that died mid-record leaves no final chunk: skip it. Anything else malformed is corruption.
@@ -279,8 +316,11 @@ def read(repo):
         if seq in seqs:
             raise StoreError(f"corrupt verdict records {seqs[seq]} and {entry} for {repo}: both have seq {seq}")
         seqs[seq] = entry
-        complete.append((not legacy, seq, "".join(parts[i][3] for i in range(n))))
-    return [body for _, _, body in sorted(complete, key=lambda item: item[:2], reverse=True)]
+        body = "".join(parts[i][3] for i in range(n))
+        if not body.strip():
+            raise StoreError(f"corrupt verdict record {entry} for {repo}: blank body")
+        records.append((not legacy, seq, body))
+    return [body for _, _, body in sorted(records, key=lambda item: item[:2], reverse=True)]
 
 
 def init():
@@ -303,7 +343,8 @@ def init():
         "CHECK (last IN (0, 1)), "
         "CHECK (legacy IN (0, 1)), "
         "CHECK (chunk >= 0), "
-        "CHECK ((last = 1 AND seq IS NOT NULL AND seq >= 1) OR (last = 0 AND seq IS NULL)))"
+        "CHECK ((last = 1 AND seq IS NOT NULL AND seq >= 1) OR (last = 0 AND seq IS NULL)), "
+        "CHECK (CHAR_LENGTH(body) > 0))"
     )
     existing = {
         str(row.get("TRIGGER_NAME")) for row in rows(
