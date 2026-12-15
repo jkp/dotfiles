@@ -146,7 +146,12 @@ can hold detail; never keep competing progress ledgers.
 **Beads record ↔ coord key.** When the record is a bead in the
 project's private tracker (`<checkout>-beads`), label it
 `initiative:<key>` with the same key as your `main:<key>` (or
-`sidequest:<key>`), so coord can find it mechanically:
+`sidequest:<key>`), so coord can find it mechanically. Put
+`initiative:<key>` only on that single authoritative record bead —
+never on child tasks, bugs, or merge packets (link those with
+parent/dependency relationships instead), or `coord`'s automatic
+checkpointing and close-handoff lookup fail on multiple non-closed
+matches:
 
 - **Checkpoint confirmed merges.** Merge with T3's `pull_request_merge`
   using the reviewed `expectedHeadSha` and `auto: false`. On a confirmed
@@ -323,7 +328,11 @@ Lineage follows who accepts the work, not who noticed it:
   with Jamie: it answers and asks Jamie directly in its own thread,
   stays `Active` (unsnoozed), and never uses the `sub:` upward-only
   reporting brief (at most an optional one-line completion FYI back
-  to the launching coordinator via `t3_thread_send`).
+  to the launching coordinator via `t3_thread_send`). Litmus test: if
+  the work is on your critical path, returns a verdict or deliverable
+  that you accept, or you are instructing it to snooze and report back
+  to you, it is **not** a `sidequest:` — use `delegate_task` or a
+  reusable `sub:<initiative>/<project>@<host>` worker pool instead.
 - **Finding** (`coord finding add --key <key> "<title>"`): discovered
   work not done now; the default for a discovery off your path.
 
