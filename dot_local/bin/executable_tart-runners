@@ -57,9 +57,9 @@ stop_vm() {
 
 delete_vm() {
   local names
-  # A loaded host can take more than 10s to delete a VM. 45s keeps a shutdown cleanup (stop, delete, runner
-  # deregistration) inside pitchfork's 90s stop budget.
-  if "${limit[@]}" 45 tart delete "$1" >/dev/null 2>&1; then return 0; fi
+  # A loaded host can take more than 10s to delete a VM. With kill grace, shutdown cleanup is stop 15s, delete
+  # 33s, list 13s and deregistration 12s: 73s, inside pitchfork's 90s stop budget even with a delete in flight.
+  if "${limit[@]}" 30 tart delete "$1" >/dev/null 2>&1; then return 0; fi
   names=$(local_vms) || return
   ! grep -Fx -- "$1" >/dev/null <<<"$names" || return 1
   report_orphan "$1"
@@ -70,8 +70,9 @@ delete_vm() {
 report_orphan() {
   local name=$1 dir="$vms_dir/$1"
   [[ -n "$vms_dir" && "$name" =~ $job_vm_pattern && "$name" != "$image" && "$name" != "$image"-* ]] || return 0
-  [[ -d "$dir" && ! -L "$dir" ]] || return 0
-  log "orphaned VM directory $dir; remove it by hand"
+  [[ -d "$dir" && ! -L "$dir" && ! -e "$dir/disk.img" ]] || return 0
+  # A report is advice: failing to write it must not fail the delete and hold the VM slot.
+  log "orphaned VM directory $dir; remove it by hand" || true
 }
 
 delete_runner() {
@@ -597,6 +598,8 @@ startup_sweep() {
       stop_vm "$name"
       delete_vm "$name" || { log "could not delete leftover VM $name"; return 1; }
     done <<<"$names"
+    # Re-read the listing: a VM restored while the leftovers above were deleted is no longer an orphan.
+    [[ -z "$vms_dir" ]] || names=$(local_vms) || { log 'could not inspect leftover Tart VMs'; return 1; }
     [[ -z "$vms_dir" ]] || for dir in "$vms_dir/$runner_prefix"*; do
       name=${dir##*/}
       ! grep -Fx -- "$name" >/dev/null <<<"$names" || continue

@@ -140,7 +140,9 @@ case "$tool" in
           touch "$STATE/vms/${2:?}/orphan"
           exit 124
         fi
-        rm -rf "$STATE/vms/${2:?}" ;;
+        rm -rf "$STATE/vms/${2:?}"
+        # Something restores the orphaned VMs while startup cleanup runs, so Tart lists them again.
+        [[ "$MODE" != orphan-sweep-restored ]] || rm -f "$STATE"/vms/*/orphan ;;
       rename)
         [[ "$MODE" != publish-fail || "$2" != *-build-* || "$2" == *-previous ]] || exit 1
         if [[ "$2" == *-build-* && "$2" != *-previous ]]; then
@@ -680,6 +682,13 @@ grep -Fxq "tart delete $vm" "$STATE/calls" || fail "VM was not deleted"
 grep -q 'DELETE .*/fixtures/wants-runner/actions/runners/789$' "$STATE/api" || fail "registration survived"
 [[ -d "$STATE/vms/$vm" ]] || fail "removed a VM directory by hand"
 orphan_log "$STATE/vms/$vm" || fail "the orphaned VM directory was not reported"
+
+scenario orphan-sweep-restored
+base
+mkdir -p "$STATE/vms/tart-runners-recovered-1" "$STATE/vms/tart-runners-coord-1797355585-32813-350"
+touch "$STATE/vms/tart-runners-coord-1797355585-32813-350/orphan"
+run supervise || fail "startup cleanup failed"
+! grep -q 'orphaned VM directory' "$STATE/out" || fail "reported a VM that Tart lists again"
 
 scenario orphan-sweep
 base
