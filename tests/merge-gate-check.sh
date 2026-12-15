@@ -349,8 +349,28 @@ KEEP_STORE=1 run "commit order (seq), not row id, decides: the PASS committed la
 reset_store
 record <"$WORK/complete" || fail "recording a complete entry failed"
 fail_verdict >"$WORK/fail-whole"
-seed 3 0 0 - 0 "$WORK/fail-0" 4 0 0 - 0 "$WORK/fail-0" 4 2 1 9 0 "$WORK/fail-1" 5 0 0 - 0 "$WORK/fail-whole"
-KEEP_STORE=1 run "incomplete entries (crashed writer, missing chunk, no final chunk) are ignored" 0
+seed 3 0 0 - 0 "$WORK/fail-0" 4 0 0 - 0 "$WORK/fail-0" 4 2 0 - 0 "$WORK/fail-1" 5 0 0 - 0 "$WORK/fail-whole"
+KEEP_STORE=1 run "unfinished entries (no final chunk, with or without gaps) are ignored" 0
+
+# A finalised record that is not exactly chunks 0..n-1 is corruption: never fall back to an older PASS.
+corrupt() { # corrupt <label> <entry-number> <seed args...>
+    local label="$1" number="$2" status=0
+    shift 2
+    reset_store
+    record <"$WORK/complete" || fail "recording a complete entry failed"
+    seed "$@"
+    "${checker[@]}" >"$WORK/out" 2>"$WORK/err" || status=$?
+    [[ "$status" -eq 2 ]] || fail "$label: expected exit 2, got $status: $(cat "$WORK/out" "$WORK/err")"
+    [[ "$(wc -l <"$WORK/out")" -eq 1 && ! -s "$WORK/err" ]] || fail "$label: expected one stdout line only: $(cat "$WORK/out" "$WORK/err")"
+    grep -q 'example/repo' "$WORK/out" && grep -q "$(eid "$number")" "$WORK/out" \
+        || fail "$label: the diagnostic must name the repository and entry: $(cat "$WORK/out")"
+    echo "PASS: fails closed on $label"
+}
+corrupt "a final chunk whose earlier chunks are missing" 6 6 2 1 90 0 "$WORK/fail-whole"
+corrupt "a final chunk after a gap" 6 6 0 0 - 0 "$WORK/fail-0" 6 2 1 90 0 "$WORK/fail-1"
+corrupt "two final chunks in one record" 6 6 0 1 90 0 "$WORK/fail-0" 6 1 1 91 0 "$WORK/fail-1"
+corrupt "a final flag before the last chunk" 6 6 0 1 90 0 "$WORK/fail-0" 6 1 0 - 0 "$WORK/fail-1"
+corrupt "two records sharing a sequence number" 7 6 0 1 90 0 "$WORK/fail-whole" 7 0 1 90 0 "$WORK/pass-0"
 
 # A writer that loses the race for the next sequence number retries; one that keeps losing records nothing.
 reset_store
@@ -475,6 +495,12 @@ printf '[registry]\nbeads_dir = "~/coord-beads\\U0001F600"\n' >"$WORK/escape.tom
 closed "beads_dir has an escape" "$WORK/escape.toml" COORD_CONFIG="$WORK/escape.toml"
 printf '[registry]\nbeads_dir = "~/coord-beads"\nbeads_dir = "~/elsewhere"\n' >"$WORK/twice.toml"
 closed "beads_dir appears twice" "$WORK/twice.toml" COORD_CONFIG="$WORK/twice.toml"
+printf '[registry]\nbeads_dir = "coord-beads"\n' >"$WORK/relative.toml"
+closed "beads_dir is relative" "$WORK/relative.toml" COORD_CONFIG="$WORK/relative.toml"
+printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\nbudget_ms = 4500\nbudget_ms = 100\n' >"$WORK/dupkey.toml"
+closed "a table repeats a key" "$WORK/dupkey.toml" COORD_CONFIG="$WORK/dupkey.toml"
+printf '[registry]\nbeads_dir = "%s"\n' "$beads" >"$WORK/absolute.toml"
+COORD_CONFIG="$WORK/absolute.toml" KEEP_STORE=1 run "an absolute beads_dir selects the same store" 0
 printf "[registry]\nbeads_dir = '~/coord-beads'\n" >"$WORK/literal.toml"
 closed "beads_dir is not the rendered basic string" "$WORK/literal.toml" COORD_CONFIG="$WORK/literal.toml"
 # bd's own settings from the caller never redirect the store; credentials still pass.
@@ -511,6 +537,26 @@ record example/repo --legacy <"$WORK/legacy.md" || fail "replaying the legacy lo
 KEEP_STORE=1 run "replaying an identical legacy log is a no-op" 0
 sed -n '/^## example\/repo#43/,$p' "$WORK/legacy.md" | record example/repo --legacy || fail "importing a legacy tail failed"
 KEEP_STORE=1 run "importing a tail of the legacy log resolves to the same verdict" 0
+
+# Two importers of the same file: the one that loses the race reports the import, not an error.
+reset_store
+record example/repo --legacy <"$WORK/legacy.md" || fail "importing the legacy log failed"
+before="$(record_count)"
+FAKE_BD_STALE_READS=1 record example/repo --legacy <"$WORK/legacy.md" \
+    || fail "a concurrent identical import must succeed as already imported: $(cat "$WORK/record-out")"
+[[ "$(record_count)" == "$before" ]] || fail "a concurrent identical import stored another record"
+echo "PASS: a concurrent identical legacy import succeeds without writing"
+reset_store
+status=0
+FAKE_BD_CONFLICTS=1000 record example/repo --legacy <"$WORK/large" || status=$?
+[[ "$status" -ne 0 ]] || fail "an import that cannot finalise must fail"
+status=0
+FAKE_BD_STALE_READS=1 record example/repo --legacy <"$WORK/large" || status=$?
+[[ "$status" -ne 0 && -s "$WORK/record-out" ]] || fail "a collision with an unfinished import must fail with an explanation"
+record example/repo --legacy <"$WORK/large" || fail "resuming an interrupted legacy import failed: $(cat "$WORK/record-out")"
+KEEP_STORE=1 run "an interrupted legacy import resumes and then admits" 0
+reset_store
+record example/repo --legacy <"$WORK/legacy.md" || fail "importing the legacy log failed"
 
 # A newer live escalation survives any legacy replay.
 fail_verdict | record || fail "recording a live escalation failed"
