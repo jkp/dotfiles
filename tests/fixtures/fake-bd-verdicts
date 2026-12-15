@@ -92,23 +92,49 @@ if match := re.fullmatch(r"CREATE TRIGGER (\w+) BEFORE (UPDATE|DELETE) ON merge_
 if "information_schema.TRIGGERS" in query or query.startswith("SHOW TRIGGERS"):
     reply([{"TRIGGER_NAME": name, "Trigger": name} for name in state["triggers"]])
 
-if match := re.fullmatch(
-    rf"INSERT INTO merge_gate_verdicts \(repo, entry, chunk, last, recorded_host, body\) "
-    rf"VALUES \({TEXT}, {TEXT}, (\d+), (TRUE|FALSE), {TEXT}, {TEXT}\)",
-    query,
-):
-    repo, entry, chunk, last, host, body = match.groups()
-    if any(row["entry"] == text(entry) and row["chunk"] == int(chunk) for row in state["rows"]):
-        error("exec error: duplicate unique key")
+COLUMNS = r"INSERT INTO merge_gate_verdicts \(repo, entry, chunk, last, seq, legacy, recorded_host, body\)"
+
+
+def insert(repo, entry, chunk, last, seq, legacy, host, body):
+    if any(row["entry"] == entry and row["chunk"] == chunk for row in state["rows"]):
+        error("exec error: Duplicate entry for key entry_chunk")
+    if seq is not None and any(row["repo"] == repo and row["seq"] == seq for row in state["rows"]):
+        error("exec error: Duplicate entry for key repo_seq")
     state["rows"].append({
-        "id": len(state["rows"]) + 1, "repo": text(repo), "entry": text(entry), "chunk": int(chunk),
-        "last": int(last == "TRUE"), "recorded_host": text(host), "body": text(body),
+        "id": len(state["rows"]) + 1, "repo": repo, "entry": entry, "chunk": chunk, "last": last,
+        "seq": seq, "legacy": legacy, "recorded_host": host, "body": body,
     })
     save()
     reply({"rows_affected": 1, "schema_version": 1})
 
-if match := re.fullmatch(rf"SELECT id, entry, chunk, last, body FROM merge_gate_verdicts WHERE repo = {TEXT} ORDER BY id", query):
-    rows = [row for row in state["rows"] if row["repo"] == text(match[1])]
-    reply([{key: row[key] for key in ("id", "entry", "chunk", "last", "body")} for row in rows])
+
+if match := re.fullmatch(
+    rf"{COLUMNS} VALUES \({TEXT}, {TEXT}, (\d+), FALSE, NULL, (TRUE|FALSE), {TEXT}, {TEXT}\)", query,
+):
+    repo, entry, chunk, legacy, host, body = match.groups()
+    insert(text(repo), text(entry), int(chunk), 0, None, int(legacy == "TRUE"), text(host), text(body))
+
+if match := re.fullmatch(
+    rf"{COLUMNS} SELECT {TEXT}, {TEXT}, (\d+), TRUE, COALESCE\(MAX\(seq\), 0\) \+ 1, (TRUE|FALSE), {TEXT}, {TEXT} "
+    rf"FROM merge_gate_verdicts WHERE repo = {TEXT}",
+    query,
+):
+    repo, entry, chunk, legacy, host, body, where = match.groups()
+    # FAKE_BD_CONFLICTS=n: the next n final-chunk inserts lose a commit race, as a concurrent writer would make them.
+    if state.get("conflicts", 0) < int(os.environ.get("FAKE_BD_CONFLICTS", "0")):
+        state["conflicts"] = state.get("conflicts", 0) + 1
+        save()
+        error("exec error: Committing this transaction resulted in a working set with constraint violations")
+    seqs = [row["seq"] for row in state["rows"] if row["repo"] == text(where) and row["seq"] is not None]
+    insert(text(repo), text(entry), int(chunk), 1, max(seqs, default=0) + 1, int(legacy == "TRUE"), text(host), text(body))
+
+if match := re.fullmatch(rf"SELECT chunk, last FROM merge_gate_verdicts WHERE entry = {TEXT}", query):
+    reply([{"chunk": row["chunk"], "last": row["last"]} for row in state["rows"] if row["entry"] == text(match[1])])
+
+if match := re.fullmatch(
+    rf"SELECT id, entry, chunk, last, seq, legacy, body FROM merge_gate_verdicts WHERE repo = {TEXT} ORDER BY id", query,
+):
+    keys = ("id", "entry", "chunk", "last", "seq", "legacy", "body")
+    reply([{key: row[key] for key in keys if key in row} for row in state["rows"] if row["repo"] == text(match[1])])
 
 error(f"fake bd does not understand: {query[:200]}")

@@ -22,14 +22,17 @@ log="$WORK/log.md"
 head=0123456789abcdef0123456789abcdef01234567
 other=abcdef0123456789abcdef0123456789abcdef01
 checker=("$WORK/bin/check-verdict" --repo example/repo --pr 42 --head "$head")
-record() { "$WORK/bin/record-verdict" --repo "${1:-example/repo}" >"$WORK/record-out" 2>&1; }
+record() { "$WORK/bin/record-verdict" --repo "${1:-example/repo}" "${@:2}" >"$WORK/record-out" 2>&1; }
 reset_store() { # an empty, initialised store (init-verdict-store itself is tested below)
     printf '{"rows": [], "triggers": []}' >"$beads/fake-verdicts.json"
 }
-# The text check-verdict would judge, read back through the store module.
+# The complete records check-verdict would judge, read back through the store module.
 stored() {
-    /usr/bin/python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import verdict_store; sys.stdout.write(verdict_store.read(sys.argv[2]))' \
+    /usr/bin/python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import verdict_store; sys.stdout.write("".join(verdict_store.read(sys.argv[2])))' \
         "$SKILL" "${1:-example/repo}"
+}
+record_count() {
+    /usr/bin/python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import verdict_store; print(len(verdict_store.read("example/repo")))' "$SKILL"
 }
 
 run() {
@@ -281,7 +284,7 @@ reports Verdict
 } >"$log"
 run "trailing verdict whitespace is accepted and reasons do not affect the decision" 0
 
-# --- The shared store: append-only entries, read in completion order ----------------
+# --- The shared store: append-only records, the newest deciding --------------------
 fail_verdict() { sed 's/\*\*PASS\*\*/**ESCALATE**/' "$WORK/complete"; }
 
 reset_store
@@ -293,35 +296,93 @@ KEEP_STORE=1 run "a later FAIL entry supersedes an earlier PASS" 1
 reports Verdict
 record <"$WORK/complete" || fail "recording a re-gate failed"
 KEEP_STORE=1 run "a later PASS entry supersedes an earlier FAIL" 0
+sed 's/example\/repo#42/example\/repo#43/' "$WORK/complete" | sed 's/\*\*PASS\*\*/**ESCALATE**/' | record \
+    || fail "recording another PR's entry failed"
+KEEP_STORE=1 run "a newer record for another PR does not affect this one" 0
 
-# Seed chunk rows directly, as concurrent or crashed writers would leave them.
-seed() { # seed <entry chunk last file-or-text-of-body>...
-    /usr/bin/python3 - "$beads/fake-verdicts.json" "$@" <<'PY'
+# Each record is judged on its own: records never combine.
+reset_store
+sed '/^- Verdict:/d' "$WORK/complete" | record || fail "recording an entry without a verdict failed"
+printf -- '- Verdict: **PASS**\n' | record || fail "recording a bare verdict line failed"
+KEEP_STORE=1 run "a headingless record cannot complete an earlier record" 1
+reports Verdict
+reset_store
+{ cat "$WORK/complete"; printf '\n```text\nunclosed example\n'; } | record || fail "recording an unclosed fence failed"
+fail_verdict | record || fail "recording an escalation failed"
+KEEP_STORE=1 run "an unclosed fence in an older record cannot hide a newer escalation" 1
+reports Verdict
+
+# Seed rows directly, as concurrent or crashed writers would leave them.
+eid() { printf '%032x' "$1"; }
+seed() { # seed <entry-number chunk last seq|- legacy body-file>...
+    /usr/bin/python3 - "$beads/fake-verdicts.json" "$@" <<'PY2'
 import json, pathlib, sys
 path = pathlib.Path(sys.argv[1])
 state = json.loads(path.read_text())
-args = sys.argv[2:]
-for entry, chunk, last, body in zip(*[iter(args)] * 4):
-    state["rows"].append({"id": len(state["rows"]) + 1, "repo": "example/repo", "entry": entry,
-                          "chunk": int(chunk), "last": int(last), "recorded_host": "seed",
-                          "body": pathlib.Path(body).read_text()})
+for entry, chunk, last, seq, legacy, body in zip(*[iter(sys.argv[2:])] * 6):
+    state["rows"].append({"id": len(state["rows"]) + 1, "repo": "example/repo", "entry": f"{int(entry):032x}",
+                          "chunk": int(chunk), "last": int(last), "seq": None if seq == "-" else int(seq),
+                          "legacy": int(legacy), "recorded_host": "seed", "body": pathlib.Path(body).read_text()})
 path.write_text(json.dumps(state))
-PY
+PY2
+}
+seed_raw() { # seed_raw <row JSON>: a row exactly as given
+    /usr/bin/python3 - "$beads/fake-verdicts.json" "$1" <<'PY2'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+state = json.loads(path.read_text())
+row = {"id": len(state["rows"]) + 1, "repo": "example/repo", "recorded_host": "seed"}
+row.update(json.loads(sys.argv[2]))
+state["rows"].append({key: value for key, value in row.items() if value != "<absent>"})
+path.write_text(json.dumps(state))
+PY2
 }
 head -n 5 "$WORK/complete" >"$WORK/pass-0"; tail -n +6 "$WORK/complete" >"$WORK/pass-1"
 fail_verdict | head -n 5 >"$WORK/fail-0"; fail_verdict | tail -n +6 >"$WORK/fail-1"
 reset_store
-seed a 0 0 "$WORK/pass-0" b 0 0 "$WORK/fail-0" b 1 1 "$WORK/fail-1" a 1 1 "$WORK/pass-1"
-KEEP_STORE=1 run "interleaved entries resolve by completion: the PASS finished last" 0
-reset_store
-seed b 0 0 "$WORK/fail-0" a 0 0 "$WORK/pass-0" a 1 1 "$WORK/pass-1" b 1 1 "$WORK/fail-1"
-KEEP_STORE=1 run "interleaved entries resolve by completion: the FAIL finished last" 1
+seed 1 0 0 - 0 "$WORK/pass-0" 2 0 0 - 0 "$WORK/fail-0" 2 1 1 2 0 "$WORK/fail-1" 1 1 1 1 0 "$WORK/pass-1"
+KEEP_STORE=1 run "commit order (seq), not row id, decides: the FAIL committed last" 1
 reports Verdict
+reset_store
+seed 2 0 0 - 0 "$WORK/fail-0" 1 0 0 - 0 "$WORK/pass-0" 1 1 1 2 0 "$WORK/pass-1" 2 1 1 1 0 "$WORK/fail-1"
+KEEP_STORE=1 run "commit order (seq), not row id, decides: the PASS committed last" 0
 reset_store
 record <"$WORK/complete" || fail "recording a complete entry failed"
 fail_verdict >"$WORK/fail-whole"
-seed crashed 0 0 "$WORK/fail-0" gap 0 0 "$WORK/fail-0" gap 2 1 "$WORK/fail-1" nolast 0 0 "$WORK/fail-whole"
+seed 3 0 0 - 0 "$WORK/fail-0" 4 0 0 - 0 "$WORK/fail-0" 4 2 1 9 0 "$WORK/fail-1" 5 0 0 - 0 "$WORK/fail-whole"
 KEEP_STORE=1 run "incomplete entries (crashed writer, missing chunk, no final chunk) are ignored" 0
+
+# A writer that loses the race for the next sequence number retries; one that keeps losing records nothing.
+reset_store
+FAKE_BD_CONFLICTS=2 record <"$WORK/complete" || fail "a writer did not retry past conflicts: $(cat "$WORK/record-out")"
+KEEP_STORE=1 run "a writer retries past sequence conflicts" 0
+status=0
+fail_verdict | FAKE_BD_CONFLICTS=1000 record || status=$?
+[[ "$status" -ne 0 && -s "$WORK/record-out" ]] || fail "a writer that never wins the sequence must fail with an explanation"
+KEEP_STORE=1 run "a writer that runs out of retries records nothing complete" 0
+
+# Malformed rows fail closed, with one line and no traceback.
+malformed() { # malformed <label> <row JSON>
+    local status=0
+    reset_store
+    record <"$WORK/complete" || fail "recording a complete entry failed"
+    seed_raw "$2"
+    "${checker[@]}" >"$WORK/out" 2>"$WORK/err" || status=$?
+    [[ "$status" -eq 2 ]] || fail "$1: expected exit 2, got $status: $(cat "$WORK/out" "$WORK/err")"
+    [[ "$(wc -l <"$WORK/out")" -eq 1 && ! -s "$WORK/err" ]] || fail "$1: expected one stdout line only: $(cat "$WORK/out" "$WORK/err")"
+    echo "PASS: fails closed on $1"
+}
+e="$(eid 77)"
+ok_last='"chunk": 0, "last": 1, "seq": 50, "legacy": 0, "body": "x\n"'
+malformed "a last flag of 2" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": 2, \"seq\": 50, \"legacy\": 0, \"body\": \"x\\n\"}"
+malformed "a last flag given as text" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": \"1\", \"seq\": 50, \"legacy\": 0, \"body\": \"x\\n\"}"
+malformed "a row without an entry" "{\"entry\": \"<absent>\", $ok_last}"
+malformed "an entry that is not 32 hex" "{\"entry\": \"not-hex\", $ok_last}"
+malformed "a negative chunk" "{\"entry\": \"$e\", \"chunk\": -1, \"last\": 1, \"seq\": 50, \"legacy\": 0, \"body\": \"x\\n\"}"
+malformed "a sequence on a non-final chunk" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": 0, \"seq\": 50, \"legacy\": 0, \"body\": \"x\\n\"}"
+malformed "a final chunk without a sequence" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": 1, \"seq\": null, \"legacy\": 0, \"body\": \"x\\n\"}"
+malformed "a body that is not text" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": 1, \"seq\": 50, \"legacy\": 0, \"body\": 7}"
+malformed "a legacy flag of 3" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": 1, \"seq\": 50, \"legacy\": 3, \"body\": \"x\\n\"}"
 
 # Entries larger than one argument round-trip exactly (the fake bd refuses >128 KiB arguments).
 {
@@ -408,6 +469,14 @@ closed "coord's config has no registry beads_dir" 'beads_dir' COORD_CONFIG="$WOR
 printf '[registry]\nbeads_dir = "~/elsewhere"\n' >"$WORK/elsewhere.toml"
 mkdir -p "$HOME/elsewhere"
 closed "the config names another workspace" 'not found' COORD_CONFIG="$WORK/elsewhere.toml"
+printf '[hook]\nnote = """\n[registry]\nbeads_dir = "~/elsewhere"\n"""\n\n[registry]\nbeads_dir = "~/coord-beads"\n' >"$WORK/multiline.toml"
+closed "coord's config has a multiline string" "$WORK/multiline.toml" COORD_CONFIG="$WORK/multiline.toml"
+printf '[registry]\nbeads_dir = "~/coord-beads\\U0001F600"\n' >"$WORK/escape.toml"
+closed "beads_dir has an escape" "$WORK/escape.toml" COORD_CONFIG="$WORK/escape.toml"
+printf '[registry]\nbeads_dir = "~/coord-beads"\nbeads_dir = "~/elsewhere"\n' >"$WORK/twice.toml"
+closed "beads_dir appears twice" "$WORK/twice.toml" COORD_CONFIG="$WORK/twice.toml"
+printf "[registry]\nbeads_dir = '~/coord-beads'\n" >"$WORK/literal.toml"
+closed "beads_dir is not the rendered basic string" "$WORK/literal.toml" COORD_CONFIG="$WORK/literal.toml"
 # bd's own settings from the caller never redirect the store; credentials still pass.
 KEEP_STORE=1 BD_JSON_ENVELOPE=1 BEADS_DIR="$WORK/elsewhere" run "the caller's BD_/BEADS_ settings are ignored" 0
 
@@ -418,7 +487,7 @@ rm -f "$beads/fake-verdicts.json"
 record <"$WORK/complete" || fail "recording after init failed"
 KEEP_STORE=1 run "init-verdict-store runs twice and the store then works" 0
 
-# Migration: a legacy multi-entry log imports verbatim, and re-importing it or its tail is harmless.
+# Migration: legacy logs import as legacy records, which never outrank a recorded verdict.
 {
     printf '# Merge-gate log\n\nPASS verdicts since last sample: 3\n\n'
     fail_verdict
@@ -430,13 +499,37 @@ KEEP_STORE=1 run "init-verdict-store runs twice and the store then works" 0
 } >"$WORK/legacy.md"
 ln -s "$WORK/legacy.md" "$WORK/legacy-link.md"
 reset_store
-record <"$WORK/legacy-link.md" || fail "importing a legacy log through a symlink failed"
+record example/repo --legacy <"$WORK/legacy-link.md" || fail "importing a legacy log through a symlink failed: $(cat "$WORK/record-out")"
 cmp -s "$WORK/legacy.md" <(stored) || fail "the legacy log was not imported verbatim"
 KEEP_STORE=1 run "an imported legacy log admits its latest PASS" 0
 KEEP_STORE=1 run "an imported legacy log keeps its other PRs' verdicts" 0 --pr 43
 KEEP_STORE=1 run "an imported legacy log keeps its escalations" 1 --pr 44 --head "$other"
 reports R2 R3 R4 R5 R6 R7 Never-auto Tier 'Worst credible failure' Detection 'Verification budget' 'Scope-growth trigger' Rollback Verdict
-record <"$WORK/legacy.md" || fail "re-importing the legacy log failed"
-KEEP_STORE=1 run "re-importing the same legacy log resolves to the same verdict" 0
-sed -n '/^## example\/repo#43/,$p' "$WORK/legacy.md" | record || fail "importing a legacy tail failed"
+before="$(record_count)"
+record example/repo --legacy <"$WORK/legacy.md" || fail "replaying the legacy log failed: $(cat "$WORK/record-out")"
+[[ "$(record_count)" == "$before" ]] || fail "replaying an identical legacy log stored another record"
+KEEP_STORE=1 run "replaying an identical legacy log is a no-op" 0
+sed -n '/^## example\/repo#43/,$p' "$WORK/legacy.md" | record example/repo --legacy || fail "importing a legacy tail failed"
 KEEP_STORE=1 run "importing a tail of the legacy log resolves to the same verdict" 0
+
+# A newer live escalation survives any legacy replay.
+fail_verdict | record || fail "recording a live escalation failed"
+KEEP_STORE=1 run "a live escalation supersedes the imported PASS" 1
+reports Verdict
+record example/repo --legacy <"$WORK/legacy.md" || fail "replaying the legacy log failed"
+KEEP_STORE=1 run "replaying the legacy log after a live escalation stays denied" 1
+reports Verdict
+cat "$WORK/complete" "$WORK/complete" | record example/repo --legacy || fail "importing a new legacy log failed"
+KEEP_STORE=1 run "a legacy import made after a live record still loses to it" 1
+reports Verdict
+
+# Between legacy records, the later import wins: a delta tail outranks the full file it extends.
+reset_store
+cp "$WORK/complete" "$WORK/legacy-full.md"
+record example/repo --legacy <"$WORK/legacy-full.md" || fail "importing the full legacy log failed"
+fail_verdict | record example/repo --legacy || fail "importing the legacy delta failed"
+KEEP_STORE=1 run "a legacy tail imported after the full file outranks it" 1
+reports Verdict
+record example/repo --legacy <"$WORK/legacy-full.md" || fail "replaying the full legacy log failed"
+KEEP_STORE=1 run "replaying the full legacy file does not outrank its newer tail" 1
+reports Verdict
