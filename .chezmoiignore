@@ -130,6 +130,7 @@ load-pitchfork.sh
 
 {{ if or (ne .chezmoi.os "darwin") (not (has "tart-runners" $jobs)) }}
 .local/bin/tart-runners
+enable-tart-runners-softnet.sh
 {{ end }}
 
 # nicely only on the hosts listed in .chezmoidata.yaml (nicely.hosts).

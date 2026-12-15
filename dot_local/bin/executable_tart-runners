@@ -6,7 +6,9 @@ umask 077
 # Rebuild when the runner pin changes (GitHub's update window is 30 days), or for macOS/CLT updates.
 runner_version=2.339.0
 runner_sha=663c02b9a236af59c56083952e19e0e8a92db6118f6dd6bb57f65bb40085d1a0
-vanilla='ghcr.io/cirruslabs/macos-sequoia-vanilla@sha256:57a83b1b52f928f5b11b0963927178fd6c4cac52c315279f227c27cc5ab81587'
+vanilla=${TART_RUNNERS_VANILLA_IMAGE:-ghcr.io/cirruslabs/macos-sequoia-vanilla@sha256:57a83b1b52f928f5b11b0963927178fd6c4cac52c315279f227c27cc5ab81587}
+runner_prefix=tart-runners-
+runner_labels='["self-hosted","macOS","ARM64","jkp-personal"]'
 image=${TART_RUNNERS_IMAGE:-gha-runner-base-$runner_version}
 cpus=${TART_RUNNERS_CPUS:-4}
 memory=${TART_RUNNERS_MEMORY_MB:-8192}
@@ -14,7 +16,8 @@ boot_timeout=${TART_RUNNERS_BOOT_TIMEOUT:-180}
 
 log() { printf 'tart-runners: %s\n' "$*" >&2; }
 die() { log "$*"; exit 1; }
-vm_exists() { tart list --source local --quiet | grep -Fx -- "$1" >/dev/null; }
+local_vms() { "${limit[@]}" 10 tart list --source local --quiet; }
+vm_exists() { local_vms | grep -Fx -- "$1" >/dev/null; }
 
 work=''
 download=''
@@ -25,6 +28,8 @@ command_pid=''
 sleep_pid=''
 runner_repo=''
 runner_id=''
+response=''
+retry_until=0
 unset pat
 
 kill_child() {
@@ -35,20 +40,34 @@ kill_child() {
 }
 
 stop_vm() {
-  kill_child "$command_pid"
-  command_pid=''
-  if [[ -n "$vm" ]]; then
-    "${limit[@]}" 40 tart stop "$vm" >/dev/null 2>&1 || true
+  "${limit[@]}" 12 tart stop --timeout 8 "$1" >/dev/null 2>&1 || true
+}
+
+delete_vm() {
+  local names
+  if "${limit[@]}" 10 tart delete "$1" >/dev/null 2>&1; then return 0; fi
+  names=$(local_vms) || return
+  ! grep -Fx -- "$1" >/dev/null <<<"$names"
+}
+
+delete_runner() {
+  if ! github DELETE "/repos/$1/actions/runners/$2" ''; then
+    log "could not delete $1 runner $2"
   fi
-  kill_child "$run_pid"
-  run_pid=''
 }
 
 cleanup() {
   local result=0
-  stop_vm
+  kill_child "$command_pid"
+  command_pid=''
+  if [[ -n "$vm" ]]; then stop_vm "$vm"; fi
+  if [[ -n "$run_pid" ]]; then
+    kill -KILL "$run_pid" 2>/dev/null || true
+    wait "$run_pid" 2>/dev/null || true
+    run_pid=''
+  fi
   if [[ -n "$vm" ]]; then
-    if tart delete "$vm" >/dev/null 2>&1 || ! vm_exists "$vm"; then
+    if delete_vm "$vm"; then
       vm=''
     else
       log "could not delete VM $vm"
@@ -57,25 +76,13 @@ cleanup() {
   fi
   if [[ -n "$backup" ]] && vm_exists "$backup"; then
     if vm_exists "$image"; then
-      tart delete "$backup" || result=1
+      "${limit[@]}" 10 tart delete "$backup" || result=1
     else
-      tart rename "$backup" "$image" || result=1
+      "${limit[@]}" 10 tart rename "$backup" "$image" || result=1
     fi
   fi
-  if [[ -n "$runner_repo" ]]; then
-    # Recover the ID if a signal arrived as the registration request returned.
-    if [[ -z "$runner_id" ]]; then
-      runner_id=$(jq -er '.runner.id | select(type == "number")' "$work/jit" 2>/dev/null) || runner_id=''
-    fi
-    if [[ -z "$runner_id" ]] ||
-      github DELETE "/repos/$runner_repo/actions/runners/$runner_id"; then
-      runner_repo='' runner_id=''
-      rm -f "$work/jit"
-    else
-      log "could not delete $runner_repo runner $runner_id"
-      result=1
-    fi
-  fi
+  if [[ -n "$runner_id" ]]; then delete_runner "$runner_repo" "$runner_id"; fi
+  runner_repo='' runner_id=''
   return "$result"
 }
 
@@ -104,14 +111,18 @@ await_command() {
 }
 
 boot_vm() {
-  tart run --no-graphics "$vm" &
+  tart run --no-graphics "$@" "$vm" </dev/null &
   run_pid=$!
 }
 
 start_vm() {
-  TART_NO_AUTO_PRUNE=1 tart clone "$1" "$vm" || return
-  tart set "$vm" --cpu "$cpus" --memory "$memory" || return
-  boot_vm
+  local source=$1
+  shift
+  TART_NO_AUTO_PRUNE=1 "${limit[@]}" 45 tart clone "$source" "$vm" &
+  command_pid=$!
+  await_command || return
+  "${limit[@]}" 10 tart set "$vm" --cpu "$cpus" --memory "$memory" || return
+  boot_vm "$@"
 }
 
 wait_for_agent() {
@@ -145,7 +156,8 @@ build_image() {
     log "$image already exists"
     return
   fi
-  tart list --source oci --quiet | grep -Fx "$vanilla" >/dev/null ||
+  [[ "$vanilla" =~ ^[^[:space:]@]+@sha256:[a-f0-9]{64}$ ]] || die 'expected a digest-pinned vanilla image'
+  "${limit[@]}" 10 tart list --source oci --quiet | grep -Fx "$vanilla" >/dev/null ||
     die 'pinned vanilla image is missing from the Tart cache'
   cache="$HOME/Library/Caches/tart-runners"
   archive="$cache/actions-runner-osx-arm64-$runner_version.tar.gz"
@@ -154,7 +166,7 @@ build_image() {
   if [[ ! -f "$archive" ]]; then
     # Download beside the cache entry so publishing the verified archive is atomic.
     download=$(mktemp "$cache/.runner.XXXXXXXX")
-    curl --disable -fsSL --connect-timeout 10 --max-time 300 -o "$download" \
+    "${limit[@]}" 310 curl --disable -fsSL --connect-timeout 10 --max-time 300 -o "$download" \
       "https://github.com/actions/runner/releases/download/v$runner_version/${archive##*/}" &
     command_pid=$!
     await_command || die 'runner download failed'
@@ -201,12 +213,13 @@ xcode-select -p >/dev/null
 rm -f "$marker"
 trap - EXIT
 
-installer=$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)
+installer=$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/6096e4c85b4908be92dafd6e9a49633622a0003e/install.sh)
 NONINTERACTIVE=1 /bin/bash -c "$installer"
 for profile in "$HOME/.zprofile" "$HOME/.bash_profile"; do
   printf '\n%s\n%s\n' 'eval "$(/opt/homebrew/bin/brew shellenv)"' 'export HOMEBREW_NO_AUTO_UPDATE=1' >> "$profile"
 done
 export PATH="$PATH:/opt/homebrew/bin" HOMEBREW_NO_AUTO_UPDATE=1
+# shortcut: the tap ships an unversioned formula. Pin a verified release if an update breaks VM builds.
 brew install openai/tools/tart-guest-agent
 
 install_service() {
@@ -267,68 +280,105 @@ PROVISION
   log "built $image in $((SECONDS - start))s"
 }
 
+header() {
+  awk -v key="$1:" '
+    /^HTTP\// {value=""}
+    tolower($1) == key {sub(/\r$/, ""); value=$2}
+    END {print value}' "$work/headers"
+}
+
+set_backoff() {
+  local after remaining reset now deadline
+  after=$(header retry-after)
+  remaining=$(header x-ratelimit-remaining)
+  reset=$(header x-ratelimit-reset)
+  now=$(date +%s)
+  deadline=$now
+  if [[ "$after" =~ ^[0-9]{1,10}$ ]]; then deadline=$((now + 10#$after)); fi
+  if [[ "$remaining" == 0 && "$reset" =~ ^[0-9]{1,10}$ ]] && (( 10#$reset > deadline )); then
+    deadline=$((10#$reset))
+  fi
+  if (( deadline > now )); then
+    retry_until=$deadline
+    log "GitHub rate limit; backing off for $((deadline - now))s"
+  fi
+}
+
+rate_limited() { (( retry_until > 0 )) && (( $(date +%s) < retry_until )); }
+
 github() {
-  local method=$1 path=$2 output=${3:-$work/response} etag=${4:-} code
-  if (( $# > 4 )); then shift 4; else set --; fi
-  if ! code=$(
+  local method=$1 path=$2 etag=$3 raw
+  shift 3
+  response=''
+  if rate_limited; then return 1; fi
+  if ! raw=$(
     {
       printf 'Authorization: Bearer %s\n' "$pat"
       [[ -z "$etag" ]] || printf 'If-None-Match: %s\n' "$etag"
     } | curl --disable -s --connect-timeout 5 --max-time 12 \
       -X "$method" -H @- -H 'Accept: application/vnd.github+json' \
       -H 'Content-Type: application/json' -H 'X-GitHub-Api-Version: 2022-11-28' \
-      -D "$work/headers" -o "$output" --write-out '%{http_code}' "https://api.github.com$path" "$@" 2>/dev/null
+      -D "$work/headers" --write-out '\n%{http_code}' "https://api.github.com$path" "$@" 2>/dev/null
   ); then
     log "GitHub $method request failed"
     return 1
   fi
-  http_code=$code
-  case "$method:$code" in
-    GET:200|GET:304|POST:201|DELETE:204|DELETE:404) return 0 ;;
-    *) log "GitHub $method returned HTTP $code"; return 1 ;;
+  http_code=${raw##*$'\n'}
+  case "$method:$http_code" in
+    GET:200|GET:304|POST:201|DELETE:204|DELETE:404) response=${raw%$'\n'*} ;;
+    *:403|*:429)
+      set_backoff
+      if ! rate_limited; then log "GitHub $method returned HTTP $http_code"; fi
+      return 1 ;;
+    *) log "GitHub $method returned HTTP $http_code"; return 1 ;;
   esac
 }
 
 cached_get() {
   local path=$1 cache="$work/cache$1" etag=''
   if [[ -f "$cache" ]]; then IFS= read -r etag < "$cache"; fi
-  github GET "$path" "$work/response" "$etag" || return
+  github GET "$path" "$etag" || return
   if [[ "$http_code" == 200 ]]; then
     mkdir -p "${cache%/*}" || return
-    {
-      # Keep one header line even when GitHub returns no ETag.
-      awk 'tolower($1) == "etag:" {sub(/\r$/, ""); print $2; found=1} END {if (!found) print ""}' "$work/headers"
-      cat "$work/response"
-    } > "$cache" || return
+    { header etag; printf '%s\n' "$response"; } > "$cache" || return
+  else
+    response=$(tail -n +2 "$cache") || return
+    touch "$cache"
   fi
-  touch "$cache" && tail -n +2 "$cache"
 }
 
 queued_job() {
-  local path=$1 page=1 body
+  local path=$1 page=1
   while :; do
-    body=$(cached_get "$path?per_page=100&page=$page") || return
-    if jq -e 'any(.jobs[]; .status == "queued" and
-      (.labels | any(ascii_downcase == "jkp-personal")))' <<<"$body" >/dev/null 2>&1; then
+    cached_get "$path?per_page=100&page=$page" || return
+    if jq -e --argjson supported "$runner_labels" '
+      ($supported | map(ascii_downcase)) as $supported |
+      any(.jobs[]; .status == "queued" and
+        (.labels | map(ascii_downcase) |
+          index("jkp-personal") != null and (. - $supported | length == 0)))
+    ' <<<"$response" >/dev/null 2>&1; then
       return 0
     fi
-    jq -e --argjson page "$page" '.total_count > ($page * 100)' <<<"$body" >/dev/null 2>&1 || return 1
+    jq -e --argjson page "$page" '.total_count > ($page * 100)' <<<"$response" >/dev/null 2>&1 || return 1
     page=$((page + 1))
   done
 }
 
 has_demand() {
-  local path="/repos/$1/actions/runs" state body page id ids
+  local repo=$1 path="/repos/$1/actions/runs" state page id ids more
   # A run can already be in progress while another of its jobs is queued.
   for state in queued in_progress; do
     page=1
     while :; do
-      body=$(cached_get "$path?status=$state&per_page=100&page=$page") || break
-      ids=$(jq -r '.workflow_runs[].id | select(type == "number")' <<<"$body" 2>/dev/null) || break
+      cached_get "$path?status=$state&per_page=100&page=$page" || break
+      ids=$(jq -r --arg repo "$repo" '
+        .workflow_runs[] | select(.head_repository.full_name == $repo) | .id | select(type == "number")
+      ' <<<"$response" 2>/dev/null) || break
+      more=$(jq -r --argjson page "$page" '.total_count > ($page * 100) and $page < 10' <<<"$response") || break
       for id in $ids; do
         if queued_job "$path/$id/jobs"; then return 0; fi
       done
-      jq -e --argjson page "$page" '.total_count > ($page * 100) and $page < 10' <<<"$body" >/dev/null 2>&1 || break
+      [[ "$more" == true ]] || break
       page=$((page + 1))
     done
   done
@@ -336,22 +386,24 @@ has_demand() {
 }
 
 run_job() {
-  local repo=$1 name payload started idle_deadline next_status busy=false status=0
-  name="tart-${repo##*/}-$(date +%s)-$$-$RANDOM"
-  payload=$(jq -nc --arg name "$name" \
-    '{name:$name, runner_group_id:1, labels:["self-hosted","macOS","ARM64","jkp-personal"], work_folder:"_work"}') || return
+  local repo=$1 name payload started idle_deadline next_status busy=false status=0 jit response
+  name="$runner_prefix${repo##*/}-$(date +%s)-$$-$RANDOM"
+  payload=$(jq -nc --arg name "$name" --argjson labels "$runner_labels" \
+    '{name:$name, runner_group_id:1, labels:$labels, work_folder:"_work"}') || return
   runner_repo=$repo
-  github POST "/repos/$repo/actions/runners/generate-jitconfig" "$work/jit" '' --data "$payload" || return
-  runner_id=$(jq -er '.runner.id | select(type == "number")' "$work/jit" 2>/dev/null) || return
+  github POST "/repos/$repo/actions/runners/generate-jitconfig" '' --data "$payload" || return
+  # Pipe the response to jq. Bash can use a temporary file for here-strings.
+  runner_id=$(printf '%s' "$response" | jq -er '.runner.id | select(type == "number")' 2>/dev/null) || return
+  jit=$(printf '%s' "$response" | jq -er '.encoded_jit_config | select(type == "string" and length > 0)' 2>/dev/null) || return
+  unset response
   vm=$name
-  start_vm "$image" || return
+  start_vm "$image" --net-softnet || return
   wait_for_agent || return
   # shellcheck disable=SC2016 # Expanded in the guest.
-  jq -ej '.encoded_jit_config | select(type == "string" and length > 0)' "$work/jit" 2>/dev/null |
-    "${limit[@]}" 15 tart exec -i "$vm" bash -c 'umask 077; cat > "$HOME/.jit"' || return
-  rm -f "$work/jit"
+  printf '%s' "$jit" | "${limit[@]}" 15 tart exec -i "$vm" bash -c 'umask 077; cat > "$HOME/.jit"' || return
+  unset jit
   # shellcheck disable=SC2016 # Expanded in the guest.
-  tart exec "$vm" bash -lc \
+  "${limit[@]}" "$((hard_timeout + 15))" tart exec "$vm" bash -lc \
     'set -e; cd "$HOME/actions-runner"; jit=$(cat "$HOME/.jit"); rm -f "$HOME/.jit"; exec ./run.sh --jitconfig "$jit"' &
   command_pid=$!
   started=$SECONDS
@@ -363,8 +415,8 @@ run_job() {
       return 0
     fi
     if ! "$busy" && (( SECONDS >= next_status || SECONDS >= idle_deadline )); then
-      if github GET "/repos/$repo/actions/runners/$runner_id" &&
-        jq -e '.busy == true' "$work/response" >/dev/null 2>&1; then
+      if github GET "/repos/$repo/actions/runners/$runner_id" '' &&
+        jq -e '.busy == true' <<<"$response" >/dev/null 2>&1; then
         busy=true
       fi
       next_status=$((SECONDS + poll_interval))
@@ -383,16 +435,59 @@ run_job() {
   log "$vm runner exited with status $status"
 }
 
-poll() {
-  local repo offset running index
-  if ! pat=$(security find-generic-password -s "$service" -a "$account" -w 2>/dev/null) || [[ -z "$pat" ]]; then
-    log "no keychain item $service/$account; idling"
-    return 0
+sweep_registrations() {
+  local repo=$1 page=1 ids found id
+  ids=''
+  while :; do
+    github GET "/repos/$repo/actions/runners?per_page=100&page=$page" '' || return
+    found=$(jq -r --arg prefix "$runner_prefix" '
+      .runners[] | select(.status == "offline" and (.name | startswith($prefix))) |
+      .id | select(type == "number")
+    ' <<<"$response" 2>/dev/null) || return
+    ids="$ids $found"
+    jq -e --argjson page "$page" '.total_count > ($page * 100)' <<<"$response" >/dev/null 2>&1 || break
+    page=$((page + 1))
+  done
+  for id in $ids; do delete_runner "$repo" "$id"; done
+}
+
+startup_sweep() {
+  local names name repo
+  if ! "$swept_vms"; then
+    names=$(local_vms) || { log 'could not inspect leftover Tart VMs'; return 1; }
+    while IFS= read -r name; do
+      [[ "$name" == "$runner_prefix"* ]] || continue
+      stop_vm "$name"
+      delete_vm "$name" || { log "could not delete leftover VM $name"; return 1; }
+    done <<<"$names"
+    swept_vms=true
   fi
+  for repo in "${repos[@]}"; do sweep_registrations "$repo" || true; done
+  if (( retry_until == 0 )); then swept=true; fi
+}
+
+poll() {
+  local repo offset running index status=0 softnet permissions
+  pat=$("${limit[@]}" 5 security find-generic-password -s "$service" -a "$account" -w 2>/dev/null) || status=$?
+  case "$status" in
+    0) ;;
+    44) log "no keychain item $service/$account; idling"; return 0 ;;
+    *) pat=''; log "keychain lookup failed (exit $status) for $service/$account; idling"; return 0 ;;
+  esac
   if [[ ! "$pat" =~ ^[a-zA-Z0-9_-]+$ ]]; then
     log "invalid token in keychain item $service/$account; idling"
     return 0
   fi
+  if ! softnet=$(type -P softnet) || [[ ! -f "$softnet" || ! -x "$softnet" ]] ||
+    ! permissions=$(stat -L -f '%u %Lp' "$softnet" 2>/dev/null) ||
+    [[ ! "$permissions" =~ ^0\ [4567][0-7]{3}$ ]]; then
+    log 'softnet needs root ownership and setuid; run the managed Softnet setup with chezmoi apply; idling'
+    return 0
+  fi
+  if rate_limited; then return 0; fi
+  retry_until=0
+  if [[ -n "$vm" ]] && ! cleanup; then return 0; fi
+  if ! "$swept" && ! startup_sweep; then return 0; fi
   if ! vm_exists "$image"; then
     log "$image is missing; run tart-runners build-image"
     return 0
@@ -402,7 +497,7 @@ poll() {
     index=$(( (next_repo + offset) % ${#repos[@]} ))
     repo=${repos[index]}
     if ! has_demand "$repo"; then continue; fi
-    if ! running=$(tart list --source local --format json | jq -e '[.[] | select(.State == "running")] | length'); then
+    if ! running=$("${limit[@]}" 10 tart list --source local --format json | jq -e '[.[] | select(.State == "running")] | length'); then
       log 'could not count running VMs; idling'
       return 0
     fi
@@ -424,6 +519,7 @@ supervise() {
   local max_vms=${TART_RUNNERS_MAX_VMS:-2} poll_interval=${TART_RUNNERS_POLL_INTERVAL:-30}
   local idle_timeout=${TART_RUNNERS_IDLE_TIMEOUT:-600} hard_timeout=${TART_RUNNERS_HARD_TIMEOUT:-21600}
   local iterations=${TART_RUNNERS_ITERATIONS:-0} next_repo=0 count=0 repo n
+  local swept=false swept_vms=false delay remaining
   local -a repos
   read -r -a repos <<<"${TART_RUNNERS_REPOS:-jkp/coord jkp/dotfiles}"
   [[ -n "${repos[0]:-}" ]] || die 'configure at least one repo'
@@ -438,11 +534,15 @@ supervise() {
   (( max_vms > 0 && idle_timeout > 0 && hard_timeout > 0 )) || die 'runner limits and timeouts must be positive'
   mkdir "$work/cache"
   while :; do
-    # Retry a failed teardown before registering another runner.
-    if cleanup; then poll; fi
+    poll
     count=$((count + 1))
     if (( iterations > 0 && count >= iterations )); then break; fi
-    pause "$poll_interval"
+    delay=$poll_interval
+    if (( retry_until > 0 )); then
+      remaining=$((retry_until - $(date +%s)))
+      if (( remaining > delay )); then delay=$remaining; fi
+    fi
+    pause "$delay"
   done
 }
 
@@ -456,7 +556,7 @@ for n in "$cpus" "$memory" "$boot_timeout"; do
 done
 timeout_bin=$(command -v gtimeout || command -v timeout) || die 'GNU coreutils timeout is required'
 limit=("$timeout_bin" --foreground --kill-after=3)
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/tart-runners.XXXXXXXX")
 trap on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM

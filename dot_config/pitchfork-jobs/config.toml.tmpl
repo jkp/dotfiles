@@ -127,6 +127,7 @@ retry = true
 
 [daemons.tart-runners]
 run = "nice -n 10 {{ .chezmoi.homeDir }}/.local/bin/tart-runners supervise"
+stop_signal = { signal = "SIGTERM", timeout = "90s" }
 boot_start = true
 retry = true
 {{ $onFail }}
