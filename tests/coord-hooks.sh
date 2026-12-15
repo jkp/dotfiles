@@ -719,8 +719,9 @@ refused() { # refused <harness> <home> <PATH> <payload> [word...]: a deny in the
     # carries each word (by default the pinned version and `mise install`)
     local out
     : >"$WORK/old.log"
-    out="$(env -u COORD_HOOKS_OFF HOME="$2" PATH="$3" sh -c "$(hook_cmd "$1" PreToolUse)" <"$4")" \
-        || fail "$1 merge ($2, PATH=$3) exits non-zero, which the harness doesn't read as a refusal"
+    # stderr is the harness's log, not the decision: a broken coord's shell error lands there.
+    out="$(env -u COORD_HOOKS_OFF HOME="$2" PATH="$3" sh -c "$(hook_cmd "$1" PreToolUse)" <"$4" 2>"$WORK/hook.err")" \
+        || fail "$1 merge ($2, PATH=$3) exits non-zero, which the harness doesn't read as a refusal: $(cat "$WORK/hook.err")"
     [[ ! -s "$WORK/old.log" ]] || fail "$1 merge reached an older coord: $(cat "$WORK/old.log")"
     local words=("${@:5}")
     [[ ${#words[@]} -gt 0 ]] || words=("$PIN" "mise install")
