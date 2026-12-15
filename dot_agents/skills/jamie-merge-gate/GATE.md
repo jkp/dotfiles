@@ -228,8 +228,11 @@ Repeat the full entry when re-gating.
 
 `init-verdict-store` creates the table and its triggers that refuse
 updates and deletes. It is idempotent; run it once per deployment, after
-coord's config is in place on the host running it. Both tools find the
-database through `[registry] beads_dir` in coord's config.
+the tracker file is in place on the host running it. Both tools find the
+database through `~/.config/jamie-merge-gate/beads-dir` (under
+`$XDG_CONFIG_HOME` when set), which chezmoi renders on coord hosts from the
+same data as coord's `[registry] beads_dir`. It holds one absolute or `~/`
+path, and each invocation reads it once.
 
 To import a legacy per-host log, run
 `record-verdict --repo <owner/name> --legacy < <legacy log>` for each file,
@@ -252,5 +255,18 @@ different verdicts needs a fresh verdict recorded with `record-verdict`
 (without `--legacy`) before the import, even when you know which is newer:
 one import outranks another as a whole file, so a later file can restore a
 stale PASS for a PR it holds an older entry for.
+Deploy the skill and its tracker file to every host back-to-back. From the
+full import until the delta re-import and this reconciliation finish, a
+legacy log can gain sections after the full import read it, while
+`record-verdict` records live entries that always outrank them. So any PR
+and head found both in a live record and in the content a changed legacy
+file gained after the full import read it needs a fresh verdict recorded
+with `record-verdict` (without `--legacy`) before it can merge. The
+cutover runner checks this after the delta pass and before renaming the
+legacy files. Residual risk: an agent still following the old instructions
+may append to a legacy file nobody reads again. Its merges are denied, but
+its escalation is invisible to the shared store, so re-gate any PR
+escalated during the cutover window.
+
 The fallback sampling-log path is the same file as the legacy verdict log,
 so carry its sampling counters forward when retiring the file.
