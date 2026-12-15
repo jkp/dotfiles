@@ -13,6 +13,16 @@ cpus=${TART_RUNNERS_CPUS:-4}
 memory=${TART_RUNNERS_MEMORY_MB:-8192}
 boot_timeout=${TART_RUNNERS_BOOT_TIMEOUT:-180}
 exec_timeout=${TART_RUNNERS_EXEC_TIMEOUT:-120}
+# Tart's VM storage. A set but empty or relative TART_HOME leaves it unknown, which disables orphan reports.
+if [[ -z "${TART_HOME+set}" ]]; then
+  vms_dir=$HOME/.tart/vms
+elif [[ "$TART_HOME" == /* ]]; then
+  vms_dir=$TART_HOME/vms
+else
+  vms_dir=''
+fi
+# Job VM names as run_job makes them: prefix, repository, epoch, supervisor PID, random.
+job_vm_pattern="^${runner_prefix}[A-Za-z0-9._-]+-[0-9]+-[0-9]+-[0-9]+\$"
 
 log() { printf 'tart-runners: %s\n' "$*" >&2; }
 die() { log "$*"; exit 1; }
@@ -47,9 +57,22 @@ stop_vm() {
 
 delete_vm() {
   local names
-  if "${limit[@]}" 10 tart delete "$1" >/dev/null 2>&1; then return 0; fi
+  # A loaded host can take more than 10s to delete a VM. With kill grace, shutdown cleanup is stop 15s, delete
+  # 33s, list 13s and deregistration 12s: 73s, inside pitchfork's 90s stop budget even with a delete in flight.
+  if "${limit[@]}" 30 tart delete "$1" >/dev/null 2>&1; then return 0; fi
   names=$(local_vms) || return
-  ! grep -Fx -- "$1" >/dev/null <<<"$names"
+  ! grep -Fx -- "$1" >/dev/null <<<"$names" || return 1
+  report_orphan "$1"
+}
+
+# A delete killed after removing the disk image leaves a directory that Tart no longer lists. Name it for a person
+# to remove: deleting VM storage automatically is not worth the guards it would need.
+report_orphan() {
+  local name=$1 dir="$vms_dir/$1"
+  [[ -n "$vms_dir" && "$name" =~ $job_vm_pattern && "$name" != "$image" && "$name" != "$image"-* ]] || return 0
+  [[ -d "$dir" && ! -L "$dir" && ! -e "$dir/disk.img" ]] || return 0
+  # A report is advice: failing to write it must not fail the delete and hold the VM slot.
+  log "orphaned VM directory $dir; remove it by hand" || true
 }
 
 delete_runner() {
@@ -567,7 +590,7 @@ sweep_registrations() {
 }
 
 startup_sweep() {
-  local names name repo
+  local names name repo dir
   if ! "$swept_vms"; then
     names=$(local_vms) || { log 'could not inspect leftover Tart VMs'; return 1; }
     while IFS= read -r name; do
@@ -575,6 +598,15 @@ startup_sweep() {
       stop_vm "$name"
       delete_vm "$name" || { log "could not delete leftover VM $name"; return 1; }
     done <<<"$names"
+    # Re-read the listing: a VM restored while the leftovers above were deleted is no longer an orphan. Reports
+    # are advice, so a failed re-read skips them rather than holding up startup.
+    if [[ -n "$vms_dir" ]] && names=$(local_vms); then
+      for dir in "$vms_dir/$runner_prefix"*; do
+        name=${dir##*/}
+        ! grep -Fx -- "$name" >/dev/null <<<"$names" || continue
+        report_orphan "$name"
+      done
+    fi
     swept_vms=true
   fi
   for repo in "${repos[@]}"; do sweep_registrations "$repo" || true; done

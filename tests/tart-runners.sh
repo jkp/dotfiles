@@ -101,7 +101,12 @@ case "$tool" in
             else
               printf '[{"State":"running"},{"State":"stopped"}]\n'
             fi ;;
-          *) ls "$STATE/vms" ;;
+          # Tart stops listing a VM directory once a killed delete has removed its disk image.
+          *)
+            echo >> "$STATE/local-lists"
+            # The re-list after startup cleanup fails once.
+            [[ "$MODE" != orphan-sweep-relist-fails || "$(wc -l < "$STATE/local-lists")" -ne 2 ]] || exit 1
+            for dir in "$STATE/vms"/*; do [[ ! -d "$dir" || -e "$dir/orphan" ]] || printf '%s\n' "${dir##*/}"; done ;;
         esac ;;
       clone)
         if find "$TMPDIR" -type f -exec grep -lF -- "$TEST_JIT" {} + | grep . >/dev/null; then
@@ -133,7 +138,15 @@ case "$tool" in
         pidfile="$STATE/pid-${!#}"
         [[ ! -f "$pidfile" ]] || kill "$(cat "$pidfile")" 2>/dev/null || true
         ;;
-      delete) rm -rf "$STATE/vms/${2:?}" ;;
+      delete)
+        if [[ "$MODE" == orphan-delete* ]]; then
+          # Killed by its time limit after removing the disk image: the directory stays, unlisted.
+          touch "$STATE/vms/${2:?}/orphan"
+          exit 124
+        fi
+        rm -rf "$STATE/vms/${2:?}"
+        # Something restores the orphaned VMs while startup cleanup runs, so Tart lists them again.
+        [[ "$MODE" != orphan-sweep-restored ]] || rm -f "$STATE"/vms/*/orphan ;;
       rename)
         [[ "$MODE" != publish-fail || "$2" != *-build-* || "$2" == *-previous ]] || exit 1
         if [[ "$2" == *-build-* && "$2" != *-previous ]]; then
@@ -416,12 +429,13 @@ for cmd in date stat route networksetup security sleep tart curl shasum ssh sudo
   ln -s tool "$WORK/bin/$cmd"
 done
 
-export MODE STATE HOME TMPDIR TART_RUNNERS_SOFTNET
+export MODE STATE HOME TMPDIR TART_HOME TART_RUNNERS_SOFTNET
 fail() { printf 'FAIL (%s): %s\n' "$MODE" "$*" >&2; cat "$STATE/out" "$STATE/calls" >&2; exit 1; }
 scenario() {
   MODE=$1 STATE="$WORK/$1"
   HOME="$STATE/home"
   TMPDIR="$STATE/tmp"
+  TART_HOME="$STATE"
   mkdir -p "$STATE/vms" "$STATE/guest" "$HOME" "$TMPDIR"
   printf '1000000\n' > "$STATE/time"
   local parent="$SOFTNET_WORK/$MODE/parent"
@@ -659,6 +673,60 @@ grep -q 'TART_RUNNERS_EXEC_TIMEOUT.*idling' "$STATE/out" || fail "the bad exec t
 no_clone
 grep -q 'runner exited with status 0' "$WORK/jit-write-flaky/out" || fail "runner did not start after a retried JIT handoff"
 ! grep -q 'runner exited' "$WORK/jit-write-fail/out" || fail "runner started without its JIT config"
+
+# A delete killed after removing the disk image leaves a directory Tart no longer lists. The supervisor names it
+# for a person to remove and changes nothing.
+orphan_log() { grep -Fq "orphaned VM directory $1; remove it by hand" "$STATE/out"; }
+
+scenario orphan-delete
+base
+run supervise || fail "a half-finished VM delete stopped the supervisor"
+vm=$(awk '/^tart clone / {print $NF; exit}' "$STATE/calls")
+grep -Fxq "tart delete $vm" "$STATE/calls" || fail "VM was not deleted"
+grep -q 'DELETE .*/fixtures/wants-runner/actions/runners/789$' "$STATE/api" || fail "registration survived"
+[[ -d "$STATE/vms/$vm" ]] || fail "removed a VM directory by hand"
+orphan_log "$STATE/vms/$vm" || fail "the orphaned VM directory was not reported"
+
+scenario orphan-sweep-relist-fails
+base
+run supervise || fail "a failed orphan re-list stopped the supervisor"
+called '^tart clone ' || fail "a failed orphan re-list kept startup from polling for jobs"
+
+scenario orphan-sweep-restored
+base
+mkdir -p "$STATE/vms/tart-runners-recovered-1" "$STATE/vms/tart-runners-coord-1797355585-32813-350"
+touch "$STATE/vms/tart-runners-coord-1797355585-32813-350/orphan"
+run supervise || fail "startup cleanup failed"
+! grep -q 'orphaned VM directory' "$STATE/out" || fail "reported a VM that Tart lists again"
+
+scenario orphan-sweep
+base
+job=tart-runners-coord-1797355585-32813-350
+outside="$STATE/outside-tart"
+mkdir -p "$outside" "$STATE/vms/$job" "$STATE/vms/tart-runners-not-a-job" "$STATE/vms/lark-e2e"
+# Unlisted by Tart, like any directory without a disk image.
+touch "$STATE/vms/$job/orphan" "$STATE/vms/tart-runners-not-a-job/orphan" "$STATE/vms/lark-e2e/orphan" "$outside/orphan"
+ln -s "$outside" "$STATE/vms/tart-runners-coord-1797357299-32813-17059"
+run supervise || fail "the orphan sweep stopped the supervisor"
+orphan_log "$STATE/vms/$job" || fail "startup sweep did not report an orphaned job VM directory"
+[[ -d "$STATE/vms/$job" ]] || fail "startup sweep removed a VM directory"
+! grep -Eq 'orphaned VM directory .*(not-a-job|lark-e2e|17059)' "$STATE/out" ||
+  fail "reported a directory outside the job VM name pattern, or a symlinked entry"
+
+# An empty TART_HOME makes Tart use a relative store, so the supervisor cannot know which directory it lists.
+scenario orphan-sweep-empty-home
+base
+mkdir -p "$STATE/vms/$job" "$HOME/.tart/vms/$job" "$STATE/cwd/vms/$job"
+touch "$STATE/vms/$job/orphan"
+(cd "$STATE/cwd" && TART_HOME='' run supervise) || fail "an empty TART_HOME stopped the supervisor"
+! grep -q 'orphaned VM directory' "$STATE/out" || fail "reported VM storage that Tart was not using"
+
+scenario orphan-sweep-image-name
+job_shaped_image=tart-runners-base-1797355585-32813-350
+mkdir "$STATE/vms/$job_shaped_image"
+touch "$STATE/vms/$job_shaped_image/orphan"
+TART_RUNNERS_IMAGE=$job_shaped_image run supervise || fail "an unlisted base image stopped the supervisor"
+! orphan_log "$STATE/vms/$job_shaped_image" || fail "reported the configured base image as an orphan"
 
 scenario already-built
 base
