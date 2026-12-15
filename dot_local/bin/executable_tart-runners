@@ -189,14 +189,11 @@ sshd_disabled() {
     grep -Eq '^[[:space:]]*"com\.openssh\.sshd"[[:space:]]*=>[[:space:]]*(disabled|true)[[:space:]]*$' <<<"$exec_output"
 }
 
-# Succeeds only when a TCP connect to the guest's port 22 is refused or times out (nc status 1), so a
-# failed probe (missing nc, our own time limit) never counts as closed.
-sshd_unreachable() {
-  local ip status=0
-  # The guest rebooted, so its DHCP lease may have changed.
-  ip=$("${limit[@]}" 5 tart ip "$vm" 2>/dev/null) && [[ -n "$ip" ]] || return
-  "${limit[@]}" 10 nc -z -G 3 "$ip" 22 >/dev/null 2>&1 </dev/null || status=$?
-  [[ "$status" == 1 ]]
+# Succeeds only when the guest itself reports no TCP listener on port 22, IPv4 or IPv6. sshd is launchd
+# socket-activated, so launchd is the listener until the bootout. A failed netstat never counts as closed.
+sshd_not_listening() {
+  guest_exec netstat -anp tcp || return
+  ! awk '$NF == "LISTEN" && $4 ~ /\.22$/ {found = 1} END {exit !found}' <<<"$exec_output"
 }
 
 # Stop sshd, then prove it from its state rather than from launchctl's replies: disabled at boot and not listening.
@@ -208,10 +205,10 @@ disable_sshd() {
     guest_exec sudo -n launchctl bootout system/com.openssh.sshd || true
     pause 2
     sshd_disabled || { log "$vm guest sshd is not persistently disabled (attempt $attempt)"; continue; }
-    sshd_unreachable || { log "$vm guest port 22 still accepts connections (attempt $attempt)"; continue; }
+    sshd_not_listening || { log "$vm guest still has a listener on port 22, or could not list sockets (attempt $attempt)"; continue; }
     return
   done
-  die 'guest SSH could not be proven disabled and unreachable'
+  die 'guest SSH could not be proven disabled and not listening'
 }
 
 shutdown_vm() {
@@ -231,6 +228,7 @@ build_image() {
   local force=false start=$SECONDS boot_start guest_ip archive cache candidate
   [[ $# -eq 0 || ( $# -eq 1 && "$1" == --force ) ]] || die 'usage: tart-runners build-image [--force]'
   if [[ $# -eq 1 ]]; then force=true; fi
+  [[ "$exec_timeout" =~ ^[1-9][0-9]*$ ]] || die 'expected a positive TART_RUNNERS_EXEC_TIMEOUT in seconds'
   if vm_exists "$image" && ! "$force"; then
     log "$image already exists"
     return
@@ -679,7 +677,7 @@ case "${1:-}" in
   *) die 'usage: tart-runners {build-image [--force]|supervise}' ;;
 esac
 [[ "$image" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || die 'expected a local Tart image name'
-for n in "$cpus" "$memory" "$boot_timeout" "$exec_timeout"; do
+for n in "$cpus" "$memory" "$boot_timeout"; do
   [[ "$n" =~ ^[1-9][0-9]*$ ]] || die 'expected positive CPU, memory and boot limits'
 done
 timeout_bin=$(command -v gtimeout || command -v timeout) || die 'GNU coreutils timeout is required'

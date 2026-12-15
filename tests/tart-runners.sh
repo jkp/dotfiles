@@ -153,6 +153,7 @@ case "$tool" in
             if [[ "$2" == *-build-* ]]; then
               [[ "$(wc -l < "$STATE/boots")" -eq 2 ]] || exit 1
               case "$3" in
+                netstat) exec "${@:3}" ;;
                 true) [[ "$MODE" != guest-agent-missing && "$MODE" != run-exits ]] || exit 1; touch "$STATE/agent-ready" ;;
                 sudo)
                   [[ "$4" == -n && -f "$STATE/agent-ready" ]] || exit 1
@@ -348,7 +349,7 @@ case "$tool" in
         if [[ "$MODE" == disable-flaky && ! -f "$STATE/disable-tried" ]]; then
           touch "$STATE/disable-tried"; echo 'stalled disabling sshd' >&2; exit 124
         fi
-        if [[ "$MODE" == exec-stuck ]]; then exec /bin/sleep 30; fi
+        if [[ "$MODE" == exec-stuck ]]; then exec /bin/sleep 8; fi
         if [[ "$MODE" == exec-slow ]]; then /bin/sleep 2; fi
         touch "$STATE/sshd-disabled" ;;
       bootout)
@@ -375,15 +376,28 @@ case "$tool" in
         printf '}\n' ;;
       *) exit 97 ;;
     esac ;;
-  nc)
-    # Host-side probe of the build guest's SSH port: refused once sshd is unloaded.
-    [[ "$*" == "-z -G 3 192.0.2.4 22" ]] || exit 99
-    [[ "$MODE" == port-open || ! -f "$STATE/sshd-unloaded" ]] ;;
+  netstat)
+    [[ "$*" == '-anp tcp' ]] || exit 99
+    [[ "$MODE" != netstat-fail ]] || exit 1
+    printf 'Active Internet connections (including servers)\n'
+    printf 'Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n'
+    # Look-alikes that are not an sshd listener: other ports, and an established connection from port 22.
+    printf 'tcp4       0      0  192.0.2.4.22           192.0.2.1.50022        ESTABLISHED\n'
+    printf 'tcp46      0      0  *.2222                 *.*                    LISTEN\n'
+    printf 'tcp4       0      0  *.122                  *.*                    LISTEN\n'
+    # launchd keeps listening until sshd is unloaded.
+    if [[ "$MODE" == port-open || "$MODE" == port-open-v6 || ! -f "$STATE/sshd-unloaded" ]]; then
+      if [[ "$MODE" == port-open-v6 ]]; then
+        printf 'tcp6       0      0  ::1.22                 *.*                    LISTEN\n'
+      else
+        printf 'tcp46      0      0  *.22                   *.*                    LISTEN\n'
+      fi
+    fi ;;
   *) exit 98 ;;
 esac
 STUB
 chmod +x "$WORK/bin/tool"
-for cmd in date stat route networksetup security sleep tart curl shasum ssh sudo softwareupdate xcode-select brew install tar launchctl nc; do
+for cmd in date stat route networksetup security sleep tart curl shasum ssh sudo softwareupdate xcode-select brew install tar launchctl netstat; do
   ln -s tool "$WORK/bin/$cmd"
 done
 
@@ -453,7 +467,7 @@ terminate_at() {
 base() { mkdir "$STATE/vms/$TART_RUNNERS_IMAGE"; }
 
 scenario missing-key
-run supervise || fail "missing keychain item caused a crash"
+TART_RUNNERS_EXEC_TIMEOUT=bogus run supervise || fail "a bad exec timeout stopped supervise, which never uses it"
 ! called '^(tart|curl) ' || fail "accessed Tart or GitHub without a PAT"
 grep -q 'no keychain item .*; idling' "$STATE/out" || fail "missing keychain item was not reported"
 
@@ -642,6 +656,11 @@ scenario exec-slow
 TART_RUNNERS_EXEC_TIMEOUT=5 run build-image || fail "a slow command within the limit failed the build"
 ! grep -q 'failed with status' "$STATE/out" || fail "a command within the limit was reported as failed"
 
+scenario bad-exec-timeout
+if TART_RUNNERS_EXEC_TIMEOUT=bogus run build-image; then fail "build-image accepted a bad exec timeout"; fi
+grep -q 'TART_RUNNERS_EXEC_TIMEOUT' "$STATE/out" || fail "the bad exec timeout was not named"
+no_clone
+
 scenario publish-fail
 base
 touch "$STATE/vms/$TART_RUNNERS_IMAGE/old"
@@ -649,7 +668,7 @@ if run build-image --force; then fail "failed image publication returned success
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" && -f "$STATE/vms/$TART_RUNNERS_IMAGE/old" ]] ||
   fail "failed publication did not restore the previous image"
 
-for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns-fail extract-fail guest-agent-missing run-exits ssh-down empty-script sshd-fail bootout-fail bootout-unrelated print-enabled print-lookalike port-open exec-stuck build-signal; do
+for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns-fail extract-fail guest-agent-missing run-exits ssh-down empty-script sshd-fail bootout-fail bootout-unrelated print-enabled print-lookalike port-open port-open-v6 netstat-fail exec-stuck build-signal; do
   scenario "$error"
   case "$error" in
     build-signal) terminate_at clt-started build-image ;;
@@ -682,13 +701,13 @@ for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns
       grep -q 'launchctl disable system/com.openssh.sshd failed with status 124' "$STATE/out" ||
         fail "the killed command was not logged with its status"
       ;;
-    bootout-fail|bootout-unrelated|print-enabled|print-lookalike|port-open)
+    bootout-fail|bootout-unrelated|print-enabled|print-lookalike|port-open|port-open-v6|netstat-fail)
       if run build-image; then fail "built an image without proving sshd off"; fi
       ! called '^tart exec .*/sbin/shutdown' || fail "shut down for publication with sshd unproven"
-      grep -q 'guest SSH could not be proven disabled and unreachable' "$STATE/out" || fail "failed verification was not reported"
+      grep -q 'guest SSH could not be proven disabled and not listening' "$STATE/out" || fail "failed verification was not reported"
       case "$error" in
         print-*) grep -q 'not persistently disabled' "$STATE/out" || fail "the disabled-state failure was not named" ;;
-        *) grep -q 'port 22 still accepts' "$STATE/out" || fail "the open-port failure was not named" ;;
+        *) grep -q 'listener on port 22' "$STATE/out" || fail "the open-port failure was not named" ;;
       esac
       ;;
     *) if run build-image; then fail "failed build returned success"; fi ;;
