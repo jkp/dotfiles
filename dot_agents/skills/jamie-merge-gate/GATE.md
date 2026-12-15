@@ -235,38 +235,43 @@ same data as coord's `[registry] beads_dir`. It holds one absolute or `~/`
 path, and each invocation reads it once.
 
 To import a legacy per-host log, run
-`record-verdict --repo <owner/name> --legacy < <legacy log>` for each file,
-naming the repository explicitly because file names can't be split
-reliably. The whole file becomes one legacy entry, so its latest section
-for each PR and head still wins within it. The stored text is the file's
-text, plus one trailing newline if it lacked one. Legacy imports never
-override a verdict recorded through `record-verdict`; among legacy imports,
-the later import wins. Always import whole files, never a tail: a tail is
-parsed on its own, so a fence it closes would open instead. For the delta
-pass, re-import with `--legacy` each whole file whose bytes changed since
-the full import; it becomes a newer legacy entry read exactly as the old
-checker read the file. Replaying an unchanged file writes nothing. Keep
-the file until the import is verified.
+`record-verdict --repo <owner/name> --legacy < <legacy log>`, naming the
+repository explicitly because file names can't be split reliably. The
+whole file becomes one legacy entry, so its latest section for each PR and
+head still wins within it. The stored text is the file's text, plus one
+trailing newline if it lacked one. Legacy imports never override a verdict
+recorded through `record-verdict`; among legacy imports, the later import
+wins. Always import whole files, never a tail: a tail is parsed on its
+own, so a fence it closes would open instead. Replaying an unchanged file
+writes nothing.
 
-Before importing more than one legacy file for the same repository,
-including before each delta re-import, compare their sections for each exact PR
-and head. Every PR and head that appears in more than one file with
-different verdicts needs a fresh verdict recorded with `record-verdict`
-(without `--legacy`) before the import, even when you know which is newer:
-one import outranks another as a whole file, so a later file can restore a
-stale PASS for a PR it holds an older entry for.
-Deploy the skill and its tracker file to every host back-to-back. From the
-full import until the delta re-import and this reconciliation finish, a
-legacy log can gain sections after the full import read it, while
-`record-verdict` records live entries that always outrank them. So any PR
-and head found both in a live record and in the content a changed legacy
-file gained after the full import read it needs a fresh verdict recorded
-with `record-verdict` (without `--legacy`) before it can merge. The
-cutover runner checks this after the delta pass and before renaming the
-legacy files. Residual risk: an agent still following the old instructions
-may append to a legacy file nobody reads again. Its merges are denied, but
-its escalation is invisible to the shared store, so re-gate any PR
-escalated during the cutover window.
+Cut over in this order:
 
-The fallback sampling-log path is the same file as the legacy verdict log,
-so carry its sampling counters forward when retiring the file.
+1. Merge the change.
+2. Run `init-verdict-store` once.
+3. Compare the legacy files across hosts. Every PR and head that appears
+   in more than one file with different verdicts needs a fresh verdict
+   recorded with `record-verdict` (without `--legacy`) once the store is
+   live in step 5, even when you know which is newer: one import outranks
+   another as a whole file, so a later file can restore a stale PASS for a
+   PR it holds an older entry for.
+4. Deploy the skill, coord's config and the tracker file to every host
+   back-to-back. From here, a coordinated merge is denied until the store
+   holds a verdict for it: that is the merge pause.
+5. As soon as every host is deployed, import each host's legacy file whole,
+   as it is now, with `--legacy`, oldest first, then record the fresh
+   verdicts from step 3. Merges are denied between steps 4 and 5, so keep
+   that gap to minutes.
+6. Reconcile. Repeat the step 3 comparison for any file that changed after
+   it. Any PR and head found both in a live record (written during the
+   pause) and in an imported legacy file with a different verdict needs a
+   fresh live verdict.
+7. Rename each legacy file to `<name>.migrated` and start a fresh file at
+   the old path that carries its sampling counters forward (the fallback
+   sampling-log path is the same file). Then verify with `check-verdict`
+   for a recent PR and head on each host.
+
+Residual risk: an agent still following the old instructions may append
+to a legacy file nobody reads again. Its merges are denied, but its
+escalation is invisible to the shared store, so re-gate any PR escalated
+during the cutover window.
