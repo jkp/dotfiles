@@ -381,6 +381,8 @@ case "$tool" in
     [[ "$MODE" != netstat-fail ]] || exit 1
     # A failed socket-table read can print only a diagnostic and still exit 0.
     if [[ "$MODE" == netstat-diag ]]; then echo 'netstat: sysctl: net.inet.tcp.pcblist_n: Cannot allocate memory' >&2; exit 0; fi
+    # netstat prints its header only above a socket row, so a guest with no TCP sockets prints nothing.
+    [[ "$MODE" != netstat-empty || ! -f "$STATE/sshd-unloaded" ]] || exit 0
     printf 'Active Internet connections (including servers)\n'
     printf 'Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n'
     # Look-alikes that are not an sshd listener: other ports, and an established connection from port 22.
@@ -644,7 +646,7 @@ run build-image --force || fail "forced rebuild failed"
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" && ! -e "$STATE/vms/$TART_RUNNERS_IMAGE/old" ]] ||
   fail "forced rebuild did not replace the old image"
 
-for flaky in disable-flaky bootout-lost-reply print-legacy; do
+for flaky in disable-flaky bootout-lost-reply print-legacy netstat-empty; do
   scenario "$flaky"
   run build-image || fail "a transient guest exec failure broke the build"
   [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" ]] || fail "retried build was not renamed into place"
