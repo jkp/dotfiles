@@ -386,6 +386,8 @@ corrupt "a final chunk whose earlier chunks are missing" 6 6 2 1 90 0 "$WORK/fai
 corrupt "a final chunk after a gap" 6 6 0 0 - 0 "$WORK/fail-0" 6 2 1 90 0 "$WORK/fail-1"
 corrupt "two final chunks in one record" 6 6 0 1 90 0 "$WORK/fail-0" 6 1 1 91 0 "$WORK/fail-1"
 corrupt "a final flag before the last chunk" 6 6 0 1 90 0 "$WORK/fail-0" 6 1 0 - 0 "$WORK/fail-1"
+: >"$WORK/empty"
+corrupt "an empty chunk in a record" 8 8 0 0 - 0 "$WORK/empty" 8 1 1 92 0 "$WORK/fail-1"
 corrupt "two records sharing a sequence number" 7 6 0 1 90 0 "$WORK/fail-whole" 7 0 1 90 0 "$WORK/pass-0"
 
 # A writer that loses the race for the next sequence number retries; one that keeps losing records nothing.
@@ -394,7 +396,7 @@ FAKE_BD_CONFLICTS=2 record <"$WORK/complete" || fail "a writer did not retry pas
 KEEP_STORE=1 run "a writer retries past sequence conflicts" 0
 status=0
 fail_verdict | FAKE_BD_CONFLICTS=1000 record || status=$?
-[[ "$status" -ne 0 && -s "$WORK/record-out" ]] || fail "a writer that never wins the sequence must fail with an explanation"
+[[ "$status" == 2 && -s "$WORK/record-out" ]] || fail "a writer that never wins the sequence must report nothing written (exit 2): $status $(cat "$WORK/record-out")"
 KEEP_STORE=1 run "a writer that runs out of retries records nothing complete" 0
 
 # A final chunk that commits but loses its reply is resolved by reading the entry back.
@@ -417,6 +419,36 @@ rows = json.load(open(sys.argv[1]))["rows"]
 assert sys.argv[2] and any(row["entry"] == sys.argv[2] and row["last"] for row in rows)
 PY
 echo "PASS: an unknown write outcome exits 3 and names its entry"
+
+# A receipt that does not confirm exactly one row is resolved by reading back, never reported as unwritten.
+for receipt in '{}' '{"rows_affected": true}' '{"rows_affected": "1"}' 'not json'; do
+    reset_store
+    FAKE_BD_RECEIPT="$receipt" record <"$WORK/complete" \
+        || fail "a committed record with the receipt $receipt must be reported as recorded: $(cat "$WORK/record-out")"
+    [[ "$(record_count)" == 1 ]] || fail "the receipt $receipt must leave exactly one record"
+    echo "PASS: a committed record with the receipt $receipt is reported as recorded"
+done
+# A dropped connection before the commit may still commit later: unknown, not unwritten, and no blind retry.
+reset_store
+status=0
+FAKE_BD_LOST_REPLY=absent record <"$WORK/complete" || status=$?
+[[ "$status" == 3 ]] || fail "a dropped final write with nothing on read-back must exit 3, got $status: $(cat "$WORK/record-out")"
+[[ "$(record_count)" == 0 ]] || fail "a dropped final write must not be retried into a record"
+echo "PASS: a dropped final write is an unknown outcome"
+# A server refusal is definite: nothing written, exit 2.
+reset_store
+status=0
+FAKE_BD_REFUSE_FINAL=1 record <"$WORK/complete" || status=$?
+[[ "$status" == 2 ]] || fail "a refused final write must exit 2, got $status: $(cat "$WORK/record-out")"
+echo "PASS: a refused final write reports nothing written"
+# Malformed read-back rows never count as a written record.
+for readback in dup bool float; do
+    reset_store
+    status=0
+    FAKE_BD_LOST_REPLY=1 FAKE_BD_READBACK="$readback" record <"$WORK/complete" || status=$?
+    [[ "$status" == 3 ]] || fail "a $readback read-back must be an unknown outcome (exit 3), got $status: $(cat "$WORK/record-out")"
+    echo "PASS: a $readback read-back is an unknown outcome"
+done
 
 # Malformed rows fail closed, with one line and no traceback.
 malformed() { # malformed <label> <row JSON>
@@ -441,6 +473,8 @@ malformed "a final chunk without a sequence" "{\"entry\": \"$e\", \"chunk\": 0, 
 malformed "a body that is not text" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": 1, \"seq\": 50, \"legacy\": 0, \"body\": 7}"
 malformed "a row without a seq" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": 0, \"seq\": \"<absent>\", \"legacy\": 0, \"body\": \"x\\n\"}"
 malformed "a row without a chunk" "{\"entry\": \"$e\", \"chunk\": \"<absent>\", \"last\": 1, \"seq\": 50, \"legacy\": 0, \"body\": \"x\\n\"}"
+malformed "an empty body" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": 1, \"seq\": 50, \"legacy\": 0, \"body\": \"\"}"
+malformed "a blank body" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": 1, \"seq\": 50, \"legacy\": 0, \"body\": \" \\n\"}"
 malformed "a legacy flag of 3" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": 1, \"seq\": 50, \"legacy\": 3, \"body\": \"x\\n\"}"
 
 # Entries larger than one argument round-trip exactly (the fake bd refuses >128 KiB arguments).
@@ -523,6 +557,7 @@ closed "bd reports an error" 'refused the query' FAKE_BD_MODE=error
 closed "bd prints non-JSON" 'json' FAKE_BD_MODE=garbage
 closed "bd returns an unexpected shape" 'unexpected|shape' FAKE_BD_MODE=shape
 closed "bd warns before it fails" 'real cause' FAKE_BD_MODE=warned
+closed "bd prints a long footer after its error" 'real cause' FAKE_BD_MODE=footer
 closed "bd fails with a huge message" 'error' FAKE_BD_MODE=noisy
 FAKE_BD_MODE=noisy "${checker[@]}" >"$WORK/out" 2>&1 || true
 [[ "$(wc -c <"$WORK/out")" -le 1536 ]] || fail "a huge bd message must stay within coord's 1536-byte stdout cap: $(wc -c <"$WORK/out") bytes"
