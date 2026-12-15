@@ -50,7 +50,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install test dependencies
-        run: brew install chezmoi fish
+        run: brew install chezmoi fish coreutils
 
       - name: Install mise
         uses: jdx/mise-action@v2
