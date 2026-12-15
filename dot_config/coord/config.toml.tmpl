@@ -3,23 +3,10 @@
 [registry]
 beads_dir = {{ index .coord.hosts .chezmoi.hostname | quote }}
 
-{{- /* The [hook] block follows the coord pin, never a probe of the installed binary: a probe that fails
-would silently drop merge_check, and coord allows merges without it. merge_check exists from coord 0.3.6,
-so a missing, unparseable or older pin fails the render. Run mise install before chezmoi apply: an older
-coord rejects this config. */ -}}
-{{- $pinFile := "dot_config/mise/conf.d/coord.toml" }}
-{{- $floor := "0.3.6" }}
-{{- if not (stat (joinPath .chezmoi.sourceDir $pinFile)) }}
-{{-   fail (printf "coord config: the coord pin %s is missing; the merge gate needs coord >= %s" $pinFile $floor) }}
-{{- end }}
-{{- $pin := dig "tools" "github:jkp/coord" "" (include $pinFile | fromToml) | toString }}
-{{- $number := "(0|[1-9][0-9]{0,17})" }}
-{{- if not (regexMatch (printf "^%s[.]%s[.]%s([+][a-zA-Z0-9-]+([.][a-zA-Z0-9-]+)*)?$" $number $number $number) $pin) }}
-{{-   fail (printf "coord config: %s must pin \"github:jkp/coord\" to a release version (x.y.z), not %q" $pinFile $pin) }}
-{{- end }}
-{{- if not (semverCompare (printf ">= %s" $floor) $pin) }}
-{{-   fail (printf "coord config: %s pins coord %s, but the merge gate (merge_check) needs coord >= %s" $pinFile $pin $floor) }}
-{{- end }}
+{{- /* The [hook] block follows the coord pin (coord-pin fails the render below the merge gate's floor), never a
+probe of the installed binary, which would silently drop merge_check when it failed. run-hook runs that pinned
+coord; install it (mise install) before chezmoi apply, as an older coord rejects this config. */ -}}
+{{- $_ := includeTemplate "coord-pin" . }}
 
 [hook]
 # coord's cap: a merge check is a registry lookup plus check-verdict's shared-store round trip.

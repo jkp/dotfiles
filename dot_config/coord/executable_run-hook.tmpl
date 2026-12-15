@@ -1,0 +1,22 @@
+#!/bin/sh
+# coord's hook, as .chezmoitemplates/coord-hook-command runs it: run-hook <claude|codex|antigravity> <event>.
+{{- $pin := includeTemplate "coord-pin" . }}
+# It runs the pinned coord {{ $pin }}, the one ~/.config/coord/config.toml is rendered for.
+c="$HOME/.local/share/mise/installs/github-jkp-coord/{{ $pin }}/coord"
+[ -x "$c" ] && exec "$c" hook "$2"
+# Without it, a merge is refused here: coord before 0.3.6 has no merge gate and answers a merge with no output
+# and exit 0, which every harness reads as allow. Other events run whichever coord is installed, as before.
+payload=$(cat)
+case "$2:$payload" in
+PreToolUse:*pull_request_merge*)
+    reason="coord {{ $pin }} is not installed on this host, so the merge gate cannot run: run mise install, then retry the merge."
+    if [ "$1" = antigravity ]; then
+        printf '{"decision":"deny","reason":"%s"}\n' "$reason"
+    else
+        printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"
+    fi
+    exit 0
+    ;;
+esac
+{{ includeTemplate "coord-select-binary" . | trim }}
+printf '%s\n' "$payload" | exec "$c" hook "$2"

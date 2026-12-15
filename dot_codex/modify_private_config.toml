@@ -29,12 +29,13 @@
 {{- /* UserPromptSubmit: the first wiring had one, so applying over it still finds (and drops) it. */ -}}
 {{- $ev := "(?:PreToolUse|PostToolUse|UserPromptSubmit)" -}}
 {{- $shimCmd := "c=\"$HOME/.local/share/mise/shims/coord\"; [ -x \"$c\" ] || c=coord; exec \"$c\" hook " -}}
-{{- $cmdPat := printf "(?:coord hook |%s)" (regexQuoteMeta $shimCmd) -}}
+{{- $runHook := "exec \"$HOME/.config/coord/run-hook\" " -}}
+{{- $cmdPat := printf "(?:coord hook |%s|%s)" (regexQuoteMeta $shimCmd) (regexQuoteMeta $runHook) -}}
 {{- $group := printf "\\[\\[hooks\\.%s\\]\\]\n(?:%s)*\n?\\[\\[hooks\\.%s\\.hooks\\]\\]\n(?:%s)*?command = '[^'\n]*%s[^'\n]*'\n(?:%s)*" $ev $kv $ev $kv $cmdPat $kv -}}
 {{- $cur := regexFind (printf "%s\n(?:\n?%s)*" (regexQuoteMeta $begin) $group) $out -}}
 {{- range regexFindAll "(?m)^[ \t]*command[ \t]*=[ \t]*(?:'''(?s:.*?)'''|\"\"\"(?s:(?:\\\\.|[^\\\\])*?)\"\"\"|'[^'\n]*'|\"(?:\\\\.|[^\"\\\\\n])*\")" (replace $cur "" $out) -1 -}}
 {{-   $norm := replace "\\\"" "\"" . -}}
-{{-   if or (contains "coord hook " .) (contains $shimCmd .) (contains $shimCmd $norm) -}}
+{{-   if or (contains "coord hook " .) (contains $shimCmd .) (contains $shimCmd $norm) (contains $runHook .) (contains $runHook $norm) -}}
 {{-     fail "~/.codex/config.toml has coord hook entries outside the managed block (its marker comment was edited away or moved): delete them and apply again" -}}
 {{-   end -}}
 {{- end -}}
@@ -43,10 +44,10 @@
 {{- $trust := list -}}
 {{- $legacy := list -}}
 {{- /* Hashes of coord groups from earlier wirings since fd3f83e (the 7248abf PostToolUse matcher, PreToolUse without onFailure,
-       and v0.2.x PreToolUse with onFailure + PostToolUse before the mise-shim wrapper, and the PostToolUse matcher before
-       pull_request_merge was added to each matcher): host off removes them too.
+       and v0.2.x PreToolUse with onFailure + PostToolUse before the mise-shim wrapper, the PostToolUse matcher before
+       pull_request_merge was added to each matcher, and the mise-shim command before run-hook): host off removes them too.
        Wirings before fd3f83e were never applied anywhere, so their hashes aren't listed. */ -}}
-{{- $retired := list "sha256:d2fad008455284b9ed230dc6df37dca2906ded8118e8e28062a1292fd35d4143" "sha256:7ae44c4c6579aa8e14b90c5f1bbf1c2913c5af21dea94cc2bf3e69bc8b9ffca8" "sha256:3ae0b700315bf5d4ea30c434c731d738d7e9a7253cd51c3561367fb08994b1e5" "sha256:a29ec8c61228b9cd17873a5842b3a77beef2726bacbc20ec91d0a19dbe2e6d32" "sha256:6fcedb4f5f251eb586a97e630aa2be6d0935479244de173e9f6968ca02ec29f1" "sha256:3ee92ad43fe4d8d36d7e01f229faa7eb3e7202a5d387a2ea0bfffa5b4b91a86e" "sha256:3c74223e40829f940f0b77154193d3e161e2b72600c81d6f1f83d9cc90824b2b" -}}
+{{- $retired := list "sha256:d2fad008455284b9ed230dc6df37dca2906ded8118e8e28062a1292fd35d4143" "sha256:7ae44c4c6579aa8e14b90c5f1bbf1c2913c5af21dea94cc2bf3e69bc8b9ffca8" "sha256:3ae0b700315bf5d4ea30c434c731d738d7e9a7253cd51c3561367fb08994b1e5" "sha256:a29ec8c61228b9cd17873a5842b3a77beef2726bacbc20ec91d0a19dbe2e6d32" "sha256:6fcedb4f5f251eb586a97e630aa2be6d0935479244de173e9f6968ca02ec29f1" "sha256:3ee92ad43fe4d8d36d7e01f229faa7eb3e7202a5d387a2ea0bfffa5b4b91a86e" "sha256:3c74223e40829f940f0b77154193d3e161e2b72600c81d6f1f83d9cc90824b2b" "sha256:8b728744094e189480ff7915fcb0452544ec02f73dfd821c439082d095f13eac" "sha256:821e134fe950c05e735f062b70f3040a86444241f486ca3f04516297afa431d7" "sha256:9e1a73d28a4aad20981f667be9e90f97526b206d5012316f55d6b0edebe8195e" -}}
 {{- $preMatcher := "^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads|pull_request_merge)$" -}}
 {{- $postMatcher := "^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|pull_request_merge)$" -}}
 {{- /* Dropped hooks from earlier wirings: only their historical trust hash is tracked so that table can be removed
@@ -54,7 +55,7 @@
 {{- $legacy = append $legacy (list (printf "[hooks.state.%q]" (printf "%s/.codex/config.toml:user_prompt_submit:0:0" $.chezmoi.destDir)) "sha256:c2ce7a3b03f5d88cabc43fdac42e48d425531d5af96260500f4c56247917eb61") -}}
 {{- range list (list "PreToolUse" "pre_tool_use" $preMatcher) (list "PostToolUse" "post_tool_use" $postMatcher) -}}
 {{-   $event := index . 0 }}{{ $label := index . 1 }}{{ $m := index . 2 -}}
-{{-   $h := dict "type" "command" "command" (includeTemplate "coord-hook-command" $event) "timeout" 5 "async" false -}}
+{{-   $h := dict "type" "command" "command" (includeTemplate "coord-hook-command" (printf "codex %s" $event)) "timeout" 5 "async" false -}}
 {{-   if and $.coord.onFailureBlock (eq $event "PreToolUse") }}{{ $_ := set $h "onFailure" "block" }}{{ end -}}
 {{-   $sec := printf "[[hooks.%s]]\n" $event -}}
 {{-   if $m }}{{ $sec = printf "%smatcher = %q\n" $sec $m }}{{ end -}}
