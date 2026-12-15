@@ -81,7 +81,7 @@ python3 - "$WORK" "$FIX" <<'PY'
 import json, pathlib, sys
 w, fix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 load = lambda n: json.loads((w / n).read_text())
-PRE = 'mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__t3_thread_send|mcp__t3-code__t3_thread_organize|mcp__t3-code__create_threads|AskUserQuestion'
+PRE = 'mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__t3_thread_send|mcp__t3-code__t3_thread_organize|mcp__t3-code__create_threads|pull_request_merge|AskUserQuestion'
 POST = 'mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__pull_request_merge'
 want = {
     'PreToolUse': [(PRE, 'PreToolUse')],
@@ -243,7 +243,7 @@ python3 - "$WORK" "$codex_toml" <<'PY'
 import hashlib, json, pathlib, sys, tomllib
 w, cfg = pathlib.Path(sys.argv[1]), sys.argv[2]
 load = lambda n: tomllib.loads((w / n).read_text())
-PRE = '^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads)$'
+PRE = '^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads|pull_request_merge)$'
 POST = '^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|pull_request_merge)$'
 want = [('PreToolUse', 'pre_tool_use', PRE), ('PostToolUse', 'post_tool_use', POST)]
 want_cmd = lambda ev: f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook {ev}'
@@ -282,7 +282,20 @@ assert not any(k.startswith(cfg) for k in off['hooks']['state']), off['hooks']['
 assert off['projects']['/later']['trust_level'] == 'trusted'
 off_text = (w / 'x-off.toml').read_text()
 assert 'coord hook' not in off_text and 'mise/shims/coord' not in off_text
+# Model the prior trusted matcher in both failure modes.
+for variant in ('live', 'block'):
+    src = (w / f'x-{variant}.toml').read_text()
+    h = load(f'x-{variant}.toml')['hooks']['PreToolUse'][0]['hooks'][0]
+    matcher = PRE.replace('|pull_request_merge', '')
+    old_hash = codex_hash('pre_tool_use', matcher, h)
+    new_hash = codex_hash('pre_tool_use', PRE, h)
+    (w / f'x-prev-{variant}.toml').write_text(src.replace(PRE, matcher).replace(new_hash, old_hash))
 PY
+for variant in live block; do
+    render off "$codex" <"$WORK/x-prev-$variant.toml" >"$WORK/x-prev-$variant-off.toml"
+    cmp -s "$FIX/codex-config.toml" "$WORK/x-prev-$variant-off.toml" \
+        || fail "host off left the previous $variant Codex trust hash behind"
+done
 
 # Codex rewrites [hooks.state] itself (/hooks trust, config/batchWrite): it regroups every
 # trust table where [hooks.state] first appears, or adds one after the last. coord's entries
@@ -416,7 +429,7 @@ python3 - "$WORK" "$FIX" <<'PY'
 import json, pathlib, sys
 w, fix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 load = lambda n: json.loads((w / n).read_text())
-PRE = '^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads|tool_call)$|^ask_question$'
+PRE = '^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads|pull_request_merge|tool_call)$|^ask_question$'
 POST = '^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(delegate_task|t3_thread_launch|pull_request_merge|tool_call)$'
 want_matchers = {'PreToolUse': PRE, 'PostToolUse': POST}
 want_cmd = lambda ev: f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook {ev}'
@@ -565,16 +578,15 @@ for server in t3_code t3_code_direct; do
         reaches codex "$FIX/codex-pre-delegate.json" "mcp__${server}__$tool"
         misses codex "$FIX/codex-post-delegate.json" "mcp__${server}__$tool"
     done
-    # A merge only checkpoints the initiative record: PostToolUse, never PreToolUse.
-    misses codex "$FIX/codex-pre-delegate.json" "mcp__${server}__pull_request_merge"
+    reaches codex "$FIX/codex-pre-delegate.json" "mcp__${server}__pull_request_merge"
     reaches codex "$FIX/codex-post-delegate.json" "mcp__${server}__pull_request_merge"
     for tool in task_status t3_thread_read task_cancel t3_thread_wait t3_thread_list t3_thread_send_status t3_thread_launch_extra; do
         misses codex "$FIX/codex-pre-delegate.json" "mcp__${server}__$tool"
         misses codex "$FIX/codex-post-delegate.json" "mcp__${server}__$tool"
     done
 done
-# Claude: v0.3 PreToolUse guards 5 T3 tools + AskUserQuestion (exact-name list); PostToolUse delegate, launch and merge.
-misses claude "$FIX/claude-pre-delegate.json" mcp__t3-code__pull_request_merge
+# Claude: merge reaches both hook events.
+reaches claude "$FIX/claude-pre-delegate.json" mcp__t3-code__pull_request_merge
 reaches claude "$FIX/claude-post-delegate.json" mcp__t3-code__pull_request_merge
 reaches claude "$FIX/claude-pre-delegate.json"
 reaches claude "$FIX/claude-post-delegate.json"
@@ -610,7 +622,7 @@ for prefix in mcp_t3-code_ mcp_t3_code_ mcp_t3_code_direct_; do
         reaches antigravity "$FIX/antigravity-pre-delegate.json" "${prefix}${tool}"
         misses antigravity "$FIX/antigravity-post-delegate.json" "${prefix}${tool}"
     done
-    misses antigravity "$FIX/antigravity-pre-delegate.json" "${prefix}pull_request_merge"
+    reaches antigravity "$FIX/antigravity-pre-delegate.json" "${prefix}pull_request_merge"
     reaches antigravity "$FIX/antigravity-post-delegate.json" "${prefix}pull_request_merge"
     for tool in t3_thread_send_status t3_thread_launch_extra; do
         misses antigravity "$FIX/antigravity-pre-delegate.json" "${prefix}${tool}"
@@ -628,12 +640,12 @@ done
 grep -qF "credential_command = 'gh auth token --hostname \"\$MISE_CREDENTIAL_HOST\"'" "$HERE/dot_config/mise/config.toml" \
     || fail "mise credential_command must pass MISE_CREDENTIAL_HOST to gh"
 grep -q 'github:jkp/coord' "$HERE/dot_config/mise/config.toml" && fail "coord is pinned for every machine (CI can't read the private repo)"
-grep -qx '"github:jkp/coord" = "0.3.5"' "$HERE/dot_config/mise/conf.d/coord.toml" || fail "coord not pinned at 0.3.5"
+grep -qx '"github:jkp/coord" = "0.3.4"' "$HERE/dot_config/mise/conf.d/coord.toml" || fail "coord not pinned at 0.3.4"
 managed() { cz --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}}" managed --include files --exclude encrypted </dev/null; }
 for machine in "darwin tkol" "linux orchestra"; do
     # shellcheck disable=SC2086 # two words: os hostname
     m="$(managed $machine)"
-    for f in .config/coord/config.toml .config/mise/conf.d/coord.toml "$agy_rel"; do
+    for f in .config/coord/config.toml .config/mise/conf.d/coord.toml "$agy_rel" .agents/skills/jamie-merge-gate/check-verdict; do
         grep -qx "$f" <<<"$m" || fail "$machine doesn't get $f"
     done
 done
@@ -643,15 +655,17 @@ for machine in "darwin agatas-mac" "linux some-box"; do
 done
 cfg_tmpl="$HERE/dot_config/coord/config.toml.tmpl"
 for host in tkol orchestra; do
-    cz --override-data "{\"chezmoi\":{\"hostname\":\"$host\"}}" execute-template <"$cfg_tmpl" >"$WORK/coord-$host.toml"
+    cz --override-data "{\"chezmoi\":{\"hostname\":\"$host\",\"homeDir\":\"/Users/me\"}}" execute-template <"$cfg_tmpl" >"$WORK/coord-$host.toml"
 done
 python3 - "$WORK" <<'PY'
 import pathlib, sys, tomllib
 w = pathlib.Path(sys.argv[1])
 for host, beads in (('tkol', '~/Work/personal/coord-beads'), ('orchestra', '~/Development/coord-beads')):
     d = tomllib.loads((w / f'coord-{host}.toml').read_text())
-    # Only keys coord 0.3.5 knows: an unknown key fails its whole config. No [lease]: admission off.
-    assert d == {'registry': {'beads_dir': beads}}, (host, d)
+    assert d == {
+        'registry': {'beads_dir': beads},
+        'hook': {'merge_check': ['/Users/me/.agents/skills/jamie-merge-gate/check-verdict']},
+    }, (host, d)
 PY
 
 # --- Codex trust, as Codex itself sees the rendered files (needs codex + node) ----
