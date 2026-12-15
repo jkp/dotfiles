@@ -64,7 +64,11 @@ def beads_dir():
         or any(segment in ("", ".", "..") for segment in segments[:-1]) or segments[-1] in (".", "..")
     ):
         raise StoreError(f"tracker file {path} must hold one plain absolute or ~/ path, not {directory!r}")
-    return os.path.realpath(Path.home() / rest if directory.startswith("~/") else directory)
+    resolved = os.path.realpath(Path.home() / rest if directory.startswith("~/") else directory)
+    # bd -C walks up to a parent tracker, so a directory without its own .beads would read the wrong store.
+    if not os.path.isdir(os.path.join(resolved, ".beads")):
+        raise StoreError(f"tracker file {path} names {resolved}, which has no .beads directory")
+    return resolved
 
 
 def text(value):
@@ -87,6 +91,7 @@ def sql(query, readonly=False):
         if not key.startswith(("BEADS_", "BD_")) or key in KEPT_BD_VARS
     }
     env["BD_NON_INTERACTIVE"] = "1"
+    env["BD_DISABLE_METRICS"] = "1"  # bd would otherwise queue a usage event under ~/.beads
     argv = ["bd", "-C", beads_dir(), "--actor", "jamie-merge-gate", *(["--readonly"] if readonly else []), "--json", "sql", query]
     try:
         done = subprocess.run(
