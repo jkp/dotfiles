@@ -1292,14 +1292,15 @@ EOF
 
     # A coord older than its pin doesn't know a key the pin-driven render emits (run `mise install` before
     # `chezmoi apply`). Simulate that skew with a key this coord doesn't know: the same merge, verdict and all,
-    # must be refused visibly with a reason that points at the config, never allowed quietly.
+    # must be refused visibly with a reason naming the file and the key to fix, never allowed quietly.
     cp "$DEST/.config/coord/config.toml" "$WORK/coord-config.good"
-    printf 'key_from_a_newer_coord = 1\n' >>"$DEST/.config/coord/config.toml" # the last table is [hook]
+    newer_key=key_from_a_newer_coord
+    printf '%s = 1\n' "$newer_key" >>"$DEST/.config/coord/config.toml" # the last table is [hook]
     out="$(run claude PreToolUse "$EP/claude-pre-merge.json" "${merge_env[@]}")"
     cp "$WORK/coord-config.good" "$DEST/.config/coord/config.toml"
-    assert_deny claude "$out" ".config/coord/config.toml" \
-        || fail "a coord that rejects its config did not refuse the merge with a reason naming the config: $out"
-    echo "PASS: a coord that rejects the rendered config refuses the merge and names the config"
+    { assert_deny claude "$out" ".config/coord/config.toml" && assert_deny claude "$out" "$newer_key"; } \
+        || fail "a coord that rejects its config did not refuse the merge naming the config and the key: $out"
+    echo "PASS: a coord that rejects the rendered config refuses the merge and names the config and the key"
 
     # The checkpoint writer is detached. With no project tracker it journals the checkpoint text.
     out="$(run claude PostToolUse "$EP/claude-post-merge.json" "${merge_env[@]}" GIT_CEILING_DIRECTORIES="$WORK")"
