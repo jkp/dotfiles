@@ -148,11 +148,13 @@ project's private tracker (`<checkout>-beads`), label it
 `initiative:<key>` with the same key as your `main:<key>` (or
 `sidequest:<key>`), so coord can find it mechanically:
 
-- **Merges checkpoint themselves.** Merge with T3's `pull_request_merge`
-  using the reviewed `expectedHeadSha` and `auto: false`. When the T3
-  merge call completes, coord's PostToolUse hook writes the delivery
-  checkpoint on the record with the PR, head and outcome. For delivery
-  through another route, such as a deploy or handoff, run
+- **Checkpoint confirmed merges.** Merge with T3's `pull_request_merge`
+  using the reviewed `expectedHeadSha` and `auto: false`. On a confirmed
+  merge, coord's PostToolUse hook writes the delivery checkpoint with the PR,
+  head and outcome. If the merge response leaves the state unconfirmed
+  (for example, `state: null`), read the PR back with `pull_request_read`.
+  If it reports `merged`, run `coord checkpoint "<PR, head and outcome>"`
+  by hand. For delivery through another route, such as a deploy or handoff, run
   `coord checkpoint "<what was delivered>"`. Update the record's
   acceptance or decisions yourself when a delivery changes them.
 - **Close carries the handoff.** Closing the key while the record is
@@ -247,10 +249,17 @@ items (one bead per key, assignee = owning thread); lineage is T3's.
   2. **Launch with the key** as the title prefix: `sub:` for your
      initiative's work in another project, `sidequest:` for its own
      outcome that answers to Jamie, `incident:` for an incident.
-  3. **Rename by the keeper:** the snooze-keeper renames the
-     launched thread to `↳`/`◇`/`⚠`/`◆` (and snoozes `↳`).
-     If a `sub:` or `sidequest:` title is still raw about a minute after launch,
-     the launcher applies the rename and indefinitely snoozes `sub:` threads.
+  3. **Let the keeper rename the thread.** If the title still has its raw
+     prefix about a minute after launch, the launcher reads the thread and calls
+     `t3_thread_update(action="rename", threadId=<launched thread ID>, title=<title>)`.
+     Use the title for its role.
+
+     - `main:` → `◆ <what>`
+     - `sub:` → `↳ <scope>: <what>`
+     - `sidequest:` → `◇ <what>`
+     - `incident:` → `⚠ <what>`
+
+     For `sub:`, also call `t3_thread_organize(action="snooze", threadId=<launched thread ID>, snoozedUntil="9999-12-31T23:59:59.000Z")`.
 - **Fresh coordinator from a keyless thread:** a thread that owns no
   key (an ad-hoc thread, or a coordinator that closed its key, e.g.
   for a retro) launches `main:<key> <what>` directly. The new thread

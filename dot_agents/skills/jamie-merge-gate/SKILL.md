@@ -124,14 +124,18 @@ Follow [GATE.md](GATE.md) for the full procedure. In short:
    profile. While checks are pending, watch the PR and resume when they finish.
 2. Apply every rule in [rules.md](rules.md) against the PR metadata, file
    list, PR description / Risk profile, and review report.
-3. Return exactly one verdict:
-   - PASS: write the [verdict entry](GATE.md#verdict-entry), run
+3. Return exactly one verdict. In the [verdict entry](GATE.md#verdict-entry),
+   write the verdict line exactly as shown below, allowing trailing whitespace.
+   An optional `- Reason:` line records the explanation and has no effect on
+   the checker's decision.
+   - PASS: record `- Verdict: **PASS**`, run
      `check-verdict` yourself, and merge immediately at the reviewed head.
    - ESCALATE: save one merge packet and park it for Jamie. Never re-ask
      in later turns. When Jamie approves the exact head, record
-     `APPROVED BY JAMIE` and the affirmative approval line from the
-     [verdict entry format](GATE.md#verdict-entry). That approval authorises
-     an exact-head merge for high-tier changes, failed rules, and never-auto hits.
+     `- Verdict: **APPROVED BY JAMIE**` and the affirmative `- Approval:`
+     line with the same full 40-hex SHA as `--head`. That approval
+     authorises an exact-head merge for high-tier changes, failed rules,
+     and never-auto hits.
 4. If the PR is a sampled spot check, audit the gate's own answers
    (see Sampling in GATE.md) instead of re-reviewing the whole diff.
 

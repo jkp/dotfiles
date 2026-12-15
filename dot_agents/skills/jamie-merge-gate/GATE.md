@@ -96,7 +96,7 @@ preferring squash when allowed. Check with
 `gh repo view <owner/name> --json squashMergeAllowed,rebaseMergeAllowed,mergeCommitAllowed`.
 Never pass `stack: true` or arm auto-merge. Re-run the gate if the head changes.
 Coord checks the entry before the merge call and writes the initiative
-checkpoint when the T3 merge call completes.
+checkpoint when the T3 merge call confirms the merge.
 A coord denial is final for that entry. Correct the record and rerun the
 check before retrying through T3. Never work around the denial with `gh`.
 Report the PR, head SHA, tier, and any sampling selection.
@@ -206,7 +206,10 @@ Repeat the full entry when re-gating.
   characters of evidence per rule, including for `n/a`.
 - Record `Never-auto: clear` or `Never-auto: hit` followed by evidence about
   the applicable classes.
-- Write `Verdict: **PASS**` or `Verdict: **APPROVED BY JAMIE**`, with an optional
-  unconditional explanation. For the latter, write
-  `Approval: Jamie approved merging <head-sha-prefix-or-full> on <YYYY-MM-DD> in <thread or message reference>`.
-  For example, `Approval: Jamie approved merging 0123456789ab on 2026-01-08 in thread example-decision`.
+- Write exactly one verdict line, `- Verdict: **PASS**` or
+  `- Verdict: **APPROVED BY JAMIE**`. Trailing whitespace is allowed.
+  Put any explanation on a separate, optional `- Reason:` line. The
+  checker ignores that line when deciding merge authority.
+- For Jamie's approval, add
+  `- Approval: Jamie approved merging <full 40-hex head SHA> on <YYYY-MM-DD> in <thread or message reference>`.
+  Use the same full SHA as `--head`.

@@ -57,7 +57,7 @@ cat >"$WORK/complete" <<EOF
   - R5: Pass — startup defaults remain the same.
   - R6: N/A — the PR makes no performance claim.
   - R7: PASS — the existing review routing still applies.
-- Verdict: **PASS** (reviewed head)
+- Verdict: **PASS**
 EOF
 
 cp "$WORK/complete" "$log"
@@ -181,7 +181,7 @@ done
 sed -e 's/`low`/`high`/' \
     -e 's/clear (no secrets, contracts, or production change)/hit (the migration deletes production records)/' \
     -e 's/R5: Pass/R5: FAIL/' "$WORK/approval-base" >"$WORK/escalated"
-printf '\n- Approval: Jamie approved merging %.12s on 2026-01-08 in thread example-decision\n' "$head" >>"$WORK/escalated"
+printf '\n- Approval: Jamie approved merging %s on 2026-01-08 in thread example-decision\n' "$head" >>"$WORK/escalated"
 cp "$WORK/escalated" "$log"
 run "recorded Jamie approval authorises a high-tier escalation with a failed rule and never-auto hit" 0
 
@@ -205,8 +205,19 @@ chmod +x "$WORK/bin/python3"
 cp "$WORK/complete" "$log"
 PATH="$WORK/bin:$PATH" run "checker runs when a checkout Python shim refuses to run" 0
 
-sed 's/(reviewed head)/(pending review signoff)/' "$WORK/complete" >"$log"
-run "PASS pending review signoff is refused" 1
+sed '/^- Verdict:/s/$/ (subject to security signoff)/' "$WORK/complete" >"$log"
+run "PASS with a condition on the verdict line is refused" 1
+reports Verdict
+
+{
+    sed '/^- Verdict:/s/$/ (subject to security signoff)/' "$WORK/approval-base"
+    sed -n '/^- Approval:/p' "$WORK/escalated"
+} >"$log"
+run "Jamie approval with a condition on the verdict line is refused even with a valid receipt" 1
+reports Verdict
+
+sed 's/^- Verdict:/  - Verdict:/' "$WORK/complete" >"$log"
+run "leading whitespace on the verdict line is refused" 1
 reports Verdict
 
 cp "$WORK/approval-base" "$log"
@@ -219,19 +230,24 @@ run "conditional approval in the affirmative form is refused" 1
 reports Approval
 
 sed 's/in thread example-decision$/in thread example-decision-pending/' "$WORK/escalated" >"$log"
-run "conditional language in a well-formed approval is refused" 1
-reports Approval
+run "an approval reference is treated as an identifier" 0
 
-sed "s/merging ${head:0:12}/merging $other/" "$WORK/escalated" >"$log"
+sed "s/merging $head/merging $other/" "$WORK/escalated" >"$log"
 run "approval for another head is refused" 1
 reports Approval
 
-sed 's/\*\*PASS\*\* (reviewed head)/**PASS**ing/' "$WORK/complete" >"$log"
-run "verdict token needs a boundary before the explanation" 1
+sed "s/merging $head/merging ${head:0:12}/" "$WORK/escalated" >"$log"
+run "approval naming only a prefix of the head is refused" 1
+reports Approval
+
+sed '/^- Verdict:/d' "$WORK/complete" >"$log"
+printf '%s\n' '- Reason: Verdict: **PASS**' >>"$log"
+run "a reason cannot supply the verdict" 1
 reports Verdict
 
-sed 's/(reviewed head)/(reviewed the waiter workflow)/' "$WORK/complete" >"$log"
-run "conditional words are matched whole" 0
-
-sed "s/merging ${head:0:12}/merging $head/" "$WORK/escalated" >"$log"
-run "recorded Jamie approval for the full head is accepted" 0
+{
+    sed '/^- Verdict:/d' "$WORK/complete"
+    printf '%s\t  \n' '- Verdict: **PASS**'
+    printf '%s\n' '- Reason: Wait for deploy signoff after merge.'
+} >"$log"
+run "trailing verdict whitespace is accepted and reasons do not affect the decision" 0

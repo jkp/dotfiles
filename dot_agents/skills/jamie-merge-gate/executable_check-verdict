@@ -16,12 +16,8 @@ RULE_ANSWER = re.compile(
     re.IGNORECASE,
 )
 APPROVAL_RECORD = re.compile(
-    r"Jamie approved merging ([0-9a-fA-F]+) on (\d{4}-\d{2}-\d{2}) "
+    r"Jamie approved merging ([0-9a-fA-F]{40}) on (\d{4}-\d{2}-\d{2}) "
     r"in (?:(?:thread|message) |[a-z][a-z0-9+.-]*://)\S+",
-)
-CONDITIONAL_LANGUAGE = re.compile(
-    r"\b(?:pending|wait|waiting|until|unless|once|after|if|conditional|conditionally|awaiting|tbd|blocked)\b",
-    re.IGNORECASE,
 )
 PROFILE_FIELDS = (
     "Tier",
@@ -36,7 +32,7 @@ PROFILE_FIELDS = (
 def markdown_text(log):
     """Ignore fenced examples when looking for headings and answers."""
     fence = ""
-    for line in log.splitlines():
+    for line in log.split("\n"):
         marker = re.match(r"\s*(`{3,}|~{3,})(.*)", line)
         if fence:
             if marker and marker[1].startswith(fence) and not marker[2].strip():
@@ -56,8 +52,8 @@ def latest_section(log, repo, pr, head):
         refs = [ref.lower() for ref in PR_REFERENCE.findall(heading[1])]
         if target not in refs:
             continue
-        lines = [line_content(line) for line in body.splitlines()]
-        heads = field_values(lines, "Head") + HEADING_HEAD.findall(heading[1])
+        lines = body.split("\n")
+        heads = field_values([line_content(line) for line in lines], "Head") + HEADING_HEAD.findall(heading[1])
         if any(value.strip().lower() == head.lower() for value in heads):
             return lines, len(refs) == len(heads) == 1
     return None
@@ -110,11 +106,7 @@ def rule_issues(lines, rule_ids, approved):
 
 def has_approval_record(value, head):
     match = APPROVAL_RECORD.fullmatch(value.strip())
-    if (
-        not match
-        or not head.lower().startswith(match[1].lower())
-        or CONDITIONAL_LANGUAGE.search(value)
-    ):
+    if not match or head.lower() != match[1].lower():
         return False
     try:
         date.fromisoformat(match[2])
@@ -123,11 +115,12 @@ def has_approval_record(value, head):
     return True
 
 
-def verdict_issues(lines, rule_ids, head):
-    verdicts = field_values(lines, "Verdict")
+def verdict_issues(raw_lines, rule_ids, head):
+    lines = [line_content(line) for line in raw_lines]
+    verdicts = [raw for raw, line in zip(raw_lines, lines) if field_values([line], "Verdict")]
     verdict = None
     if len(verdicts) == 1:
-        verdict = re.fullmatch(r"\*\*(PASS|APPROVED BY JAMIE)\*\*(?:[ \t]+.+)?", verdicts[0].strip())
+        verdict = re.fullmatch(r"- Verdict: \*\*(PASS|APPROVED BY JAMIE)\*\*", verdicts[0].rstrip())
     approved = bool(verdict and verdict[1] == "APPROVED BY JAMIE")
     yield from rule_issues(lines, rule_ids, approved)
 
@@ -167,15 +160,13 @@ def verdict_issues(lines, rule_ids, head):
     if not verdicts:
         yield "Verdict: missing **PASS** or **APPROVED BY JAMIE**"
     elif not verdict:
-        yield "Verdict: expected one **PASS** or **APPROVED BY JAMIE**"
-    elif CONDITIONAL_LANGUAGE.search(verdicts[0]):
-        yield "Verdict: pending or conditional language"
+        yield "Verdict: expected exactly '- Verdict: **PASS**' or '- Verdict: **APPROVED BY JAMIE**'"
 
     approvals = field_values(lines, "Approval")
     if (approved or approvals) and (len(approvals) != 1 or not has_approval_record(approvals[0], head)):
         yield (
             "Approval: expected one unconditional 'Jamie approved merging "
-            "<head-sha-prefix-or-full> on <YYYY-MM-DD> in <thread or message reference>'"
+            "<full 40-hex head SHA> on <YYYY-MM-DD> in <thread or message reference>'"
         )
 
 

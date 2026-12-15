@@ -3,7 +3,8 @@
 [registry]
 beads_dir = {{ index .coord.hosts .chezmoi.hostname | quote }}
 
-{{- /* Install coord 0.3.5 or later on the host, then run chezmoi apply again. */ -}}
+{{- /* merge_check is enabled only if the hook's coord is >= 0.3.5 at render time.
+After bumping the pin and running mise install, rerun chezmoi apply and verify ~/.config/coord/config.toml contains merge_check. */ -}}
 {{- /* A mise shim can exist even when it cannot run coord. */}}
 {{- $select := includeTemplate "coord-select-binary" . | trim }}
 {{- $probe := print `export HOME="$1"; ` $select ` if version=$("$c" --version 2>/dev/null); then printf '%s' "$version"; fi` }}
