@@ -641,7 +641,7 @@ done
 grep -qF "credential_command = 'gh auth token --hostname \"\$MISE_CREDENTIAL_HOST\"'" "$HERE/dot_config/mise/config.toml" \
     || fail "mise credential_command must pass MISE_CREDENTIAL_HOST to gh"
 grep -q 'github:jkp/coord' "$HERE/dot_config/mise/config.toml" && fail "coord is pinned for every machine (CI can't read the private repo)"
-grep -qx '"github:jkp/coord" = "0.3.4"' "$HERE/dot_config/mise/conf.d/coord.toml" || fail "coord not pinned at 0.3.4"
+grep -qx '"github:jkp/coord" = "0.3.6"' "$HERE/dot_config/mise/conf.d/coord.toml" || fail "coord not pinned at 0.3.6"
 managed() { cz --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}}" managed --include files --exclude encrypted </dev/null; }
 for machine in "darwin tkol" "linux orchestra"; do
     # shellcheck disable=SC2086 # two words: os hostname
