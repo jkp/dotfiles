@@ -490,11 +490,13 @@ PIN="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb
     "$HERE/dot_config/mise/conf.d/coord.toml")"
 pinned_rel=".local/share/mise/installs/github-jkp-coord/$PIN/coord"
 render on "$HERE/dot_config/coord/executable_run-hook.tmpl" </dev/null >"$WORK/run-hook"
-with_run_hook() { # with_run_hook <home>...: install the rendered run-hook
+render on "$HERE/dot_config/coord/config.toml.tmpl" </dev/null >"$WORK/coord-config"
+with_run_hook() { # with_run_hook <home>...: install the rendered run-hook and coord config
     local h
     for h; do
         mkdir -p "$h/.config/coord"
         install -m 755 "$WORK/run-hook" "$h/.config/coord/run-hook"
+        install -m 644 "$WORK/coord-config" "$h/.config/coord/config.toml"
     done
 }
 mkdir -p "$WORK/on-home/$(dirname "$pinned_rel")" "$WORK/on-home/.local/share/mise/shims" "$WORK/path-home"
@@ -794,14 +796,16 @@ pinned_stub() { # pinned_stub <home> <script>: the pinned install, as a script
 pinned_stub "$WORK/noint-home" '#!/nonexistent/interpreter'
 pinned_stub "$WORK/exit70-home" $'#!/bin/sh\ncat >/dev/null\nexit 70'
 pinned_stub "$WORK/garbled-home" $'#!/bin/sh\ncat >/dev/null\necho not a decision'
+pinned_stub "$WORK/braces-home" $'#!/bin/sh\ncat >/dev/null\necho \'{not json}\''
+pinned_stub "$WORK/array-home" $'#!/bin/sh\ncat >/dev/null\necho \'["not", "an object"]\''
 pinned_stub "$WORK/pass-home" $'#!/bin/sh\ncat >/dev/null'
 pinned_stub "$WORK/decides-home" $'#!/bin/sh\ncat >/dev/null\necho \'{"decided": "by coord"}\''
-with_run_hook "$WORK"/{noint,exit70,garbled,pass,decides}-home
+with_run_hook "$WORK"/{noint,exit70,garbled,braces,array,pass,decides}-home
 hook_out() { # hook_out <harness> <event> <home> <payload>: stdout of the rendered command; its status is $?
     env -u COORD_HOOKS_OFF HOME="$3" PATH=/usr/bin:/bin sh -c "$(hook_cmd "$1" "$2")" <"$4" 2>/dev/null
 }
 for harness in claude codex antigravity; do
-    for home in noint exit70 garbled; do
+    for home in noint exit70 garbled braces array; do
         refused "$harness" "$WORK/$home-home" /usr/bin:/bin "$WORK/$harness-pre-merge.json"
     done
     out="$(hook_out "$harness" PreToolUse "$WORK/pass-home" "$WORK/$harness-pre-merge.json")" \
@@ -816,6 +820,55 @@ for harness in claude codex antigravity; do
     [[ "$status" -eq 70 && -z "$out" ]] || fail "$harness delegation with a failing coord: exit $status, output: $out"
 done
 echo "PASS: a pinned coord that fails or gives no decision on a merge gets it refused"
+
+# coord reads its merge gate from COORD_CONFIG, else ~/.config/coord/config.toml, and passes every merge when that
+# has none: a restore that kept run-hook and coord but lost the config must not open the gate. The check reads
+# the TOML with tomllib (Python 3.11+), else the [hook] line chezmoi renders: run it with each kind of python3.
+mkdir -p "$WORK/py-tomllib" "$WORK/py-lines"
+while read -r py; do
+    [[ "$py" == */shims/* ]] && continue
+    if "$py" -c 'import tomllib' 2>/dev/null; then dir="$WORK/py-tomllib"; else dir="$WORK/py-lines"; fi
+    [[ -e "$dir/python3" ]] || ln -s "$py" "$dir/python3"
+done < <(type -ap python3)
+pinned_stub "$WORK/cfg-home" $'#!/bin/sh\ncat >/dev/null'
+with_run_hook "$WORK/cfg-home"
+cfg="$WORK/cfg-home/.config/coord/config.toml"
+merge_out() { # merge_out <harness> <PATH> [env...]: the rendered PreToolUse command's stdout on a merge, in cfg-home
+    local harness="$1" path="$2"
+    shift 2
+    env -u COORD_HOOKS_OFF -u COORD_CONFIG HOME="$WORK/cfg-home" PATH="$path" "$@" \
+        sh -c "$(hook_cmd "$harness" PreToolUse)" <"$WORK/$harness-pre-merge.json"
+}
+for pydir in "$WORK/py-tomllib" "$WORK/py-lines"; do
+    if [[ ! -e "$pydir/python3" ]]; then
+        echo "SKIP: the coord config check with a ${pydir##*/py-} python3 (none installed)"
+        continue
+    fi
+    path="$pydir:/usr/bin:/bin"
+    for harness in claude codex antigravity; do
+        install -m 644 "$WORK/coord-config" "$cfg"
+        out="$(merge_out "$harness" "$path")" || fail "$harness merge with the rendered config exits non-zero"
+        [[ -z "$out" ]] || fail "$harness merge with the rendered config didn't reach coord's pass: $out"
+        n=0
+        for config in - $'[registry]\nbeads_dir = "~/coord-beads"\n' $'[hook]\nbudget_ms = 4500\nmerge_check = []\n' \
+            $'[registry]\nmerge_check = ["/bin/true"]\n\n[hook]\nbudget_ms = 4500\n' $'[hook]\nmerge_check = [""]\n' $'[hook\n'; do
+            n=$((n + 1))
+            rm -f "$cfg"
+            [[ "$config" == - ]] || printf '%s' "$config" >"$cfg"
+            refused "$harness" "$WORK/cfg-home" "$path" "$WORK/$harness-pre-merge.json" merge_check "chezmoi apply"
+        done
+        # COORD_CONFIG decides which file that is, as it does for coord.
+        rm -f "$cfg"
+        out="$(merge_out "$harness" "$path" COORD_CONFIG="$WORK/coord-config")" \
+            || fail "$harness merge with COORD_CONFIG exits non-zero"
+        [[ -z "$out" ]] || fail "$harness merge with COORD_CONFIG naming the rendered config didn't reach coord's pass: $out"
+        install -m 644 "$WORK/coord-config" "$cfg"
+        out="$(merge_out "$harness" "$path" COORD_CONFIG="$WORK/no-such-config.toml")" || true
+        python3 -c 'import json, sys; o = json.loads(sys.argv[1]); assert "deny" in (o.get("decision"), o.get("hookSpecificOutput", {}).get("permissionDecision")), o' "$out" \
+            || fail "$harness merge with COORD_CONFIG naming a missing file wasn't refused: $out"
+    done
+    echo "PASS: a merge is refused when coord's config has no merge gate (${pydir##*/py-} python3)"
+done
 
 # Without run-hook (an apply cut short, or the file deleted), the hook command itself refuses a merge.
 mkdir -p "$WORK/nolauncher-home" "$WORK/nonexec-launcher-home/.config/coord"
