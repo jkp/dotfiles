@@ -441,6 +441,35 @@ status=0
 FAKE_BD_REFUSE_FINAL=1 record <"$WORK/complete" || status=$?
 [[ "$status" == 2 ]] || fail "a refused final write must exit 2, got $status: $(cat "$WORK/record-out")"
 echo "PASS: a refused final write reports nothing written"
+# Only a recognised refusal with a failing exit means "not written"; any other error reply is read back.
+for reply in '{"error": null}:1' '{"error": ""}:1' '{"error": 7}:1' '{"error": "something unrecognised"}:1' \
+    '{"error": "exec error: lost the connection"}:1' '{"rows_affected": 1, "schema_version": 1}:1' \
+    '{"error": "exec error: Error 1105 (HY000): contradicts a successful exit"}:0'; do
+    reset_store
+    FAKE_BD_RECEIPT="${reply%:*}" FAKE_BD_RECEIPT_STATUS="${reply##*:}" record <"$WORK/complete" \
+        || fail "a committed record with the reply $reply must be reported as recorded: $(cat "$WORK/record-out")"
+    [[ "$(record_count)" == 1 ]] || fail "the reply $reply must leave exactly one record"
+    echo "PASS: a committed record with the reply $reply is reported as recorded"
+done
+# The reviewer's sequence: a committed PASS with a garbled reply, then an escalation. GATE.md says to record
+# again after exit 2, so a wrong exit 2 would let the retried PASS override the escalation.
+reset_store
+status=0
+FAKE_BD_RECEIPT='{"error": null}' FAKE_BD_RECEIPT_STATUS=1 record <"$WORK/complete" || status=$?
+KEEP_STORE=1 run "a PASS whose reply was garbled admits" 0
+fail_verdict | record || fail "recording the escalation failed: $(cat "$WORK/record-out")"
+KEEP_STORE=1 run "the later escalation denies" 1
+if [[ "$status" == 2 ]]; then
+    record <"$WORK/complete" || fail "re-recording the PASS failed"
+fi
+KEEP_STORE=1 run "a garbled reply never leads to a retried PASS overriding a later escalation" 1
+# A different body under the writer's own entry id is not its record.
+reset_store
+status=0
+FAKE_BD_LOST_REPLY=foreign record <"$WORK/complete" || status=$?
+[[ "$status" == 2 ]] || fail "a foreign body under the writer's entry id must exit 2, got $status: $(cat "$WORK/record-out")"
+grep -qE '[0-9a-f]{32}' "$WORK/record-out" || fail "the conflict must name the entry: $(cat "$WORK/record-out")"
+echo "PASS: a foreign row under the writer's entry id is a conflict, not a success"
 # Malformed read-back rows never count as a written record.
 for readback in dup bool float; do
     reset_store
@@ -715,6 +744,27 @@ reports Verdict
 cat "$WORK/complete" "$WORK/complete" | record example/repo --legacy || fail "importing a new legacy log failed"
 KEEP_STORE=1 run "a legacy import made after a live record still loses to it" 1
 reports Verdict
+
+# A replay is skipped only if the rows under its entry id hold exactly its text, for its repo, as legacy.
+fail_verdict >"$WORK/escalate-legacy.md"
+legacy_id="$(/usr/bin/python3 -c 'import hashlib, sys; t = open(sys.argv[1], "rb").read(); t += b"" if t.endswith(b"\n") else b"\n"; print(hashlib.sha256(b"example/repo\0" + t).hexdigest()[:32])' "$WORK/escalate-legacy.md")"
+forged() { # forged <repo> <legacy> <body file> <last> <seq>: one row under the snapshot's legacy entry id
+    /usr/bin/python3 -c 'import json, sys; print(json.dumps({"entry": sys.argv[1], "repo": sys.argv[2], "legacy": int(sys.argv[3]), "body": open(sys.argv[4]).read(), "chunk": 0, "last": int(sys.argv[5]), "seq": None if sys.argv[6] == "-" else int(sys.argv[6])}))' \
+        "$legacy_id" "$@"
+}
+for variant in "PASS body:example/repo 1 $WORK/complete 1 5" "other repo:other/repo 1 $WORK/escalate-legacy.md 1 5" \
+    "live flag:example/repo 0 $WORK/escalate-legacy.md 1 5" "partial chunk:example/repo 1 $WORK/pass-0 0 -"; do
+    reset_store
+    # shellcheck disable=SC2086 # the variant's fields
+    seed_raw "$(forged ${variant#*:})"
+    before="$(stored)"
+    status=0
+    record example/repo --legacy <"$WORK/escalate-legacy.md" || status=$?
+    [[ "$status" == 2 ]] || fail "a replay over a forged row (${variant%%:*}) must exit 2, got $status: $(cat "$WORK/record-out")"
+    grep -q "$legacy_id" "$WORK/record-out" || fail "the conflict (${variant%%:*}) must name the entry: $(cat "$WORK/record-out")"
+    [[ "$(stored)" == "$before" ]] || fail "a replay over a forged row (${variant%%:*}) must write nothing"
+    echo "PASS: a legacy replay over a forged row (${variant%%:*}) is refused"
+done
 
 # Between legacy records, the later import wins: the grown file, re-imported whole, is judged as the
 # old checker read it, even when the earlier snapshot ended inside an open fence.

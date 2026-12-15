@@ -157,12 +157,12 @@ def insert(repo, entry, chunk, last, seq, legacy, host, body):
         fresh = link.with_name(link.name + ".fresh")
         fresh.symlink_to(os.environ["FAKE_BD_SWAP_TO"])
         os.replace(fresh, link)
-    # FAKE_BD_RECEIPT=<json>: a final chunk commits but bd's reply is exactly <json>.
+    # FAKE_BD_RECEIPT=<json>: a final chunk commits but bd's reply is exactly <json>, exiting FAKE_BD_RECEIPT_STATUS.
     if last and os.environ.get("FAKE_BD_RECEIPT"):
         print(os.environ["FAKE_BD_RECEIPT"])
-        sys.exit(0)
+        sys.exit(int(os.environ.get("FAKE_BD_RECEIPT_STATUS", "0")))
     # FAKE_BD_LOST_REPLY=1: a final chunk commits but its reply is lost; =down: and the server then goes away.
-    if last and os.environ.get("FAKE_BD_LOST_REPLY") in ("1", "down"):
+    if last and os.environ.get("FAKE_BD_LOST_REPLY") in ("1", "down", "foreign"):
         if os.environ["FAKE_BD_LOST_REPLY"] == "down":
             (workspace / "fake-down").touch()
         print("Error: connection reset by peer", file=sys.stderr)
@@ -186,6 +186,9 @@ if match := re.fullmatch(
     if os.environ.get("FAKE_BD_LOST_REPLY") == "absent":
         print("Error: connection reset by peer", file=sys.stderr)
         sys.exit(1)
+    # FAKE_BD_LOST_REPLY=foreign: a different body commits under the writer's entry id, and the reply is lost.
+    if os.environ.get("FAKE_BD_LOST_REPLY") == "foreign":
+        body = "forged\n".encode().hex()
     # FAKE_BD_REFUSE_FINAL=1: the server refuses the final chunk outright.
     if os.environ.get("FAKE_BD_REFUSE_FINAL"):
         error("exec error: Error 1105 (HY000): the server refused the statement")
@@ -197,13 +200,14 @@ if match := re.fullmatch(
     seqs = [row["seq"] for row in state["rows"] if row["repo"] == text(where) and row["seq"] is not None]
     insert(text(repo), text(entry), int(chunk), 1, max(seqs, default=0) + 1, int(legacy == "TRUE"), text(host), text(body))
 
-if match := re.fullmatch(rf"SELECT chunk, last(?:, seq)? FROM merge_gate_verdicts WHERE entry = {TEXT}", query):
+if match := re.fullmatch(rf"SELECT chunk, last(?:, seq(?:, repo, legacy, body)?)? FROM merge_gate_verdicts WHERE entry = {TEXT}", query):
     # FAKE_BD_STALE_READS=n: the next n lookups miss rows another importer is about to commit.
     if state.get("stale", 0) < int(os.environ.get("FAKE_BD_STALE_READS", "0")):
         state["stale"] = state.get("stale", 0) + 1
         save()
         reply([])
-    found = [{"chunk": row["chunk"], "last": row["last"], "seq": row["seq"]} for row in state["rows"] if row["entry"] == text(match[1])]
+    keys = ("chunk", "last", "seq", "repo", "legacy", "body")
+    found = [{key: row[key] for key in keys if key in row} for row in state["rows"] if row["entry"] == text(match[1])]
     # FAKE_BD_READBACK=dup|bool|float: the entry lookup returns malformed rows.
     readback = os.environ.get("FAKE_BD_READBACK")
     if readback == "dup":
