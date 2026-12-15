@@ -10,7 +10,9 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 export HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/xdg"
 beads="$HOME/coord-beads"
-mkdir -p "$beads/.beads" "$WORK/bin" "$WORK/fakebin"
+workspace() { mkdir -p "$1/.beads" && printf '{}' >"$1/.beads/metadata.json"; } # a minimal bd workspace
+workspace "$beads"
+mkdir -p "$WORK/bin" "$WORK/fakebin"
 # The tools find the tracker in a one-line file rendered from the same data as coord's config.
 dir_file="$XDG_CONFIG_HOME/jamie-merge-gate/beads-dir"
 mkdir -p "$(dirname "$dir_file")"
@@ -506,7 +508,7 @@ tracker_file() { # tracker_file <name> <content>: an XDG config dir whose tracke
 }
 mkdir -p "$WORK/xdg-missing"
 closed "the tracker file is missing" "$WORK/xdg-missing" XDG_CONFIG_HOME="$WORK/xdg-missing"
-mkdir -p "$HOME/elsewhere/.beads"
+workspace "$HOME/elsewhere"
 tracker_file elsewhere $'~/elsewhere\n'
 closed "the tracker file names another workspace" 'not found' XDG_CONFIG_HOME="$WORK/xdg-elsewhere"
 n=0
@@ -523,6 +525,10 @@ reset_store
 record <"$WORK/complete" || fail "recording the parent's PASS failed: $(cat "$WORK/record-out")"
 tracker_file sub $'~/coord-beads/sub\n'
 closed "the tracker file names a subdirectory of a tracker" 'coord-beads/sub.*\.beads' XDG_CONFIG_HOME="$WORK/xdg-sub"
+# bd also skips a .beads without its metadata.json and walks on to the parent.
+mkdir -p "$beads/empty/.beads"
+tracker_file empty $'~/coord-beads/empty\n'
+closed "the tracker file names a directory with an empty .beads" 'coord-beads/empty.*metadata\.json' XDG_CONFIG_HOME="$WORK/xdg-empty"
 KEEP_STORE=1 run "the tracker directory itself is accepted" 0
 tracker_file absolute "$beads"
 XDG_CONFIG_HOME="$WORK/xdg-absolute" KEEP_STORE=1 run "an absolute path without a final newline selects the same store" 0
@@ -532,7 +538,7 @@ XDG_CONFIG_HOME= HOME="$WORK/home" KEEP_STORE=1 run "an empty XDG_CONFIG_HOME me
 grep -q "$WORK/home/.config" "$WORK/out" || fail "an empty XDG_CONFIG_HOME must look under ~/.config: $(cat "$WORK/out")"
 
 # One invocation writes to one store, even if the tracker file changes mid-write.
-mkdir -p "$HOME/swapped/.beads"
+workspace "$HOME/swapped"
 printf '{"rows": [], "triggers": []}' >"$HOME/swapped/fake-verdicts.json"
 reset_store
 FAKE_BD_SWAP_FILE="$dir_file" FAKE_BD_SWAP_TO=$'~/swapped\n' record <"$WORK/large" \
@@ -544,7 +550,7 @@ echo "PASS: a write stays in the store resolved when it started"
 
 # ... and in the directory resolved then, even if a symlink in its path is retargeted mid-write.
 for store in store-a store-b; do
-    mkdir -p "$HOME/$store/.beads"
+    workspace "$HOME/$store"
     printf '{"rows": [], "triggers": []}' >"$HOME/$store/fake-verdicts.json"
 done
 ln -s "$HOME/store-a" "$HOME/store-link"

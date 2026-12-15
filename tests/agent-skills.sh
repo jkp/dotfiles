@@ -42,7 +42,12 @@ chezmoi --source "$HERE" --config "$WORK/none.toml" --persistent-state "$WORK/st
 for tool in "${gate_tools[@]}"; do
     [[ -x "$dest/$gate_link/$tool" ]] || fail "chezmoi did not install an executable $tool through the Claude skill link"
     # --help imports the shared store module from beside the linked script.
-    "$dest/$gate_link/$tool" --help >/dev/null || fail "$tool cannot start through the Claude skill link"
+    # A fresh home shows any bytecode cache Python writes at startup (macOS's python3 caches under ~/Library/Caches).
+    fresh="$WORK/fresh-$tool"
+    mkdir -p "$fresh"
+    env -i HOME="$fresh" PATH=/usr/bin:/bin "$dest/$gate_link/$tool" --help >/dev/null \
+        || fail "$tool cannot start through the Claude skill link"
+    [[ -z "$(find "$fresh" -type f)" ]] || fail "$tool wrote files into a fresh home: $(find "$fresh" -type f | head -3)"
 done
 [[ -z "$(find "$dest/$gate" -name __pycache__)" ]] || fail "the merge-gate tools wrote bytecode into the skill"
 
