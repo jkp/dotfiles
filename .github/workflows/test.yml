@@ -15,7 +15,7 @@ jobs:
   # Decide once whether a PR only touches skills/docs, so no job has to rediscover it.
   # Routed like `test`: hosted jobs bill a one-minute minimum each, so only fork PRs use them.
   scope:
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","jkp-personal"]') }}
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","jkp-ephemeral"]') }}
     outputs:
       mac: ${{ steps.classify.outputs.mac }}
     steps:
@@ -40,7 +40,7 @@ jobs:
   test:
     needs: scope
     if: ${{ !cancelled() }}
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","jkp-personal"]') }}
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","jkp-ephemeral"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,14 +65,12 @@ jobs:
         uses: jdx/mise-action@v2
 
       # test-macos runs every tests/*.sh; when it is skipped these still need to run.
-      # merge-gate-check.sh already ran above.
+      # merge-gate-check, coord-hooks and agent-skills already ran above.
       - name: Run skill-reading tests
         if: needs.scope.outputs.mac == 'false'
         run: |
-          mise x chezmoi@latest uv@latest -- bash tests/agent-skills.sh
           mise x chezmoi@latest uv@latest -- bash tests/memory-staleness.sh
           mise x chezmoi@latest uv@latest -- bash tests/nicely-hosts.sh
-          mise x chezmoi@latest uv@latest -- bash tests/coord-hooks.sh
 
       - name: Run tests
         if: needs.scope.outputs.mac != 'false'

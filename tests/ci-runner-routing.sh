@@ -41,8 +41,8 @@ events = {
     'fork PR': {'pull_request': {'head': {'repo': {'fork': True}}}},
 }
 jobs = {
-    'scope': ('ubuntu-latest', ['self-hosted', 'linux', 'x64', 'jkp-personal']),
-    'test': ('ubuntu-latest', ['self-hosted', 'linux', 'x64', 'jkp-personal']),
+    'scope': ('ubuntu-latest', ['self-hosted', 'linux', 'x64', 'jkp-ephemeral']),
+    'test': ('ubuntu-latest', ['self-hosted', 'linux', 'x64', 'jkp-ephemeral']),
     'test-macos': ('macos-latest', ['self-hosted', 'macOS', 'ARM64', 'jkp-personal']),
 }
 failures = []

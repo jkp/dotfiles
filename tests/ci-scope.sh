@@ -88,11 +88,12 @@ steps = [
     for step in re.split(r'(?m)^      - ', test)[1:]
 ]
 skill_tests = ['agent-skills', 'memory-staleness', 'merge-gate-check', 'nicely-hosts', 'coord-hooks']
+always_on_linux = {'merge-gate-check', 'coord-hooks', 'agent-skills'}
 for mac, label in (('false', 'skills-only PR'), ('true', 'normal PR')):
     ran = [n for cond, run in steps if truthy(cond, mac) for n in re.findall(r'tests/([\w-]+)\.sh', run)]
     bootstrap = any(truthy(cond, mac) and 'mise run test' in run for cond, run in steps)
     for name in skill_tests:
-        want = 1 if mac == 'false' or name == 'merge-gate-check' else 0
+        want = 1 if mac == 'false' or name in always_on_linux else 0
         if ran.count(name) != want:
             failures.append(f'{label}: Linux job runs {name} {ran.count(name)}x, want {want}')
     if bootstrap != (mac == 'true'):
