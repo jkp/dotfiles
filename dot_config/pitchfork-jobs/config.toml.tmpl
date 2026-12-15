@@ -14,6 +14,19 @@ run = "{{ .chezmoi.homeDir }}/.local/bin/worktree-reap"
 cron = "0 0 4 * * *"
 {{ $onFail }}
 {{- end }}
+{{- if has "git-maintenance" $jobs }}
+
+# `git maintenance` for the repos in maintenance.repo (add with `git maintenance
+# register`, never `start`: that brings back git's own launchd jobs). Git's
+# cadence: each schedule also runs the ones below it, so they don't overlap.
+{{- range $s := list (list "hourly" "1-23 * * *") (list "daily" "0 * * Mon-Sat") (list "weekly" "0 * * Sun") }}
+
+[daemons.git-maintenance-{{ index $s 0 }}]
+run = "git -c credential.interactive=false -c core.askPass=true for-each-repo --keep-going --config=maintenance.repo maintenance run --schedule={{ index $s 0 }}"
+cron = "0 28 {{ index $s 1 }}"
+{{ $onFail }}
+{{- end }}
+{{- end }}
 {{- if has "nicely-ensure" $jobs }}
 
 # Starts a nicely server (serve args from ~/.config/nicely/config.toml) when none
