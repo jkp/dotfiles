@@ -331,8 +331,10 @@ Lineage follows who accepts the work, not who noticed it:
   to the launching coordinator via `t3_thread_send`). Litmus test: if
   the work is on your critical path, returns a verdict or deliverable
   that you accept, or you are instructing it to snooze and report back
-  to you, it is **not** a `sidequest:` — use `delegate_task` or a
-  reusable `sub:<initiative>/<project>@<host>` worker pool instead.
+  to you, it is **not** a `sidequest:` — route it via `delegate_task`,
+  a project `sub:<initiative>/<project>` sub-coordinator, or a
+  reusable `sub:<initiative>/<project>@<host>` worker pool per the
+  rules above.
 - **Finding** (`coord finding add --key <key> "<title>"`): discovered
   work not done now; the default for a discovery off your path.
 
