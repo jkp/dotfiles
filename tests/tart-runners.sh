@@ -120,6 +120,7 @@ case "$tool" in
         if [[ "$name" == *-build-* ]]; then
           trap 'exit 0' TERM
           printf '%s\n' "$name" >> "$STATE/boots"
+          [[ "$MODE" != run-exits || "$(wc -l < "$STATE/boots")" -ne 2 ]] || exit 3
           printf '%s\n' "$$" > "$STATE/pid-$name"
           until (( SECONDS >= 45 )); do /bin/sleep 0.2; done
           exit 1
@@ -152,7 +153,7 @@ case "$tool" in
             if [[ "$2" == *-build-* ]]; then
               [[ "$(wc -l < "$STATE/boots")" -eq 2 ]] || exit 1
               case "$3" in
-                true) [[ "$MODE" != guest-agent-missing ]] || exit 1; touch "$STATE/agent-ready" ;;
+                true) [[ "$MODE" != guest-agent-missing && "$MODE" != run-exits ]] || exit 1; touch "$STATE/agent-ready" ;;
                 sudo)
                   [[ "$4" == -n && -f "$STATE/agent-ready" ]] || exit 1
                   case "$5" in
@@ -294,11 +295,12 @@ case "$tool" in
     last=${!#}
     export HOME="$STATE/guest"
     case "$last" in
-      true) : ;;
-      *'bash -s'*)
-        # Redirect Apple's fixed softwareupdate marker into the fake guest.
-        sed "s|/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress|$STATE/clt-marker|g" > "$STATE/guest.sh"
-        exec /bin/bash "$STATE/guest.sh" ;;
+      true) [[ "$MODE" != ssh-down ]] ;;
+      *'exec /bin/bash -c'*)
+        # Run the remote command as sshd does, with the script piped to its stdin.
+        # The marker rewrite redirects Apple's fixed softwareupdate path into the fake guest.
+        sed "s|/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress|$STATE/clt-marker|g" |
+          /bin/bash -c "$last" ;;
       'sudo -n /sbin/shutdown -h now')
         set -- "$STATE"/pid-*-build-*
         shutdown_guest "$1" ;;
@@ -322,7 +324,8 @@ case "$tool" in
         ;;
     esac ;;
   xcode-select) [[ "$1" == -p ]] ;;
-  brew) [[ "$1" == install && "$MODE" != agent-fail ]] ;;
+  # Real guest commands (the Homebrew installer, brew) can read stdin to EOF.
+  brew) cat > /dev/null; [[ "$1" == install && "$MODE" != agent-fail ]] ;;
   install)
     [[ "$MODE" != plist-fail ]] || exit 1
     dest=${!#}
@@ -598,7 +601,7 @@ if run build-image --force; then fail "failed image publication returned success
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" && -f "$STATE/vms/$TART_RUNNERS_IMAGE/old" ]] ||
   fail "failed publication did not restore the previous image"
 
-for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns-fail extract-fail guest-agent-missing sshd-fail bootout-fail build-signal; do
+for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns-fail extract-fail guest-agent-missing run-exits ssh-down sshd-fail bootout-fail build-signal; do
   scenario "$error"
   case "$error" in
     build-signal) terminate_at clt-started build-image ;;
@@ -606,6 +609,15 @@ for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail dns
       if TART_RUNNERS_BOOT_TIMEOUT=5 run build-image; then fail "built an image without a working guest agent"; fi
       called '^tart exec .* true$' || fail "did not probe the restarted guest agent"
       ! called '^launchctl ' || fail "changed SSH before proving the guest agent worked"
+      grep -Eq 'no guest agent after [0-9]+s \(deadline\)' "$STATE/out" || fail "agent deadline was not reported"
+      ;;
+    run-exits)
+      if run build-image; then fail "built an image whose VM exited during boot"; fi
+      grep -Eq 'tart run exited with status 3 after [0-9]+s' "$STATE/out" || fail "VM exit status was not reported"
+      ;;
+    ssh-down)
+      if TART_RUNNERS_BOOT_TIMEOUT=3 run build-image; then fail "provisioned a guest without SSH"; fi
+      grep -Eq 'no guest SSH after [0-9]+s \(deadline\)' "$STATE/out" || fail "SSH deadline was not reported"
       ;;
     *) if run build-image; then fail "failed build returned success"; fi ;;
   esac

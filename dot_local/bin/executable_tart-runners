@@ -147,13 +147,24 @@ start_vm() {
   boot_vm "$@"
 }
 
+# Succeeds, after logging why, once a boot wait begun at $2 must stop: the VM died or the deadline passed.
+boot_wait_over() {
+  local missing=$1 start=$2 status=0
+  if ! kill -0 "$run_pid" 2>/dev/null; then
+    wait "$run_pid" || status=$?
+    run_pid=''
+    log "$vm tart run exited with status $status after $((SECONDS - start))s"
+  elif (( SECONDS >= start + boot_timeout )); then
+    log "$vm $missing after $((SECONDS - start))s (deadline)"
+  else
+    return 1
+  fi
+}
+
 wait_for_agent() {
-  local deadline=$((SECONDS + boot_timeout))
+  local start=$SECONDS
   until "${limit[@]}" 5 tart exec "$vm" true >/dev/null 2>&1; do
-    if (( SECONDS >= deadline )) || ! kill -0 "$run_pid" 2>/dev/null; then
-      log "$vm guest agent boot timeout"
-      return 1
-    fi
+    ! boot_wait_over 'no guest agent' "$start" || return 1
     pause 1
   done
 }
@@ -171,7 +182,7 @@ shutdown_vm() {
 }
 
 build_image() {
-  local force=false start=$SECONDS deadline guest_ip archive cache candidate
+  local force=false start=$SECONDS boot_start guest_ip archive cache candidate
   [[ $# -eq 0 || ( $# -eq 1 && "$1" == --force ) ]] || die 'usage: tart-runners build-image [--force]'
   if [[ $# -eq 1 ]]; then force=true; fi
   if vm_exists "$image" && ! "$force"; then
@@ -210,17 +221,18 @@ build_image() {
     -o ConnectTimeout=3 -o PreferredAuthentications=password -o NumberOfPasswordPrompts=1)
   vm="$image-build-$$-$RANDOM"
   start_vm "$vanilla" || die 'could not start the build VM'
-  deadline=$((SECONDS + boot_timeout))
+  boot_start=$SECONDS
   until guest_ip=$("${limit[@]}" 5 tart ip "$vm" 2>/dev/null) &&
     [[ -n "$guest_ip" ]] &&
     "${limit[@]}" 5 ssh "${ssh_opts[@]}" "admin@$guest_ip" true </dev/null >/dev/null 2>&1; do
-    if (( SECONDS >= deadline )) || ! kill -0 "$run_pid" 2>/dev/null; then
-      die 'build guest SSH boot timeout'
-    fi
+    ! boot_wait_over 'no guest SSH' "$boot_start" || die 'build guest SSH boot timeout'
     pause 1
   done
 
-  "${limit[@]}" 2700 ssh "${ssh_opts[@]}" "admin@$guest_ip" '/bin/bash -s' <<'PROVISION' &
+  # Read the whole script before running any of it, then run it with stdin at EOF: a guest command
+  # that reads stdin (the Homebrew installer) would otherwise swallow the rest of a `bash -s` script.
+  # shellcheck disable=SC2016 # Expanded in the guest.
+  "${limit[@]}" 2700 ssh "${ssh_opts[@]}" "admin@$guest_ip" 'script=$(cat) && exec /bin/bash -c "$script" </dev/null' <<'PROVISION' &
 set -euo pipefail
 
 marker=/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
