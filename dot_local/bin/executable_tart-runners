@@ -302,6 +302,8 @@ done
 export PATH="$PATH:/opt/homebrew/bin" HOMEBREW_NO_AUTO_UPDATE=1
 # shortcut: the tap ships an unversioned formula. Pin a verified release if an update breaks VM builds.
 brew install openai/tools/tart-guest-agent
+# Tools the dotfiles macOS CI job needs, so its own brew install finds them already present.
+brew install chezmoi fish coreutils
 
 install_service() {
   local role=$1 directory=$2 cwd=$3 label="org.cirruslabs.tart-guest-$1"
