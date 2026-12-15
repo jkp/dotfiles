@@ -3,6 +3,14 @@
 [registry]
 beads_dir = {{ index .coord.hosts .chezmoi.hostname | quote }}
 
-# Requires coord >= 0.3.5.
+{{- /* Install coord 0.3.5 or later on the host, then run chezmoi apply again. */ -}}
+{{- with lookPath "coord" }}
+{{- /* A mise shim can exist even when it cannot run coord. */}}
+{{- $version := output "/bin/sh" "-c" "if version=$(\"$1\" --version 2>/dev/null); then printf '%s' \"$version\"; fi" "sh" . | trim | trimPrefix "coord " | trimPrefix "v" }}
+{{- $number := "(0|[1-9][0-9]{0,17})" }}
+{{- if and (regexMatch (printf "^%s[.]%s[.]%s([+][a-zA-Z0-9-]+([.][a-zA-Z0-9-]+)*)?$" $number $number $number) $version) (semverCompare ">= 0.3.5" $version) }}
+
 [hook]
-merge_check = [{{ printf "%s/.agents/skills/jamie-merge-gate/check-verdict" .chezmoi.homeDir | quote }}]
+merge_check = [{{ printf "%s/.agents/skills/jamie-merge-gate/check-verdict" $.chezmoi.homeDir | quote }}]
+{{- end }}
+{{- end }}

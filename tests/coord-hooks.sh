@@ -657,11 +657,11 @@ done
 cfg_tmpl="$HERE/dot_config/coord/config.toml.tmpl"
 version_bin="$WORK/version-bin"
 mkdir -p "$version_bin"
-render_config() {
+render_config() (
     local fixture='{"chezmoi":{"hostname":"testhost","homeDir":"/home/example"},"coord":{"hosts":{"testhost":"~/coord-beads"}}}'
     PATH="$version_bin" cz --override-data "${2:-$fixture}" \
         execute-template <"$cfg_tmpl" >"$WORK/coord-$1.toml"
-}
+)
 
 render_config missing
 cat >"$version_bin/coord" <<'SH'
