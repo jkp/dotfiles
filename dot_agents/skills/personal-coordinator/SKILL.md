@@ -107,12 +107,13 @@ until it genuinely needs a decision:
     surfacing a batched decision or milestone. Only rest idle and
     un-snoozed in `Active` when actually waiting on Jamie.
 - **`sub:` project sub-coordinator** — launch with
-  `sub:<initiative>/<scope> <what>`, then rename to
-  `↳ <scope>: <Title>` and **indefinitely snooze**
-  (`t3_thread_organize(action="snooze", snoozedUntil="9999-12-31T23:59:59.000Z")`).
-- **`sidequest:`** — launch with `sidequest:<key> <what>`, rename to
-  `◇ <Title>`, and leave **`Active`** (unpinned, unsnoozed) so it
-  surfaces directly to Jamie when it needs a call or finishes.
+  `sub:<initiative>/<scope> <what>`. The per-host `t3-snooze-keeper`
+  renames it to `↳ <scope>: <what>` and **indefinitely snoozes** it
+  mechanically; the sub only re-applies snooze after a
+  `t3_thread_send` wake (below).
+- **`sidequest:`** — launch with `sidequest:<key> <what>`; the keeper
+  renames it to `◇ <what>`. Leave it **`Active`** (unpinned, unsnoozed)
+  so it surfaces directly to Jamie when it needs a call or finishes.
   (Indefinitely snooze only if Jamie explicitly asks for a silent
   background side quest.)
 - **Re-snooze after `t3_thread_send` wakes:** until
@@ -142,6 +143,34 @@ the delegation log's location, blockers, and exact next actions, so
 another coordinator can resume without the transcript. Linked records
 can hold detail; never keep competing progress ledgers.
 
+**Beads record ↔ coord key.** When the record is a bead in the
+project's private tracker (`<checkout>-beads`), label it
+`initiative:<key>` with the same key as your `main:<key>` (or
+`sidequest:<key>`), so coord can find it mechanically:
+
+- **Checkpoint confirmed merges.** Merge with T3's `pull_request_merge`
+  using the reviewed `expectedHeadSha` and `auto: false`. On a confirmed
+  merge, coord's PostToolUse hook writes the delivery checkpoint with the PR,
+  head and outcome. If the merge response leaves the state unconfirmed
+  (for example, `state: null`), read the PR back with `pull_request_read`.
+  If it reports `merged`, run `coord checkpoint "<PR, head and outcome>"`
+  by hand. If it is still open (queued), watch the PR and run that
+  checkpoint when the watch reports the merge. For delivery through another route, such as a deploy or handoff, run
+  `coord checkpoint "<what was delivered>"`. Update the record's
+  acceptance or decisions yourself when a delivery changes them.
+- **Close carries the handoff.** Closing the key while the record is
+  open, `in_progress` or `blocked` needs a handoff with a separate
+  `Open decisions:` line.
+
+  ```fish
+  coord close main:example --handoff 'Delivered the reviewed changes.
+  Open decisions: none'
+  ```
+
+  List open decisions as `<decision> deferred until <review trigger>`,
+  separated by `;`. The handoff lands on the record. Defer or close the
+  record bead when the outcome itself is done or parked.
+
 You own the shared records, the delegation log and brief templates.
 Delegates return evidence and proposed updates in their reports; they
 don't edit shared records or add bookkeeping to every PR. A worker may
@@ -166,8 +195,8 @@ items (one bead per key, assignee = owning thread); lineage is T3's.
 - **Register:** claim a main initiative with
   `coord register --initiative <key> --what "<one line>"` or a project
   sub-stream with `coord register --sub <initiative>/<scope> --what "<one line>"`.
-  In Codex, run `coord register` before your first delegate, launch, or
-  `t3_thread_send`.
+  In Codex, run `coord register` before your first delegate, launch,
+  `t3_thread_send`, or gated `pull_request_merge`.
 - **Single thread role:** by skill policy, each thread holds one role
   for its lifetime — never recycle or repurpose a thread across
   initiatives. Mechanically, the `coord` CLI enforces one open key at a
@@ -184,7 +213,8 @@ items (one bead per key, assignee = owning thread); lineage is T3's.
   thread, the keys you own, bypass, and hooks state.
 - **Close before settle:** when a key's outcome is done, run
   `coord close <kind>:<key>`, `coord close <bead-id>`, or
-  `coord close --initiative <key|bead-id>` first. `coord close` does
+  `coord close --initiative <key|bead-id>` first (with `--handoff`
+  when its `initiative:<key>` record is still active; see section 3). `coord close` does
   not auto-settle the thread — it prints a `coord-action:` reminder on
   stderr for the caller to run `t3_thread_organize(action="settle")`
   once finished. Closing a `main:` initiative without `--force` is
@@ -205,11 +235,40 @@ items (one bead per key, assignee = owning thread); lineage is T3's.
   final return to your parent and stop.
 - **Structured-key launches required:** every `t3_thread_launch` and
   `create_threads` entry must carry `sub:<initiative>/<scope> <what>`,
-  `sidequest:<key> <what>`, or `incident:<key> <what>` (no space after
-  the colon). Plain titles are denied. `sub:` requires the caller to
-  own `main:<initiative>`; `sidequest:` requires the caller to own
-  `main:` or `incident:`; `incident:` is allowed from any non-child
-  top-level thread. Key conflicts with another owner are denied.
+  `sidequest:<key> <what>`, `incident:<key> <what>`, or
+  `main:<key> <what>` (no space after the colon). Plain titles are
+  denied. `sub:` requires the caller to own `main:<initiative>`;
+  `sidequest:` requires the caller to own `main:` or `incident:`;
+  `incident:` is allowed from any non-child top-level thread; `main:`
+  only from a thread that owns no open key. Key conflicts with another
+  owner are denied.
+- **Launch order** (the first launch denial repeats it):
+  1. **Own the parent key.** Before a `sub:` or `sidequest:` launch,
+     run `coord register --initiative <initiative>` on the launching
+     thread, unless it already owns `main:<initiative>` (or an
+     `incident:` key, for a sidequest).
+  2. **Launch with the key** as the title prefix: `sub:` for your
+     initiative's work in another project, `sidequest:` for its own
+     outcome that answers to Jamie, `incident:` for an incident.
+  3. **Let the keeper rename the thread.** If the title still has its raw
+     prefix about a minute after launch, the launcher reads the thread and calls
+     `t3_thread_update(action="rename", threadId=<launched thread ID>, title=<title>)`,
+     passing the launch target's `environmentId` too when it ran on another host.
+     Use the title for its role.
+
+     - `main:` → `◆ <what>`
+     - `sub:` → `↳ <scope>: <what>`
+     - `sidequest:` → `◇ <what>`
+     - `incident:` → `⚠ <what>`
+
+     For `sub:`, also call `t3_thread_organize(action="snooze", threadId=<launched thread ID>, snoozedUntil="9999-12-31T23:59:59.000Z")`,
+     with the same `environmentId`.
+- **Fresh coordinator from a keyless thread:** a thread that owns no
+  key (an ad-hoc thread, or a coordinator that closed its key, e.g.
+  for a retro) launches `main:<key> <what>` directly. The new thread
+  owns `main:<key>` and becomes `◆ <what>`. Don't register a
+  throwaway `main:` to launch a `sidequest:` that is really a
+  coordinator: the launched thread could then never own `main:`.
   (`create_threads` checks PreToolUse admission only and does not claim
   keys on PostToolUse; use `t3_thread_launch` for tracked claims.)
 - **`sub:` send restriction:** a `sub:<initiative>/<scope>` thread may
@@ -290,9 +349,10 @@ Every project sub-coordinator brief sets this contract:
   `senderEnvironmentId`, to query `choose_delegate_environment` with
   `dispatchMode: "sub_coordinator"` before each new slice, and that an
   unpushed branch chain lives and dies on its first host.
-- **Sidebar hygiene:** rename to `↳ <scope>: <Title>` and indefinitely
-  snooze (`9999-12-31T23:59:59.000Z`), re-snoozing after any incoming
-  `t3_thread_send` wake until `pingdotgg/t3code#44949` ships.
+- **Sidebar hygiene:** the snooze-keeper renames it to
+  `↳ <scope>: <what>` and indefinitely snoozes it; re-snooze
+  (`9999-12-31T23:59:59.000Z`) after any incoming `t3_thread_send`
+  wake until `pingdotgg/t3code#44949` ships.
 - **Strict upward reporting:** never ask Jamie questions (`ask_question`
   / `AskUserQuestion` or prose) and never send status updates directly
   to Jamie. Route all questions, blockers, escalations, and milestone
@@ -360,8 +420,8 @@ coordinator's own host:
   it sends a one-line launch request to `main:`, then dispatches briefs
   to and receives results from that sibling pool **directly** via
   `t3_thread_send` (no 3-hop relay through `main:`). Worker-pool
-  sub-coordinators follow the sub-coordinator contract above (rename to
-  `↳ <project>@<host-label>: <Title>`, indefinitely snooze, strict
+  sub-coordinators follow the sub-coordinator contract above (keeper-renamed to
+  `↳ <project>@<host-label>: <what>`, indefinitely snoozed, strict
   upward/sibling reporting, and single record writer; `main:` or the
   owning project sub-coordinator retains `jamie-merge-gate` merge
   authority unless the brief explicitly delegates it). The pool runs

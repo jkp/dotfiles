@@ -18,7 +18,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 printf '[data]\nfixture = true\n' >"$WORK/none.toml"
 DEST="$WORK/home"
 mkdir -p "$DEST"
-cz() { chezmoi --source "$HERE" --config "$WORK/none.toml" --persistent-state "$WORK/state.boltdb" \
+chezmoi_bin="$(command -v chezmoi)"
+cz() { "$chezmoi_bin" --source "$HERE" --config "$WORK/none.toml" --persistent-state "$WORK/state.boltdb" \
     --destination "$DEST" --no-tty "$@"; }
 
 # Data for a host: on (listed in coord.hosts) or off; $2 sets onFailureBlock.
@@ -81,8 +82,8 @@ python3 - "$WORK" "$FIX" <<'PY'
 import json, pathlib, sys
 w, fix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 load = lambda n: json.loads((w / n).read_text())
-PRE = 'mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__t3_thread_send|mcp__t3-code__t3_thread_organize|mcp__t3-code__create_threads|AskUserQuestion'
-POST = 'mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch'
+PRE = 'mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__t3_thread_send|mcp__t3-code__t3_thread_organize|mcp__t3-code__create_threads|mcp__t3-code__pull_request_merge|AskUserQuestion'
+POST = 'mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__pull_request_merge'
 want = {
     'PreToolUse': [(PRE, 'PreToolUse')],
     'PostToolUse': [(POST, 'PostToolUse')],
@@ -243,8 +244,8 @@ python3 - "$WORK" "$codex_toml" <<'PY'
 import hashlib, json, pathlib, sys, tomllib
 w, cfg = pathlib.Path(sys.argv[1]), sys.argv[2]
 load = lambda n: tomllib.loads((w / n).read_text())
-PRE = '^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads)$'
-POST = '^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch)$'
+PRE = '^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads|pull_request_merge)$'
+POST = '^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|pull_request_merge)$'
 want = [('PreToolUse', 'pre_tool_use', PRE), ('PostToolUse', 'post_tool_use', POST)]
 want_cmd = lambda ev: f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook {ev}'
 # Codex's trust identity (codex-rs hooks/src/engine/discovery.rs hook_hash + config fingerprint.rs):
@@ -282,7 +283,20 @@ assert not any(k.startswith(cfg) for k in off['hooks']['state']), off['hooks']['
 assert off['projects']['/later']['trust_level'] == 'trusted'
 off_text = (w / 'x-off.toml').read_text()
 assert 'coord hook' not in off_text and 'mise/shims/coord' not in off_text
+# Model the prior trusted matcher in both failure modes.
+for variant in ('live', 'block'):
+    src = (w / f'x-{variant}.toml').read_text()
+    h = load(f'x-{variant}.toml')['hooks']['PreToolUse'][0]['hooks'][0]
+    matcher = PRE.replace('|pull_request_merge', '')
+    old_hash = codex_hash('pre_tool_use', matcher, h)
+    new_hash = codex_hash('pre_tool_use', PRE, h)
+    (w / f'x-prev-{variant}.toml').write_text(src.replace(PRE, matcher).replace(new_hash, old_hash))
 PY
+for variant in live block; do
+    render off "$codex" <"$WORK/x-prev-$variant.toml" >"$WORK/x-prev-$variant-off.toml"
+    cmp -s "$FIX/codex-config.toml" "$WORK/x-prev-$variant-off.toml" \
+        || fail "host off left the previous $variant Codex trust hash behind"
+done
 
 # Codex rewrites [hooks.state] itself (/hooks trust, config/batchWrite): it regroups every
 # trust table where [hooks.state] first appears, or adds one after the last. coord's entries
@@ -416,8 +430,8 @@ python3 - "$WORK" "$FIX" <<'PY'
 import json, pathlib, sys
 w, fix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 load = lambda n: json.loads((w / n).read_text())
-PRE = '^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads|tool_call)$|^ask_question$'
-POST = '^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(delegate_task|t3_thread_launch|tool_call)$'
+PRE = '^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads|pull_request_merge|tool_call)$|^ask_question$'
+POST = '^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(delegate_task|t3_thread_launch|pull_request_merge|tool_call)$'
 want_matchers = {'PreToolUse': PRE, 'PostToolUse': POST}
 want_cmd = lambda ev: f'if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${{COORD_HOOKS_OFF:-}}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook {ev}'
 live_in = json.loads((fix / 'antigravity-hooks.json').read_text())
@@ -565,12 +579,16 @@ for server in t3_code t3_code_direct; do
         reaches codex "$FIX/codex-pre-delegate.json" "mcp__${server}__$tool"
         misses codex "$FIX/codex-post-delegate.json" "mcp__${server}__$tool"
     done
+    reaches codex "$FIX/codex-pre-delegate.json" "mcp__${server}__pull_request_merge"
+    reaches codex "$FIX/codex-post-delegate.json" "mcp__${server}__pull_request_merge"
     for tool in task_status t3_thread_read task_cancel t3_thread_wait t3_thread_list t3_thread_send_status t3_thread_launch_extra; do
         misses codex "$FIX/codex-pre-delegate.json" "mcp__${server}__$tool"
         misses codex "$FIX/codex-post-delegate.json" "mcp__${server}__$tool"
     done
 done
-# Claude: v0.3 PreToolUse guards 5 T3 tools + AskUserQuestion (exact-name list); PostToolUse only delegate/launch.
+# Claude: merge reaches both hook events.
+reaches claude "$FIX/claude-pre-delegate.json" mcp__t3-code__pull_request_merge
+reaches claude "$FIX/claude-post-delegate.json" mcp__t3-code__pull_request_merge
 reaches claude "$FIX/claude-pre-delegate.json"
 reaches claude "$FIX/claude-post-delegate.json"
 reaches claude "$FIX/claude-pre-delegate.json" mcp__t3-code__t3_thread_launch
@@ -592,7 +610,7 @@ misses codex "$FIX/codex-pre-delegate.json" AskUserQuestion
 misses claude "$WORK/prompt.json"
 misses codex "$WORK/prompt.json"
 # Antigravity: PreToolUse guards direct T3 tools (all 3 prefixes coord accepts), deferred tool_call, and ask_question;
-# PostToolUse only delegate, launch, and tool_call. Anchors block suffix matches.
+# PostToolUse only delegate, launch, merge and tool_call. Anchors block suffix matches.
 reaches antigravity "$FIX/antigravity-pre-delegate.json"
 reaches antigravity "$FIX/antigravity-post-delegate.json"
 reaches antigravity "$FIX/antigravity-pre-launch.json"
@@ -605,6 +623,8 @@ for prefix in mcp_t3-code_ mcp_t3_code_ mcp_t3_code_direct_; do
         reaches antigravity "$FIX/antigravity-pre-delegate.json" "${prefix}${tool}"
         misses antigravity "$FIX/antigravity-post-delegate.json" "${prefix}${tool}"
     done
+    reaches antigravity "$FIX/antigravity-pre-delegate.json" "${prefix}pull_request_merge"
+    reaches antigravity "$FIX/antigravity-post-delegate.json" "${prefix}pull_request_merge"
     for tool in t3_thread_send_status t3_thread_launch_extra; do
         misses antigravity "$FIX/antigravity-pre-delegate.json" "${prefix}${tool}"
         misses antigravity "$FIX/antigravity-post-delegate.json" "${prefix}${tool}"
@@ -621,12 +641,12 @@ done
 grep -qF "credential_command = 'gh auth token --hostname \"\$MISE_CREDENTIAL_HOST\"'" "$HERE/dot_config/mise/config.toml" \
     || fail "mise credential_command must pass MISE_CREDENTIAL_HOST to gh"
 grep -q 'github:jkp/coord' "$HERE/dot_config/mise/config.toml" && fail "coord is pinned for every machine (CI can't read the private repo)"
-grep -qx '"github:jkp/coord" = "0.3.5"' "$HERE/dot_config/mise/conf.d/coord.toml" || fail "coord not pinned at 0.3.5"
+grep -qx '"github:jkp/coord" = "0.3.6"' "$HERE/dot_config/mise/conf.d/coord.toml" || fail "coord not pinned at 0.3.6"
 managed() { cz --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}}" managed --include files --exclude encrypted </dev/null; }
 for machine in "darwin tkol" "linux orchestra"; do
     # shellcheck disable=SC2086 # two words: os hostname
     m="$(managed $machine)"
-    for f in .config/coord/config.toml .config/mise/conf.d/coord.toml "$agy_rel"; do
+    for f in .config/coord/config.toml .config/mise/conf.d/coord.toml "$agy_rel" .agents/skills/jamie-merge-gate/check-verdict; do
         grep -qx "$f" <<<"$m" || fail "$machine doesn't get $f"
     done
 done
@@ -635,17 +655,71 @@ for machine in "darwin agatas-mac" "linux some-box"; do
     if managed $machine | grep -E '^(\.config/(coord/|mise/conf\.d/coord)|\.t3/)'; then fail "$machine gets coord"; fi
 done
 cfg_tmpl="$HERE/dot_config/coord/config.toml.tmpl"
+version_bin="$WORK/version-bin"
+mkdir -p "$version_bin"
+config_fixture="$(python3 - "$DEST" <<'PY'
+import json, sys
+print(json.dumps({
+    "chezmoi": {"hostname": "testhost", "homeDir": sys.argv[1]},
+    "coord": {"hosts": {"testhost": "~/coord-beads"}},
+}))
+PY
+)"
+render_config() (
+    HOME="$DEST" PATH="$version_bin" cz --override-data "${2:-$config_fixture}" \
+        execute-template <"$cfg_tmpl" >"$WORK/coord-$1.toml"
+)
+
+render_config missing
+cat >"$version_bin/coord" <<'SH'
+#!/bin/sh
+[ "$1" = --version ] || exit 2
+printf '%s\n' "$COORD_VERSION_TEXT"
+exit "${COORD_VERSION_STATUS:-0}"
+SH
+chmod +x "$version_bin/coord"
+COORD_VERSION_TEXT='coord 0.3.5' COORD_VERSION_STATUS=1 render_config failed
+COORD_VERSION_TEXT='unreadable version' render_config malformed
+COORD_VERSION_TEXT='coord 0.3.4' render_config old
+COORD_VERSION_TEXT='coord 0.3.5-rc.1' render_config prerelease
+COORD_VERSION_TEXT='coord 0.3.5' render_config supported
+COORD_VERSION_TEXT='coord 0.4.0' render_config newer
+python3 - "$WORK" <<'PY'
+import pathlib, sys, tomllib
+w = pathlib.Path(sys.argv[1])
+for case in ('missing', 'failed', 'malformed', 'old', 'prerelease', 'supported', 'newer'):
+    d = tomllib.loads((w / f'coord-{case}.toml').read_text())
+    want = {'registry': {'beads_dir': '~/coord-beads'}}
+    if case in ('supported', 'newer'):
+        want['hook'] = {'merge_check': [str(w / 'home/.agents/skills/jamie-merge-gate/check-verdict')]}
+    assert d == want, (case, d)
+PY
+
 for host in tkol orchestra; do
-    cz --override-data "{\"chezmoi\":{\"hostname\":\"$host\"}}" execute-template <"$cfg_tmpl" >"$WORK/coord-$host.toml"
+    COORD_VERSION_TEXT='coord 0.3.4' render_config "$host" "{\"chezmoi\":{\"hostname\":\"$host\"}}"
 done
 python3 - "$WORK" <<'PY'
 import pathlib, sys, tomllib
 w = pathlib.Path(sys.argv[1])
 for host, beads in (('tkol', '~/Work/personal/coord-beads'), ('orchestra', '~/Development/coord-beads')):
     d = tomllib.loads((w / f'coord-{host}.toml').read_text())
-    # Only keys coord 0.3.5 knows: an unknown key fails its whole config. No [lease]: admission off.
     assert d == {'registry': {'beads_dir': beads}}, (host, d)
 PY
+
+# The hook uses the executable shim even when PATH has a newer coord.
+shim="$DEST/.local/share/mise/shims/coord"
+mkdir -p "$(dirname "$shim")"
+cat >"$shim" <<'SH'
+#!/bin/sh
+[ "$1" = --version ] || exit 2
+printf '%s\n' 'coord 0.3.4'
+SH
+chmod +x "$shim"
+COORD_VERSION_TEXT='coord 0.3.5' render_config old-shim-new-path
+if grep -q '^merge_check' "$WORK/coord-old-shim-new-path.toml"; then
+    fail "merge_check was enabled for the old shim because a newer coord was on PATH"
+fi
+echo "PASS: an old coord shim keeps merge_check disabled even with a newer coord on PATH"
 
 # --- Codex trust, as Codex itself sees the rendered files (needs codex + node) ----
 if command -v codex >/dev/null && command -v node >/dev/null; then
@@ -717,14 +791,21 @@ fi
 
 # --- e2e: a real coord, through the rendered command strings (needs COORD_BIN) ----
 if [[ -n "${COORD_BIN:-}" ]]; then
-    mkdir -p "$WORK/bin" "$WORK/state/codex-sessions" "$WORK/beads/.beads" "$WORK/e2e-payloads"
-    ln -sf "$COORD_BIN" "$WORK/bin/coord"
-    # Deterministic stub `bd` backed by a fixture JSON store in $WORK/beads/db.json so
-    # v0.3 registry-backed guardrails run cleanly without touching Dolt or ~/.local/state/coord.
-    cat >"$WORK/beads/.beads/metadata.json" <<'JSON'
+    beads="$DEST/coord-beads"
+    gate_source="$HERE/dot_agents/skills/jamie-merge-gate"
+    gate_dest="$DEST/.agents/skills/jamie-merge-gate"
+    mkdir -p "$WORK/bin" "$WORK/state/codex-sessions" "$beads/.beads" "$WORK/e2e-payloads" \
+        "$DEST/.config/coord" "$gate_dest"
+    ln -sf "$COORD_BIN" "$shim"
+    install -m 755 "$gate_source/executable_check-verdict" "$gate_dest/check-verdict"
+    cp "$gate_source/rules.md" "$gate_dest/"
+    render_config e2e
+    mv "$WORK/coord-e2e.toml" "$DEST/.config/coord/config.toml"
+    # The registry guardrails use a fixture JSON store through a deterministic bd stub.
+    cat >"$beads/.beads/metadata.json" <<'JSON'
 {"project_id":"coord-e2e-test","dolt_database":"coord","dolt_server_host":"127.0.0.1","dolt_server_port":3307}
 JSON
-    python3 - "$WORK/beads/db.json" <<'PY'
+    python3 - "$beads/db.json" <<'PY'
 import json, sys
 
 def fnv64(s: str) -> int:
@@ -834,7 +915,6 @@ PY
     printf '"thread:delegated-task:e2e-child"' >"$WORK/state/codex-sessions/e2e-codex-child"
     printf '"mcp:e2e-free"' >"$WORK/state/codex-sessions/e2e-codex-free"
 
-    printf '[registry]\nbeads_dir = "%s/beads"\n' "$WORK" >"$WORK/coord.toml"
     run() { # run <claude|codex|antigravity> <event> <payload> [env...]: the rendered command, as the harness runs it
         local cmd
         cmd="$(awk -F'\t' -v h="$1" -v e="$2" '$1 == h && $2 == e { print $3 }' "$WORK/commands")"
@@ -843,7 +923,7 @@ PY
         shift 3
         # Isolate e2e from any live local nicely daemon on :9448 so host pressure doesn't inject
         # a PreDelegate placement advisory into silence assertions; callers may still override via "$@".
-        env -i HOME="$WORK" PATH="$WORK/bin:/usr/bin:/bin" COORD_CONFIG="$WORK/coord.toml" \
+        env -i HOME="$DEST" PATH="$WORK/bin:/usr/bin:/bin" \
             COORD_STATE_DIR="$WORK/state" COORD_PLACEMENT_ADVISORY=0 "$@" sh -c "$cmd" <"$payload"
     }
     assert_deny() { # assert_deny <claude|codex|antigravity> <output> [substring]
@@ -875,10 +955,10 @@ PY
     [[ -z "$out" ]] || fail "coord spoke outside T3: $out"
     out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child COORD_HOOKS_OFF=1)"
     [[ -z "$out" ]] || fail "COORD_HOOKS_OFF=1 didn't silence coord: $out"
-    mkdir -p "$WORK/.config/coord" && touch "$WORK/.config/coord/hooks-off"
+    touch "$DEST/.config/coord/hooks-off"
     out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child)"
     [[ -z "$out" ]] || fail "~/.config/coord/hooks-off didn't silence coord: $out"
-    rm "$WORK/.config/coord/hooks-off"
+    rm "$DEST/.config/coord/hooks-off"
     out="$(run codex PreToolUse "$FIX/codex-pre-delegate.json")"
     grep -q 'coord register' <<<"$out" || fail "Codex delegate without coord register wasn't told to run coord register: $out"
     out="$(run claude PostToolUse "$FIX/claude-post-delegate.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
@@ -897,10 +977,10 @@ PY
     done
     out="$(run antigravity PreToolUse "$agy_delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child COORD_HOOKS_OFF=1)"
     [[ -z "$out" ]] || fail "COORD_HOOKS_OFF=1 didn't silence Antigravity coord: $out"
-    mkdir -p "$WORK/.config/coord" && touch "$WORK/.config/coord/hooks-off"
+    touch "$DEST/.config/coord/hooks-off"
     out="$(run antigravity PreToolUse "$agy_delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child)"
     [[ -z "$out" ]] || fail "~/.config/coord/hooks-off didn't silence Antigravity coord: $out"
-    rm "$WORK/.config/coord/hooks-off"
+    rm "$DEST/.config/coord/hooks-off"
     out="$(run antigravity PostToolUse "$FIX/antigravity-post-delegate.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
         || fail "Antigravity delegate result made coord exit non-zero"
     [[ -z "$out" ]] || fail "Antigravity delegate result printed: $out"
@@ -1092,6 +1172,83 @@ PY
     [[ -z "$out" ]] || fail "Codex settle with no open keys was denied: $out"
     out="$(run antigravity PreToolUse "$EP/agy-settle-self-omitted.json" T3CODE_THREAD_ID=mcp:e2e-free)"
     [[ -z "$out" ]] || fail "Antigravity settle with no open keys was denied: $out"
+
+    # The same PR/head must be denied without a verdict and admitted with one.
+    merge_head=0123456789abcdef0123456789abcdef01234567
+    python3 - "$EP" "$merge_head" "$DEST" <<'PY'
+import json, pathlib, sys
+
+payloads = pathlib.Path(sys.argv[1])
+merge = {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__t3-code__pull_request_merge",
+    "cwd": sys.argv[3],
+    "tool_input": {"repository": "example/repo", "number": 42, "expectedHeadSha": sys.argv[2], "auto": False},
+}
+(payloads / "claude-pre-merge.json").write_text(json.dumps(merge))
+auto = dict(merge, tool_input=dict(merge["tool_input"], auto=True))
+(payloads / "claude-pre-auto-merge.json").write_text(json.dumps(auto))
+merged = dict(merge, hook_event_name="PostToolUse", tool_response=json.dumps({
+    "state": "merged", "repository": "example/repo", "number": 42,
+    "url": "https://github.com/example/repo/pull/42",
+}))
+(payloads / "claude-post-merge.json").write_text(json.dumps(merged))
+PY
+    merge_env=(T3CODE_THREAD_ID=mcp:e2e-main XDG_STATE_HOME="$WORK/xdg-state")
+    gate_log="$WORK/xdg-state/jamie-merge-gate/example-repo.md"
+    mkdir -p "$(dirname "$gate_log")"
+    : >"$gate_log"
+    out="$(run claude PreToolUse "$EP/claude-pre-merge.json" "${merge_env[@]}")"
+    assert_deny claude "$out" "No verdict section for example/repo#42 at $merge_head" \
+        || fail "merge without a verdict did not return the checker's diagnostic: $out"
+    echo "PASS: rendered merge hook denies a missing verdict and relays the checker diagnostic"
+
+    cat >"$gate_log" <<EOF
+## example/repo#42
+- Head: $merge_head
+- Tier: low
+- Worst credible failure: A broken config prevents startup.
+- Detection / recovery: The smoke test checks startup.
+- Verification budget: Two files and one smoke test.
+- Scope-growth trigger: Any change outside the startup script.
+- Rollback: Revert the commit and reapply the config.
+- Never-auto classes: clear (no secrets, contracts, or production change)
+- Rules: R2 PASS (the existing config remains valid). R3 PASS (only the requested startup script changes).
+  - R4: n/a — the script reads no credentials.
+  - R5: Pass — startup defaults remain the same.
+  - R6: N/A — the PR makes no performance claim.
+  - R7: PASS — the existing review routing still applies.
+- Verdict: **PASS**
+EOF
+    out="$(run claude PreToolUse "$EP/claude-pre-merge.json" "${merge_env[@]}")"
+    [[ -z "$out" ]] || fail "merge with a complete verdict was denied: $out"
+    echo "PASS: rendered merge hook allows the same PR and head with a complete verdict"
+    out="$(run claude PreToolUse "$EP/claude-pre-auto-merge.json" "${merge_env[@]}")"
+    assert_deny claude "$out" "auto: false" || fail "auto-merge was not denied: $out"
+    echo "PASS: rendered merge hook denies auto-merge even with a complete verdict"
+
+    # The checkpoint writer is detached. With no project tracker it journals the checkpoint text.
+    out="$(run claude PostToolUse "$EP/claude-post-merge.json" "${merge_env[@]}" GIT_CEILING_DIRECTORIES="$WORK")"
+    [[ -z "$out" ]] || fail "merged PR hook printed: $out"
+    python3 - "$WORK/state/journal.ndjson" "$merge_head" <<'PY'
+import json, pathlib, sys, time
+
+journal = pathlib.Path(sys.argv[1])
+deadline = time.monotonic() + 10
+while time.monotonic() < deadline:
+    entries = [json.loads(line) for line in journal.read_text().splitlines()]
+    for entry in entries:
+        if entry["event"] == "record_checkpoint_failed" and entry.get("thread") == "mcp:e2e-main":
+            assert entry["key"] == "alpha", entry
+            assert entry["text"] == (
+                f"merged example/repo#42 at {sys.argv[2][:12]} (https://github.com/example/repo/pull/42)"
+            ), entry
+            assert entry["error"], entry
+            sys.exit(0)
+    time.sleep(0.05)
+raise SystemExit(f"FAIL: merge checkpoint was not journaled: {journal.read_text()}")
+PY
+    echo "PASS: rendered post-merge hook attempts a checkpoint for the confirmed merge"
 
     echo "PASS: e2e through the rendered commands with $COORD_BIN"
 else

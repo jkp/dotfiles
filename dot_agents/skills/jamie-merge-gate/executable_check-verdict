@@ -1,0 +1,225 @@
+#!/usr/bin/python3
+"""Check the recorded merge authority for one PR head."""
+
+import argparse
+from datetime import date
+import os
+from pathlib import Path
+import re
+
+
+HEADINGS = re.compile(r"^ {0,3}#{1,6}(?:[ \t]+|$)(.*)$", re.MULTILINE)
+PR_REFERENCE = re.compile(r"(?<![\w./-])[\w-]+/[\w-][\w.-]*#[0-9]+(?!\w)")
+HEADING_HEAD = re.compile(r"\(head[ \t]+([0-9a-f]{40})(?=[ \t]*(?:\)|,[^)]*\)))", re.IGNORECASE)
+RULE_ANSWER = re.compile(
+    r"(R[0-9]+)(\s*:\s*|\s+)(PASS|FAIL|n/a)(?=$|[\s(.—;,])",
+    re.IGNORECASE,
+)
+APPROVAL_RECORD = re.compile(
+    r"Jamie approved merging ([0-9a-fA-F]{40}) on (\d{4}-\d{2}-\d{2}) "
+    r"in (?:(?:thread|message) |[a-z][a-z0-9+.-]*://)\S+",
+)
+PROFILE_FIELDS = (
+    "Tier",
+    "Worst credible failure",
+    "Detection",
+    "Verification budget",
+    "Scope-growth trigger",
+    "Rollback",
+)
+
+
+def markdown_text(log):
+    """Ignore fenced examples when looking for headings and answers."""
+    fence = ""
+    for line in log.split("\n"):
+        marker = re.match(r"\s*(`{3,}|~{3,})(.*)", line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+        elif marker:
+            fence = marker[1]
+        else:
+            yield line
+
+
+def latest_section(log, repo, pr, head):
+    target = f"{repo}#{pr}".lower()
+    end = len(log)
+    for heading in reversed(list(HEADINGS.finditer(log))):
+        body = log[heading.end():end]
+        end = heading.start()
+        refs = [ref.lower() for ref in PR_REFERENCE.findall(heading[1])]
+        if target not in refs:
+            continue
+        lines = body.split("\n")
+        heads = field_values([line_content(line) for line in lines], "Head") + HEADING_HEAD.findall(heading[1])
+        if any(value.strip().lower() == head.lower() for value in heads):
+            # The heading and the Head field may both name the head; they must agree.
+            return lines, len(refs) == len({value.strip().lower() for value in heads}) == 1
+    return None
+
+
+def line_content(line):
+    return re.sub(r"^\s*(?:[-+*]\s+)?", "", line)
+
+
+def field_values(lines, label):
+    pattern = re.compile(rf"^(?:\*\*)?{label}(?:\*\*)?:(?:\*\*)?\s*(.*)$", re.IGNORECASE)
+    return [match[1] for line in lines if (match := pattern.match(line))]
+
+
+def has_evidence(value, minimum=1):
+    value = value.strip(" \t.,;:—–-()`*")
+    return any(char.isalnum() for char in value) and len(re.sub(r"\s", "", value)) >= minimum
+
+
+def rule_issues(lines, rule_ids, approved):
+    answers = {}
+    for line in lines:
+        line = re.sub(
+            r"^(?:\*\*)?Rules(?:\*\*)?:(?:\*\*)?\s*", "", line, flags=re.IGNORECASE,
+        )
+        line = line.replace("**", "")
+        while match := RULE_ANSWER.match(line):
+            rule, separator, status = match.groups()
+            remainder = line[match.end():].lstrip()
+            if ":" in separator:
+                evidence = remainder
+                line = ""
+            else:
+                # Legacy inline answers attach their evidence in parentheses.
+                attached = re.match(r"\(([^)]*)\)", remainder)
+                evidence = attached[1] if attached else ""
+                line = remainder[(attached.end() if attached else 0):].lstrip(" \t.,;")
+            answers.setdefault(rule.upper(), []).append((status.upper(), has_evidence(evidence, minimum=12)))
+
+    for rule in dict.fromkeys([*rule_ids, *answers]):
+        recorded = answers.get(rule, [])
+        if not approved and any(status == "FAIL" for status, _ in recorded):
+            yield f"{rule}: FAIL"
+        if rule in rule_ids:
+            if not recorded:
+                yield f"{rule}: missing individual PASS, FAIL, or n/a answer with evidence"
+            elif not all(evidence for _, evidence in recorded):
+                yield f"{rule}: missing evidence (at least 12 non-space characters)"
+
+
+def has_approval_record(value, head):
+    match = APPROVAL_RECORD.fullmatch(value.strip())
+    if not match or head.lower() != match[1].lower():
+        return False
+    try:
+        date.fromisoformat(match[2])
+    except ValueError:
+        return False
+    return True
+
+
+def verdict_issues(raw_lines, rule_ids, head):
+    lines = [line_content(line) for line in raw_lines]
+    verdicts = [raw for raw, line in zip(raw_lines, lines) if field_values([line], "Verdict")]
+    verdict = None
+    if len(verdicts) == 1:
+        verdict = re.fullmatch(r"- Verdict: \*\*(PASS|APPROVED BY JAMIE)\*\*", verdicts[0].rstrip())
+    approved = bool(verdict and verdict[1] == "APPROVED BY JAMIE")
+    yield from rule_issues(lines, rule_ids, approved)
+
+    never_auto = field_values(lines, r"Never-auto[^:]*?")
+    if not never_auto:
+        yield "Never-auto: missing status and evidence"
+    for value in never_auto:
+        status = re.match(r"^(clear|hit)(?=$|[\s(.—;,:])", value, re.IGNORECASE)
+        if not status:
+            yield "Never-auto: expected clear or hit"
+        elif status[1].lower() == "hit" and not approved:
+            yield "Never-auto: hit requires escalation"
+        elif not has_evidence(re.sub(r"^\s*\((PASS|FAIL)\)", "", value[status.end():], flags=re.IGNORECASE)):
+            yield "Never-auto: missing evidence"
+
+    # Older logs sometimes write the whole profile as sentences on one line.
+    labels = r"Tier|Worst credible failure|Detection(?:\s*/\s*recovery)?|Verification budget|Scope-growth trigger|Rollback"
+    profile_lines = lines.copy()
+    for value in field_values(lines, "Risk profile"):
+        value = re.sub(r"^Tier\s+(?!:)", "Tier: ", value, flags=re.IGNORECASE)
+        profile_lines.extend(re.split(rf"(?<=[.;])\s+(?=(?:{labels}):)", value, flags=re.IGNORECASE))
+    for field in PROFILE_FIELDS:
+        label = r"Detection(?:\s*/\s*recovery)?" if field == "Detection" else field
+        values = field_values(profile_lines, label)
+        if field == "Tier":
+            tiers = []
+            for value in values:
+                tier = re.match(r"^\s*[`*]*(low|medium|high)\b", value, re.IGNORECASE)
+                tiers.append(tier[1].lower() if tier else "")
+            if not tiers or "" in tiers:
+                yield "Tier: expected low, medium, or high"
+            elif "high" in tiers and not approved:
+                yield "Tier: high requires escalation"
+        elif not values or not all(value.strip(" \t`*") for value in values):
+            yield f"{field}: missing value"
+
+    if not verdicts:
+        yield "Verdict: missing **PASS** or **APPROVED BY JAMIE**"
+    elif not verdict:
+        yield "Verdict: expected exactly '- Verdict: **PASS**' or '- Verdict: **APPROVED BY JAMIE**'"
+
+    approvals = field_values(lines, "Approval")
+    if (approved or approvals) and (len(approvals) != 1 or not has_approval_record(approvals[0], head)):
+        yield (
+            "Approval: expected one unconditional 'Jamie approved merging "
+            "<full 40-hex head SHA> on <YYYY-MM-DD> in <thread or message reference>'"
+        )
+
+
+def main():
+    state = os.environ.get("XDG_STATE_HOME")
+    default_log_dir = (Path(state) if state else Path.home() / ".local/state") / "jamie-merge-gate"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", required=True)
+    parser.add_argument("--pr", type=int, required=True)
+    parser.add_argument("--head", required=True)
+    parser.add_argument("--log-dir", type=Path, default=default_log_dir)
+    parser.add_argument("--rules", type=Path, default=Path(__file__).resolve().with_name("rules.md"))
+    args = parser.parse_args()
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*", args.repo):
+        parser.error("--repo must be in owner/name form")
+    if args.pr <= 0:
+        parser.error("--pr must be a positive PR number")
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", args.head):
+        parser.error("--head must be a full 40-hex SHA")
+
+    log_path = args.log_dir / (args.repo.replace("/", "-") + ".md")
+    try:
+        log = log_path.read_text(encoding="utf-8")
+        rules = args.rules.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        print(f"Cannot read merge-gate log or rules: {exc}")
+        return 2
+
+    rule_headings = re.findall(
+        r"^ {0,3}### (R[0-9]+):[ \t]+\S", "\n".join(markdown_text(rules)), re.MULTILINE,
+    )
+    rule_ids = dict.fromkeys(rule_headings)
+    if not rule_ids:
+        print(f"No rule headings found in {args.rules}")
+        return 2
+    target = f"{args.repo}#{args.pr} at {args.head}"
+    section = latest_section("\n".join(markdown_text(log)), args.repo, args.pr, args.head)
+    if section is None:
+        print(f"No verdict section for {target}")
+        return 1
+    lines, unambiguous = section
+    if not unambiguous:
+        print(f"Verdict section must name one PR and one Head for {target}")
+        return 1
+    issues = list(verdict_issues(lines, rule_ids, args.head))
+    if issues:
+        print("\n".join(issues))
+        return 1
+    print(f"Merge-gate verdict complete for {target}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

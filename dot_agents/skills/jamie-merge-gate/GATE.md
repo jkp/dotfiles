@@ -7,13 +7,11 @@ The growing judgement lives in [rules.md](rules.md).
 
 Run this procedure automatically when a PR under Jamie's merge
 authority reaches merge-ready (review approved, required checks
-green, merge gate passed). The coordinator or its independent
+green, repository merge requirements met). The coordinator or its independent
 gate evaluator runs it; Jamie does not request it per PR.
-Running it is a precondition for arming auto-merge, calling a merge
-tool, or reporting a PR ready. Skipping it and leaving a PR
-"unmerged for Jamie's review" is only correct when the verdict
-below is ESCALATE. Code review has already finished pre-submit;
-this procedure only decides merge authority (`PASS` or `ESCALATE`).
+Run it before calling a merge tool or reporting a PR ready. Code review
+has already finished pre-submit. This procedure decides merge authority
+(`PASS` or `ESCALATE`).
 
 ## 1. Gather inputs
 
@@ -33,9 +31,10 @@ modifying any worktree):
 - What merged to the base since the branch was cut. A clean textual
   merge can still break on a renamed prop or a changed default.
 
-If any input is stale (report head != PR head, checks pending on the
-reviewed head, findings unresolved), the verdict is ESCALATE with the
-missing input named. Never guess.
+While required checks are pending, the coordinator watches the PR and
+rechecks the current head and its checks when the watch wakes it.
+If review evidence is stale or findings are unresolved, the verdict is
+ESCALATE with the missing input named.
 
 In a local-evidence repository (see SKILL.md), `mise run gate-evidence --
 <pr>` supplies the head, review verdict, check status and tier in one
@@ -52,7 +51,7 @@ repository-required reviews and checks still apply.
 | --- | --- |
 | low | Eligible for PASS if all rules pass |
 | medium | Eligible for PASS if all rules pass |
-| high | ESCALATE always; prepare a merge packet |
+| high | ESCALATE for Jamie's approval |
 
 Jamie's rules may raise a PR above its floor. They may never lower it.
 
@@ -60,7 +59,7 @@ Jamie's rules may raise a PR above its floor. They may never lower it.
 
 Evaluate every rule in rules.md against the PR metadata, file list,
 PR description / Risk profile, and review report. For each rule record:
-pass, fail, or not-applicable, plus one line of evidence (PR text, file
+`PASS`, `FAIL`, or `n/a`, plus one line of evidence (PR text, file
 list, or review report). "Pass" without evidence is a fail. Report
 anything you could not verify, in so many words.
 
@@ -84,14 +83,23 @@ A stale or understated Risk profile is an ESCALATE with the gap named.
 
 ### PASS
 
-All rules pass on the reviewed head, tier floor allows it, checks are
-green, no unresolved findings. Arm auto-merge for that exact head
-using the repo's normal mechanism; in a local-evidence repository or an
-independent-assessment repository without auto-merge,
-merge directly with `gh pr merge <pr> --squash --match-head-commit
-<reviewed head>` (see SKILL.md). Then stop watching/asking: report
-the PR, head SHA, tier, and any sampling selection (section 6), and
-let the host merge when its requirements are met.
+All rules pass on the reviewed head, the tier allows PASS, checks are green,
+and findings are resolved. Append a complete verdict entry (section 6).
+Run `~/.agents/skills/jamie-merge-gate/check-verdict --repo <owner/name> --pr <n> --head <sha>`
+yourself before merging. Apply the same preflight
+after Jamie approves an escalation.
+
+Merge immediately with T3 `pull_request_merge` while the required checks
+are green on the reviewed head. Pass `repository`, `number`, the reviewed
+`expectedHeadSha`, and `auto: false`. Use a method the repository allows,
+preferring squash when allowed. Check with
+`gh repo view <owner/name> --json squashMergeAllowed,rebaseMergeAllowed,mergeCommitAllowed`.
+Never pass `stack: true` or arm auto-merge. Re-run the gate if the head changes.
+Coord checks the entry before the merge call and writes the initiative
+checkpoint when the T3 merge call confirms the merge.
+A coord denial is final for that entry. Correct the record and rerun the
+check before retrying through T3. Never work around the denial with `gh`.
+Report the PR, head SHA, tier, and any sampling selection.
 
 ### ESCALATE
 
@@ -105,11 +113,23 @@ park it:
 - The single decision Jamie needs to make, in one sentence
 - Rollback / revert path
 
-Save the packet once, as its own item in the run's durable store,
-and park only this PR; other work carries on. It reaches Jamie with
+Also append an exact-head entry ending in `- Verdict: **ESCALATE**` to
+the gate log, so it supersedes any earlier PASS for that head and the
+checker refuses the merge. Save the packet once, as its own item in the
+run's durable store, and park only this PR; other work carries on. It reaches Jamie with
 the run's other saved questions once the run is out of road, through
 the host's question tool when it has one. Do not repeat the ask in
 goal continuations, scheduled wakes, or later turns.
+
+### APPROVED BY JAMIE
+
+When Jamie approves the escalated PR at its exact head, write a complete
+entry with the approval evidence. The recorded decision authorises the
+merge despite high tier, failed rules, or a never-auto hit. Keep each
+rule answer with its evidence, the never-auto status and evidence, and
+the full Risk profile. Run the same `check-verdict` preflight and merge
+directly at that head once required checks are green and any repository
+requirements have been met.
 
 ## 5. Learning capture
 
@@ -162,9 +182,36 @@ cross repositories. Find it from the repository's main checkout
 
 1. `<checkout-name>-beads/merge-gate-log.md` beside the main checkout,
    when that private tracker workspace exists.
-2. Otherwise `~/.local/state/jamie-merge-gate/<owner>-<repo>.md`.
+2. Otherwise `${XDG_STATE_HOME:-$HOME/.local/state}/jamie-merge-gate/<owner>-<repo>.md`.
 
 Create the log on first use with the counter lines (PASS verdicts since
 last sample, PASS audits since last escape, current sampling rate, last
 escape) and the audit table. Never keep sampling state in the skill
 directory: it is published and shared across machines.
+
+### Verdict entry
+
+Write verdicts to `${XDG_STATE_HOME:-$HOME/.local/state}/jamie-merge-gate/<owner>-<repo>.md`,
+even if you keep sampling counters beside the checkout. Start with a
+heading naming one PR, such as `## owner/name#n`, and add
+`- Head: <40-hex SHA>` using the full reviewed head. Older entries can
+instead identify the head as `(head <40-hex SHA>, …)` in the heading.
+Each entry ends at the next heading, including a nested heading. The
+latest entry for the same PR and head supersedes the earlier ones.
+Repeat the full entry when re-gating.
+
+- Give `Tier:` (low, medium, or high), `Worst credible failure:`,
+  `Detection:` (or `Detection / recovery:`), `Verification budget:`,
+  `Scope-growth trigger:`, and `Rollback:` each a value.
+- Give each live rule its own answer, such as `- R2: PASS — existing configs remain valid`
+  or `R2 PASS (existing configs remain valid)`. Include at least 12 non-space
+  characters of evidence per rule, including for `n/a`.
+- Record `Never-auto: clear` or `Never-auto: hit` followed by evidence about
+  the applicable classes.
+- Write exactly one verdict line, `- Verdict: **PASS**` or
+  `- Verdict: **APPROVED BY JAMIE**`. Trailing whitespace is allowed.
+  Put any explanation on a separate, optional `- Reason:` line. The
+  checker ignores that line when deciding merge authority.
+- For Jamie's approval, add
+  `- Approval: Jamie approved merging <full 40-hex head SHA> on <YYYY-MM-DD> in <thread or message reference>`.
+  Use the same full SHA as `--head`.
