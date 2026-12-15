@@ -1,0 +1,45 @@
+#!/usr/bin/python3 -B
+"""Append one merge-gate verdict entry, read from stdin, to the shared verdict store."""
+
+import argparse
+import sys
+
+sys.dont_write_bytecode = True  # keep __pycache__ out of the installed skill
+import verdict_store  # noqa: E402
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", required=True, help="owner/name")
+    parser.add_argument(
+        "--legacy", action="store_true",
+        help="import a historical log: replays are no-ops and recorded verdicts always outrank it",
+    )
+    args = parser.parse_args()
+    try:
+        entry = sys.stdin.buffer.read().decode("utf-8")
+    except UnicodeDecodeError as exc:
+        print(f"Verdict entry is not valid UTF-8: {exc}")
+        return 2
+    if not entry.strip():
+        print("Verdict entry is empty")
+        return 2
+    if not entry.endswith("\n"):
+        entry += "\n"  # so the next entry's heading starts its own line
+    try:
+        entry_id, count = verdict_store.record(args.repo, entry, legacy=args.legacy)
+    except verdict_store.OutcomeUnknown as exc:
+        print(exc)
+        return 3
+    except verdict_store.StoreError as exc:
+        print(f"Verdict not recorded (any partial entry is ignored): {exc}")
+        return 2
+    if not count:
+        print(f"Legacy log already imported as entry {entry_id} for {args.repo.lower()}; nothing written")
+        return 0
+    print(f"Recorded verdict entry {entry_id} for {args.repo.lower()} in {count} chunk(s)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

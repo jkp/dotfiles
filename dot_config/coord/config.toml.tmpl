@@ -13,5 +13,7 @@ After bumping the pin and running mise install, rerun chezmoi apply and verify ~
 {{- if and (regexMatch (printf "^%s[.]%s[.]%s([+][a-zA-Z0-9-]+([.][a-zA-Z0-9-]+)*)?$" $number $number $number) $version) (semverCompare ">= 0.3.5" $version) }}
 
 [hook]
+# coord's cap: a merge check is a registry lookup plus check-verdict's shared-store round trip.
+budget_ms = 4500
 merge_check = [{{ printf "%s/.agents/skills/jamie-merge-gate/check-verdict" $.chezmoi.homeDir | quote }}]
 {{- end }}

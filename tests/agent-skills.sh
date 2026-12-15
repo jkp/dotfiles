@@ -26,9 +26,10 @@ for l in "$links"/symlink_*; do
     [[ -d "$skills/$(basename "$l" | sed 's/^symlink_//')" ]] || fail "dangling Claude link $l"
 done
 
-# Skill contents are copied verbatim. Only the merge checker needs an
-# attribute so chezmoi installs its executable bit.
-skill_paths="$(cd "$skills" && find . -mindepth 1 ! -path './jamie-merge-gate/executable_check-verdict')"
+# Skill contents are copied verbatim. Only the merge-gate tools need an
+# attribute so chezmoi installs their executable bits.
+gate_tools=(check-verdict record-verdict init-verdict-store)
+skill_paths="$(cd "$skills" && find . -mindepth 1 | grep -vxE "\./jamie-merge-gate/executable_($(IFS='|'; echo "${gate_tools[*]}"))")"
 if grep -E '/(dot_|private_|executable_|exact_|encrypted_|readonly_|empty_|literal_|create_|modify_|remove_|run_|symlink_|external_|once_|onchange_|\.chezmoi)|\.(tmpl|literal|age|asc)$' <<<"$skill_paths"; then
     fail "unexpected chezmoi attribute in a skill path"
 fi
@@ -38,7 +39,17 @@ gate_link=.claude/skills/jamie-merge-gate
 mkdir -p "$dest/.agents/skills" "$dest/.claude/skills"
 chezmoi --source "$HERE" --config "$WORK/none.toml" --persistent-state "$WORK/state.boltdb" \
     --destination "$dest" apply --include dirs,files,symlinks "$dest/$gate" "$dest/$gate_link"
-[[ -x "$dest/$gate_link/check-verdict" ]] || fail "chezmoi did not install an executable merge checker through the Claude skill link"
+for tool in "${gate_tools[@]}"; do
+    [[ -x "$dest/$gate_link/$tool" ]] || fail "chezmoi did not install an executable $tool through the Claude skill link"
+    # --help imports the shared store module from beside the linked script.
+    # A fresh home shows any bytecode cache Python writes at startup (macOS's python3 caches under ~/Library/Caches).
+    fresh="$WORK/fresh-$tool"
+    mkdir -p "$fresh"
+    env -i HOME="$fresh" PATH=/usr/bin:/bin "$dest/$gate_link/$tool" --help >/dev/null \
+        || fail "$tool cannot start through the Claude skill link"
+    [[ -z "$(find "$fresh" -type f)" ]] || fail "$tool wrote files into a fresh home: $(find "$fresh" -type f | head -3)"
+done
+[[ -z "$(find "$dest/$gate" -name __pycache__)" ]] || fail "the merge-gate tools wrote bytecode into the skill"
 
 # Portable and publishable: no home paths, no project mappings in the skills.
 if grep -rnE '/Users/|/home/' "$skills"; then fail "home path in a skill"; fi

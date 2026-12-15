@@ -41,7 +41,7 @@ In a local-evidence repository (see SKILL.md), `mise run gate-evidence --
 call; read findings from the review ledger file it names.
 
 When neither repository assessment mechanism exists, use the independent
-assessment recorded in the private gate log as described in SKILL.md. Verify
+assessment recorded in the shared verdict store as described in SKILL.md. Verify
 the reviewer's independence, exact head, full profile and supporting evidence;
 repository-required reviews and checks still apply.
 
@@ -113,9 +113,11 @@ park it:
 - The single decision Jamie needs to make, in one sentence
 - Rollback / revert path
 
-Also append an exact-head entry ending in `- Verdict: **ESCALATE**` to
-the gate log, so it supersedes any earlier PASS for that head and the
-checker refuses the merge. Save the packet once, as its own item in the
+Also record an exact-head entry ending in `- Verdict: **ESCALATE**`
+(section 6), so it supersedes any earlier PASS for that head and the
+checker refuses the merge. The escalation is enforced only once
+`record-verdict` exits 0; until then, treat the PR as possibly still
+mergeable by others and keep retrying (resolve an exit 3 first). Save the packet once, as its own item in the
 run's durable store, and park only this PR; other work carries on. It reaches Jamie with
 the run's other saved questions once the run is out of road, through
 the host's question tool when it has one. Do not repeat the ask in
@@ -191,13 +193,25 @@ directory: it is published and shared across machines.
 
 ### Verdict entry
 
-Write verdicts to `${XDG_STATE_HOME:-$HOME/.local/state}/jamie-merge-gate/<owner>-<repo>.md`,
-even if you keep sampling counters beside the checkout. Start with a
+Record each entry in the shared verdict store, a table in coord's Dolt
+database, by piping it to
+`~/.agents/skills/jamie-merge-gate/record-verdict --repo <owner/name>`.
+Every host then sees the same entries. Sampling counters stay in the
+sampling log. Entries are append-only: to correct a verdict, record a new
+complete entry, which supersedes the old one. Each recorded entry is
+judged on its own, newest first; the first that has a section for the PR
+and head decides, so make every entry complete. `check-verdict` reads the
+store and fails closed (exit 2, merge refused) when it cannot reach it, so
+retry once the store is back; never work around it. An entry counts only
+once `record-verdict` exits 0. On exit 2 nothing was recorded: fix the
+cause and record it again. Exit 3 means the outcome is unknown for the
+named entry: check whether that entry is in the store before recording
+again, and never re-record an older verdict over a newer one. Start with a
 heading naming one PR, such as `## owner/name#n`, and add
 `- Head: <40-hex SHA>` using the full reviewed head. Older entries can
 instead identify the head as `(head <40-hex SHA>, …)` in the heading.
-Each entry ends at the next heading, including a nested heading. The
-latest entry for the same PR and head supersedes the earlier ones.
+Within an entry, a section ends at the next heading, including a nested
+heading, and the latest section for the same PR and head wins.
 Repeat the full entry when re-gating.
 
 - Give `Tier:` (low, medium, or high), `Worst credible failure:`,
@@ -215,3 +229,32 @@ Repeat the full entry when re-gating.
 - For Jamie's approval, add
   `- Approval: Jamie approved merging <full 40-hex head SHA> on <YYYY-MM-DD> in <thread or message reference>`.
   Use the same full SHA as `--head`.
+
+### Store setup and migration
+
+The operator runs `init-verdict-store` once; it creates the table and its
+triggers that refuse updates and deletes, and is idempotent. All three
+tools find the database through `~/.config/jamie-merge-gate/beads-dir`
+(under `$XDG_CONFIG_HOME` when set), which chezmoi renders on coord hosts
+from the same data as coord's `[registry] beads_dir`. It holds one
+absolute or `~/` path to a workspace that itself contains
+`.beads/metadata.json`; each invocation reads it once and binds bd to
+exactly that `.beads`. Without the file, `check-verdict` denies every
+merge and `record-verdict` writes nothing.
+
+Legacy per-host logs are imported whole with
+`record-verdict --repo <owner/name> --legacy < <legacy log>`, never as a
+tail: a tail is parsed on its own, so a fence it closes would open
+instead. Re-importing identical content writes nothing. Live records
+always outrank legacy imports; among legacy imports, the later import
+wins. During a cutover, withholding the tracker file enforces a merge
+pause, because `check-verdict` denies and `record-verdict` cannot write.
+Every unresolved conflict between legacy sources is recorded as a live
+ESCALATE for that exact PR and head before the tracker file is applied.
+The fallback sampling-log path is the same file as the legacy verdict log,
+so carry its sampling counters forward when retiring it.
+
+Residual risk: after activation, an agent still following the old
+instructions may append to a legacy file nobody reads again. Its merges
+are denied, but its escalation is invisible to the shared store, so
+re-gate any PR escalated during the cutover window.

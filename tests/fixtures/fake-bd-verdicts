@@ -1,0 +1,227 @@
+#!/usr/bin/python3
+"""A `bd ... --json sql <query>` stand-in for the merge-gate verdict table.
+
+State lives in <beads dir>/fake-verdicts.json, so a call against any other
+workspace finds no table. Workspace selection follows bd 1.3.4: `-C` walks
+up to the nearest `.beads` holding project files and overrides BEADS_DIR;
+an explicit BEADS_DIR is exact. FAKE_BD_MODE makes every call fail the way
+a broken bd or an unreachable Dolt server would.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+ARG_MAX = 128 * 1024  # Linux MAX_ARG_STRLEN, terminating NUL included
+TEXT = r"CONVERT\(X'([0-9a-fA-F]*)' USING utf8mb4\)"
+
+
+def reply(value, status=0):
+    print(json.dumps(value, indent=2))
+    sys.exit(status)
+
+
+def error(message):
+    reply({"error": message}, 1)
+
+
+args = sys.argv[1:]
+if any(len(arg.encode()) + 1 > ARG_MAX for arg in args):
+    print("bd: Argument list too long", file=sys.stderr)
+    sys.exit(126)
+mode = os.environ.get("FAKE_BD_MODE", "")
+if mode == "down":
+    print("Error: Dolt server unreachable at fake-host:3307", file=sys.stderr)
+    sys.exit(1)
+if mode == "error":
+    error("query error: fake backend refused the query")
+if mode == "garbage":
+    print("this is not JSON")
+    sys.exit(0)
+if mode == "shape":
+    reply({"unexpected": "shape"})
+if mode == "warned":
+    print("Warning: a deprecated setting is in use\nError: the real cause of the failure", file=sys.stderr)
+    sys.exit(1)
+if mode == "footer":
+    print("Warning: a deprecated setting is in use\n\nError: the real cause of the failure\n\n"
+          "The Dolt server may not be running. Try:\n  bd dolt start\n  bd doctor\n  bd where", file=sys.stderr)
+    sys.exit(1)
+if mode == "noisy":
+    print("Error: " + "\u00e9" * 3000, file=sys.stderr)
+    sys.exit(1)
+
+directory, query, readonly = None, None, False
+while args:
+    arg = args.pop(0)
+    if arg == "-C":
+        directory = args.pop(0)
+    elif arg == "--readonly":
+        readonly = True
+    elif arg == "--actor":
+        args.pop(0)
+    elif arg == "sql":
+        query = args.pop(0)
+if os.environ.get("BD_NON_INTERACTIVE") != "1" or "--json" not in sys.argv:
+    error("expected a non-interactive --json call")
+if os.environ.get("BD_DISABLE_METRICS") != "1" or os.environ.get("BD_DISABLE_EVENT_FLUSH") != "1":
+    error("expected BD_DISABLE_METRICS=1 and BD_DISABLE_EVENT_FLUSH=1, so bd writes no usage events or flush markers")
+# Like coord, the caller keeps only credentials among bd's own settings.
+kept = {"BD_NON_INTERACTIVE", "BD_DISABLE_METRICS", "BD_DISABLE_EVENT_FLUSH", "BEADS_DIR", "BEADS_DOLT_PASSWORD", "BEADS_CREDENTIALS_FILE", "BEADS_DOLT_CREDENTIAL_COMMAND"}
+leaked = [key for key in os.environ if key.startswith(("BD_", "BEADS_")) and key not in kept]
+if leaked:
+    error(f"caller settings reached bd: {leaked}")
+if query is None or args:
+    error(f"unsupported call: {sys.argv[1:]}")
+
+
+def project(beads):
+    """bd's hasBeadsProjectFiles, reduced to its marker files."""
+    return (beads / "metadata.json").is_file() or (beads / "config.yaml").is_file()
+
+
+if directory is not None:
+    # Skips a .beads without project files, e.g. an empty one, and keeps walking up.
+    workspace = next((d for d in (Path(directory), *Path(directory).parents) if project(d / ".beads")), None)
+elif os.environ.get("BEADS_DIR"):
+    # bd opens the database the path physically names when it starts, symlinks followed.
+    beads = Path(os.path.realpath(os.environ["BEADS_DIR"]))
+    workspace = beads.parent if project(beads) else None
+else:
+    workspace = None
+if workspace is None:
+    print("Error: no beads database found", file=sys.stderr)
+    sys.exit(1)
+
+if (workspace / "fake-down").exists():
+    print("Error: Dolt server unreachable at fake-host:3307", file=sys.stderr)
+    sys.exit(1)
+state_path = workspace / "fake-verdicts.json"
+state = json.loads(state_path.read_text()) if state_path.exists() else None
+
+
+def save():
+    state_path.write_text(json.dumps(state))
+
+
+def text(literal):
+    return bytes.fromhex(literal).decode("utf-8")
+
+
+query = " ".join(query.split())
+# FAKE_BD_CALL_LOG records each call's mode and statement kind, so a test can see which calls were read-only.
+if os.environ.get("FAKE_BD_CALL_LOG"):
+    with open(os.environ["FAKE_BD_CALL_LOG"], "a") as log:
+        log.write(f"{'readonly' if readonly else 'writable'} {query.split()[0]}\n")
+# As bd 1.3.4 does, --readonly refuses any statement that is not a plain read.
+if readonly and not query.startswith("SELECT "):
+    print("Error: operation 'sql' is not allowed in read-only mode", file=sys.stderr)
+    sys.exit(1)
+if query.startswith("CREATE TABLE IF NOT EXISTS merge_gate_verdicts "):
+    if state is None:
+        state = {"rows": [], "triggers": []}
+        save()
+    reply({"rows_affected": 0, "schema_version": 1})
+if state is None:
+    error("query error: table not found: merge_gate_verdicts")
+
+if match := re.fullmatch(r"CREATE TRIGGER (\w+) BEFORE (UPDATE|DELETE) ON merge_gate_verdicts FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000'.*; END", query):
+    if match[1] in state["triggers"]:
+        error(f"exec error: trigger already exists: {match[1]}")
+    state["triggers"].append(match[1])
+    save()
+    reply({"rows_affected": 0, "schema_version": 1})
+if "information_schema.TRIGGERS" in query or query.startswith("SHOW TRIGGERS"):
+    reply([{"TRIGGER_NAME": name, "Trigger": name} for name in state["triggers"]])
+
+COLUMNS = r"INSERT INTO merge_gate_verdicts \(repo, entry, chunk, last, seq, legacy, recorded_host, body\)"
+
+
+def insert(repo, entry, chunk, last, seq, legacy, host, body):
+    if any(row["entry"] == entry and row["chunk"] == chunk for row in state["rows"]):
+        error("exec error: Error 1062 (23000): Duplicate entry for key entry_chunk")
+    if seq is not None and any(row["repo"] == repo and row["seq"] == seq for row in state["rows"]):
+        error("exec error: Error 1062 (23000): Duplicate entry for key repo_seq")
+    state["rows"].append({
+        "id": len(state["rows"]) + 1, "repo": repo, "entry": entry, "chunk": chunk, "last": last,
+        "seq": seq, "legacy": legacy, "recorded_host": host, "body": body,
+    })
+    save()
+    # FAKE_BD_SWAP_FILE/FAKE_BD_SWAP_TO: after a write, point the tracker file elsewhere, as a mid-write edit would.
+    if os.environ.get("FAKE_BD_SWAP_FILE"):
+        Path(os.environ["FAKE_BD_SWAP_FILE"]).write_text(os.environ["FAKE_BD_SWAP_TO"])
+    # FAKE_BD_SWAP_LINK/FAKE_BD_SWAP_TO: after a write, retarget a directory symlink.
+    if os.environ.get("FAKE_BD_SWAP_LINK"):
+        link = Path(os.environ["FAKE_BD_SWAP_LINK"])
+        fresh = link.with_name(link.name + ".fresh")
+        fresh.symlink_to(os.environ["FAKE_BD_SWAP_TO"])
+        os.replace(fresh, link)
+    # FAKE_BD_RECEIPT=<json>: a final chunk commits but bd's reply is exactly <json>, exiting FAKE_BD_RECEIPT_STATUS.
+    if last and os.environ.get("FAKE_BD_RECEIPT"):
+        print(os.environ["FAKE_BD_RECEIPT"])
+        sys.exit(int(os.environ.get("FAKE_BD_RECEIPT_STATUS", "0")))
+    # FAKE_BD_LOST_REPLY=1: a final chunk commits but its reply is lost; =down: and the server then goes away.
+    if last and os.environ.get("FAKE_BD_LOST_REPLY") in ("1", "down", "foreign"):
+        if os.environ["FAKE_BD_LOST_REPLY"] == "down":
+            (workspace / "fake-down").touch()
+        print("Error: connection reset by peer", file=sys.stderr)
+        sys.exit(1)
+    reply({"rows_affected": 1, "schema_version": 1})
+
+
+if match := re.fullmatch(
+    rf"{COLUMNS} VALUES \({TEXT}, {TEXT}, (\d+), FALSE, NULL, (TRUE|FALSE), {TEXT}, {TEXT}\)", query,
+):
+    repo, entry, chunk, legacy, host, body = match.groups()
+    insert(text(repo), text(entry), int(chunk), 0, None, int(legacy == "TRUE"), text(host), text(body))
+
+if match := re.fullmatch(
+    rf"{COLUMNS} SELECT {TEXT}, {TEXT}, (\d+), TRUE, COALESCE\(MAX\(seq\), 0\) \+ 1, (TRUE|FALSE), {TEXT}, {TEXT} "
+    rf"FROM merge_gate_verdicts WHERE repo = {TEXT}",
+    query,
+):
+    repo, entry, chunk, legacy, host, body, where = match.groups()
+    # FAKE_BD_LOST_REPLY=absent: the connection drops before the final chunk commits.
+    if os.environ.get("FAKE_BD_LOST_REPLY") == "absent":
+        print("Error: connection reset by peer", file=sys.stderr)
+        sys.exit(1)
+    # FAKE_BD_LOST_REPLY=foreign: a different body commits under the writer's entry id, and the reply is lost.
+    if os.environ.get("FAKE_BD_LOST_REPLY") == "foreign":
+        body = "forged\n".encode().hex()
+    # FAKE_BD_REFUSE_FINAL=1: the server refuses the final chunk outright.
+    if os.environ.get("FAKE_BD_REFUSE_FINAL"):
+        error("exec error: Error 1105 (HY000): the server refused the statement")
+    # FAKE_BD_CONFLICTS=n: the next n final-chunk inserts lose a commit race, as a concurrent writer would make them.
+    if state.get("conflicts", 0) < int(os.environ.get("FAKE_BD_CONFLICTS", "0")):
+        state["conflicts"] = state.get("conflicts", 0) + 1
+        save()
+        error("exec error: Error 1105 (HY000): Committing this transaction resulted in a working set with constraint violations")
+    seqs = [row["seq"] for row in state["rows"] if row["repo"] == text(where) and row["seq"] is not None]
+    insert(text(repo), text(entry), int(chunk), 1, max(seqs, default=0) + 1, int(legacy == "TRUE"), text(host), text(body))
+
+if match := re.fullmatch(rf"SELECT chunk, last(?:, seq(?:, repo, legacy, body)?)? FROM merge_gate_verdicts WHERE entry = {TEXT}", query):
+    # FAKE_BD_STALE_READS=n: the next n lookups miss rows another importer is about to commit.
+    if state.get("stale", 0) < int(os.environ.get("FAKE_BD_STALE_READS", "0")):
+        state["stale"] = state.get("stale", 0) + 1
+        save()
+        reply([])
+    keys = ("chunk", "last", "seq", "repo", "legacy", "body")
+    found = [{key: row[key] for key in keys if key in row} for row in state["rows"] if row["entry"] == text(match[1])]
+    # FAKE_BD_READBACK=dup|bool|float: the entry lookup returns malformed rows.
+    readback = os.environ.get("FAKE_BD_READBACK")
+    if readback == "dup":
+        found = found + found
+    elif readback == "bool":
+        found = [{**row, "chunk": bool(row["chunk"])} if row["chunk"] in (0, 1) else row for row in found]
+    elif readback == "float":
+        found = [{**row, "chunk": float(row["chunk"])} for row in found]
+    reply(found)
+
+if match := re.fullmatch(
+    rf"SELECT entry, chunk, last, seq, legacy, body FROM merge_gate_verdicts WHERE repo = {TEXT} ORDER BY id", query,
+):
+    keys = ("entry", "chunk", "last", "seq", "legacy", "body")
+    reply([{key: row[key] for key in keys if key in row} for row in state["rows"] if row["repo"] == text(match[1])])
+
+error(f"fake bd does not understand: {query[:200]}")
