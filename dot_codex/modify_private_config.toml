@@ -44,10 +44,10 @@
 {{- $legacy := list -}}
 {{- /* Hashes of coord groups from earlier wirings since fd3f83e (the 7248abf PostToolUse matcher, PreToolUse without onFailure,
        and v0.2.x PreToolUse with onFailure + PostToolUse before the mise-shim wrapper, and the PostToolUse matcher before
-       pull_request_merge): host off removes them too.
+       pull_request_merge was added to each matcher): host off removes them too.
        Wirings before fd3f83e were never applied anywhere, so their hashes aren't listed. */ -}}
-{{- $retired := list "sha256:d2fad008455284b9ed230dc6df37dca2906ded8118e8e28062a1292fd35d4143" "sha256:7ae44c4c6579aa8e14b90c5f1bbf1c2913c5af21dea94cc2bf3e69bc8b9ffca8" "sha256:3ae0b700315bf5d4ea30c434c731d738d7e9a7253cd51c3561367fb08994b1e5" "sha256:a29ec8c61228b9cd17873a5842b3a77beef2726bacbc20ec91d0a19dbe2e6d32" "sha256:6fcedb4f5f251eb586a97e630aa2be6d0935479244de173e9f6968ca02ec29f1" -}}
-{{- $preMatcher := "^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads)$" -}}
+{{- $retired := list "sha256:d2fad008455284b9ed230dc6df37dca2906ded8118e8e28062a1292fd35d4143" "sha256:7ae44c4c6579aa8e14b90c5f1bbf1c2913c5af21dea94cc2bf3e69bc8b9ffca8" "sha256:3ae0b700315bf5d4ea30c434c731d738d7e9a7253cd51c3561367fb08994b1e5" "sha256:a29ec8c61228b9cd17873a5842b3a77beef2726bacbc20ec91d0a19dbe2e6d32" "sha256:6fcedb4f5f251eb586a97e630aa2be6d0935479244de173e9f6968ca02ec29f1" "sha256:3ee92ad43fe4d8d36d7e01f229faa7eb3e7202a5d387a2ea0bfffa5b4b91a86e" "sha256:3c74223e40829f940f0b77154193d3e161e2b72600c81d6f1f83d9cc90824b2b" -}}
+{{- $preMatcher := "^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_organize|create_threads|pull_request_merge)$" -}}
 {{- $postMatcher := "^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|pull_request_merge)$" -}}
 {{- /* Dropped hooks from earlier wirings: only their historical trust hash is tracked so that table can be removed
        without touching Jamie's own group if he later adds one for the same event. */ -}}

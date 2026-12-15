@@ -6,7 +6,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
-printf '[data]\nfixture = true\n' > "$WORK/none.toml"
+printf '[data]\nfixture = true\n[warnings]\nconfigFileTemplateHasChanged = false\n' > "$WORK/none.toml"
 render() { # render <template-file> < input
     chezmoi --source "$HERE" --config "$WORK/none.toml" execute-template --with-stdin "$(cat "$1")"
 }
@@ -26,11 +26,19 @@ for l in "$links"/symlink_*; do
     [[ -d "$skills/$(basename "$l" | sed 's/^symlink_//')" ]] || fail "dangling Claude link $l"
 done
 
-# Copied verbatim: the bootstrap test skips skill-only changes, so no skill file
-# may carry a chezmoi attribute (template, script, prefix) that apply would act on.
-if (cd "$skills" && find . -mindepth 1 | grep -E '/(dot_|private_|executable_|exact_|encrypted_|readonly_|empty_|literal_|create_|modify_|remove_|run_|symlink_|external_|once_|onchange_|\.chezmoi)|\.(tmpl|literal|age|asc)$'); then
-    fail "chezmoi attribute in a skill path"
+# Skill contents are copied verbatim. Only the merge checker needs an
+# attribute so chezmoi installs its executable bit.
+skill_paths="$(cd "$skills" && find . -mindepth 1 ! -path './jamie-merge-gate/executable_check-verdict')"
+if grep -E '/(dot_|private_|executable_|exact_|encrypted_|readonly_|empty_|literal_|create_|modify_|remove_|run_|symlink_|external_|once_|onchange_|\.chezmoi)|\.(tmpl|literal|age|asc)$' <<<"$skill_paths"; then
+    fail "unexpected chezmoi attribute in a skill path"
 fi
+dest="$WORK/home"
+gate=.agents/skills/jamie-merge-gate
+gate_link=.claude/skills/jamie-merge-gate
+mkdir -p "$dest/.agents/skills" "$dest/.claude/skills"
+chezmoi --source "$HERE" --config "$WORK/none.toml" --persistent-state "$WORK/state.boltdb" \
+    --destination "$dest" apply --include dirs,files,symlinks "$dest/$gate" "$dest/$gate_link"
+[[ -x "$dest/$gate_link/check-verdict" ]] || fail "chezmoi did not install an executable merge checker through the Claude skill link"
 
 # Portable and publishable: no home paths, no project mappings in the skills.
 if grep -rnE '/Users/|/home/' "$skills"; then fail "home path in a skill"; fi

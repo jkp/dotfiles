@@ -81,7 +81,7 @@ python3 - "$WORK" "$FIX" <<'PY'
 import json, pathlib, sys
 w, fix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 load = lambda n: json.loads((w / n).read_text())
-PRE = 'mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__t3_thread_send|mcp__t3-code__t3_thread_organize|mcp__t3-code__create_threads|pull_request_merge|AskUserQuestion'
+PRE = 'mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__t3_thread_send|mcp__t3-code__t3_thread_organize|mcp__t3-code__create_threads|mcp__t3-code__pull_request_merge|AskUserQuestion'
 POST = 'mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__pull_request_merge'
 want = {
     'PreToolUse': [(PRE, 'PreToolUse')],

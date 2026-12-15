@@ -28,6 +28,9 @@ jobs:
             echo run=false >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check merge-gate verdicts
+        run: bash tests/merge-gate-check.sh
+
       - name: Install mise
         if: steps.scope.outputs.run != 'false'
         uses: jdx/mise-action@v2

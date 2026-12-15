@@ -93,8 +93,8 @@ clean-checkout build + test pass, and the Risk profile tier from the
 `review-workflow` report or PR body (the rest of the profile is there too).
 Its output replaces the review comment and the required checks above; any
 MISSING or INVALID line is a missing input. Such a repository may have no
-branch protection or auto-merge: on PASS, merge with `gh pr merge <pr>
---squash --match-head-commit <reviewed head>` instead of arming auto-merge.
+branch protection or auto-merge. On PASS, use the same preflight and T3
+merge call below, with `auto: false` when auto-merge is unavailable.
 
 **Repositories without either assessment mechanism.** First verify that the
 repository has neither a review-workflow Risk profile nor a `gate-evidence`
@@ -109,9 +109,7 @@ alone or a bare "no findings" verdict is insufficient.
 This fallback changes only the source of the assessment. It must not bypass
 repository-required reviews or checks, lower an existing tier, waive findings,
 or relax the never-auto classes. A changed head needs a current assessment.
-If the reviewer cannot establish the required evidence, ESCALATE. On PASS,
-use the repository's merge mechanism; if auto-merge is unavailable, merge
-directly with an exact-head guard as above.
+If the reviewer cannot establish the required evidence, ESCALATE.
 
 This gate consumes that assessment. It may upgrade risk, add rules, or
 block auto-merge. It must never downgrade a tier, waive a finding, or
@@ -125,7 +123,8 @@ Follow [GATE.md](GATE.md) for the full procedure. In short:
 2. Apply every rule in [rules.md](rules.md) against the PR metadata, file
    list, PR description / Risk profile, and review report.
 3. Return exactly one verdict:
-   - PASS: arm auto-merge on the reviewed head.
+   - PASS: write the [verdict entry](GATE.md#verdict-entry), then run
+     `check-verdict` yourself before merging or arming auto-merge.
    - ESCALATE: save one merge packet and park it for Jamie. Never re-ask
      in later turns.
 4. If the PR is a sampled spot check, audit the gate's own answers
@@ -133,6 +132,13 @@ Follow [GATE.md](GATE.md) for the full procedure. In short:
 
 The gate evaluator must not be the agent that implemented the change. If
 you implemented it, delegate the gate evaluation.
+
+Run `~/.agents/skills/jamie-merge-gate/check-verdict --repo <owner/name> --pr <n> --head <sha>`
+against the complete entry before an approved escalation too. Merge or arm
+auto-merge only through T3 `pull_request_merge`, with `repository`, `number`,
+`expectedHeadSha`, `method: "squash"`, and `auto`. Never pass `stack: true`.
+A coord denial is final for that entry. Fix the record and rerun the check.
+Never route around it via `gh`.
 
 ## Self-improvement
 
