@@ -129,9 +129,9 @@ Follow [GATE.md](GATE.md) for the full procedure. In short:
      `check-verdict` yourself, and merge immediately at the reviewed head.
    - ESCALATE: save one merge packet and park it for Jamie. Never re-ask
      in later turns. When Jamie approves the exact head, record
-     `APPROVED BY JAMIE`, the approver, date, and thread or message
-     reference in a complete entry. That approval authorises an exact-head
-     merge for high-tier changes, failed rules, and never-auto hits.
+     `APPROVED BY JAMIE` and the affirmative approval line from the
+     [verdict entry format](GATE.md#verdict-entry). That approval authorises
+     an exact-head merge for high-tier changes, failed rules, and never-auto hits.
 4. If the PR is a sampled spot check, audit the gate's own answers
    (see Sampling in GATE.md) instead of re-reviewing the whole diff.
 
@@ -141,7 +141,9 @@ you implemented it, delegate the gate evaluation.
 Run `~/.agents/skills/jamie-merge-gate/check-verdict --repo <owner/name> --pr <n> --head <sha>`
 against the complete entry before an approved escalation too. Merge
 only through T3 `pull_request_merge`, with `repository`, `number`,
-the reviewed `expectedHeadSha`, `method: "squash"`, and `auto: false`.
+the reviewed `expectedHeadSha`, a repository-allowed method (prefer squash
+when allowed), and `auto: false`. Check the methods with
+`gh repo view <owner/name> --json squashMergeAllowed,rebaseMergeAllowed,mergeCommitAllowed`.
 Never pass `stack: true`. Re-run the gate if the head changes.
 A coord denial is final for that entry. Fix the record and rerun the check.
 Never route around it via `gh`.

@@ -247,9 +247,10 @@ items (one bead per key, assignee = owning thread); lineage is T3's.
   2. **Launch with the key** as the title prefix: `sub:` for your
      initiative's work in another project, `sidequest:` for its own
      outcome that answers to Jamie, `incident:` for an incident.
-  3. **Rename happens on its own:** the snooze-keeper renames the
-     launched thread to `↳`/`◇`/`⚠`/`◆` (and snoozes `↳`). Don't
-     rename it yourself.
+  3. **Rename by the keeper:** the snooze-keeper renames the
+     launched thread to `↳`/`◇`/`⚠`/`◆` (and snoozes `↳`).
+     If a `sub:` or `sidequest:` title is still raw about a minute after launch,
+     the launcher applies the rename and indefinitely snoozes `sub:` threads.
 - **Fresh coordinator from a keyless thread:** a thread that owns no
   key (an ad-hoc thread, or a coordinator that closed its key, e.g.
   for a retro) launches `main:<key> <what>` directly. The new thread

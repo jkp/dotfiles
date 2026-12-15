@@ -716,10 +716,10 @@ printf '%s\n' 'coord 0.3.4'
 SH
 chmod +x "$shim"
 COORD_VERSION_TEXT='coord 0.3.5' render_config old-shim-new-path
-# Expected failure before the config probe fix.
-grep -q '^merge_check' "$WORK/coord-old-shim-new-path.toml" \
-    || fail "expected the current probe bug to enable merge_check for the old shim"
-echo "PASS: known failure: a newer coord on PATH enables merge_check for an old shim"
+if grep -q '^merge_check' "$WORK/coord-old-shim-new-path.toml"; then
+    fail "merge_check was enabled for the old shim because a newer coord was on PATH"
+fi
+echo "PASS: an old coord shim keeps merge_check disabled even with a newer coord on PATH"
 
 # --- Codex trust, as Codex itself sees the rendered files (needs codex + node) ----
 if command -v codex >/dev/null && command -v node >/dev/null; then

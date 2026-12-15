@@ -205,19 +205,33 @@ chmod +x "$WORK/bin/python3"
 cp "$WORK/complete" "$log"
 PATH="$WORK/bin:$PATH" run "checker runs when a checkout Python shim refuses to run" 0
 
-# Expected failures before the checker fix. The hook runs this suite on every commit.
 sed 's/(reviewed head)/(pending review signoff)/' "$WORK/complete" >"$log"
-run "known failure: PASS pending review signoff is accepted" 0
+run "PASS pending review signoff is refused" 1
+reports Verdict
 
 cp "$WORK/approval-base" "$log"
 printf '\n- Approval: Jamie asked to wait on 2026-01-08 in thread example-decision\n' >>"$log"
-run "known failure: Jamie's request to wait is accepted" 0
+run "Jamie's request to wait is refused" 1
+reports Approval
 
 sed 's/in thread example-decision$/in thread example-decision after review/' "$WORK/escalated" >"$log"
-run "known failure: conditional approval in the affirmative form is accepted" 0
+run "conditional approval in the affirmative form is refused" 1
+reports Approval
+
+sed 's/in thread example-decision$/in thread example-decision-pending/' "$WORK/escalated" >"$log"
+run "conditional language in a well-formed approval is refused" 1
+reports Approval
 
 sed "s/merging ${head:0:12}/merging $other/" "$WORK/escalated" >"$log"
-run "known failure: approval for another head is accepted" 0
+run "approval for another head is refused" 1
+reports Approval
+
+sed 's/\*\*PASS\*\* (reviewed head)/**PASS**ing/' "$WORK/complete" >"$log"
+run "verdict token needs a boundary before the explanation" 1
+reports Verdict
+
+sed 's/(reviewed head)/(reviewed the waiter workflow)/' "$WORK/complete" >"$log"
+run "conditional words are matched whole" 0
 
 sed "s/merging ${head:0:12}/merging $head/" "$WORK/escalated" >"$log"
 run "recorded Jamie approval for the full head is accepted" 0

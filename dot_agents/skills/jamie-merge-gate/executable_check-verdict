@@ -16,8 +16,11 @@ RULE_ANSWER = re.compile(
     re.IGNORECASE,
 )
 APPROVAL_RECORD = re.compile(
-    r"\bJamie\b.*\b(\d{4}-\d{2}-\d{2})\b.*"
-    r"(?:\b(?:thread|message)\s+|\b[a-z][a-z0-9+.-]*://)\S+",
+    r"Jamie approved merging ([0-9a-fA-F]+) on (\d{4}-\d{2}-\d{2}) "
+    r"in (?:(?:thread|message) |[a-z][a-z0-9+.-]*://)\S+",
+)
+CONDITIONAL_LANGUAGE = re.compile(
+    r"\b(?:pending|wait|waiting|until|unless|once|after|if|conditional|conditionally|awaiting|tbd|blocked)\b",
     re.IGNORECASE,
 )
 PROFILE_FIELDS = (
@@ -105,22 +108,26 @@ def rule_issues(lines, rule_ids, approved):
                 yield f"{rule}: missing evidence (at least 12 non-space characters)"
 
 
-def has_approval_record(value):
-    match = APPROVAL_RECORD.search(value)
-    if not match or not has_evidence(value, minimum=20):
+def has_approval_record(value, head):
+    match = APPROVAL_RECORD.fullmatch(value.strip())
+    if (
+        not match
+        or not head.lower().startswith(match[1].lower())
+        or CONDITIONAL_LANGUAGE.search(value)
+    ):
         return False
     try:
-        date.fromisoformat(match[1])
+        date.fromisoformat(match[2])
     except ValueError:
         return False
     return True
 
 
-def verdict_issues(lines, rule_ids):
+def verdict_issues(lines, rule_ids, head):
     verdicts = field_values(lines, "Verdict")
     verdict = None
     if len(verdicts) == 1:
-        verdict = re.match(r"^\*\*(PASS|APPROVED BY JAMIE)\*\*(?!\*)", verdicts[0])
+        verdict = re.fullmatch(r"\*\*(PASS|APPROVED BY JAMIE)\*\*(?:[ \t]+.+)?", verdicts[0].strip())
     approved = bool(verdict and verdict[1] == "APPROVED BY JAMIE")
     yield from rule_issues(lines, rule_ids, approved)
 
@@ -157,13 +164,19 @@ def verdict_issues(lines, rule_ids):
         elif not values or not all(value.strip(" \t`*") for value in values):
             yield f"{field}: missing value"
 
-    verdicts = field_values(lines, "Verdict")
     if not verdicts:
         yield "Verdict: missing **PASS** or **APPROVED BY JAMIE**"
     elif not verdict:
         yield "Verdict: expected one **PASS** or **APPROVED BY JAMIE**"
-    elif approved and not any(has_approval_record(value) for value in field_values(lines, "Approval")):
-        yield "Approval: missing Jamie's name, approval date (YYYY-MM-DD), or thread or message reference"
+    elif CONDITIONAL_LANGUAGE.search(verdicts[0]):
+        yield "Verdict: pending or conditional language"
+
+    approvals = field_values(lines, "Approval")
+    if (approved or approvals) and (len(approvals) != 1 or not has_approval_record(approvals[0], head)):
+        yield (
+            "Approval: expected one unconditional 'Jamie approved merging "
+            "<head-sha-prefix-or-full> on <YYYY-MM-DD> in <thread or message reference>'"
+        )
 
 
 def main():
@@ -208,7 +221,7 @@ def main():
     if not unambiguous:
         print(f"Verdict section must name one PR and one Head for {target}")
         return 1
-    issues = list(verdict_issues(lines, rule_ids))
+    issues = list(verdict_issues(lines, rule_ids, args.head))
     if issues:
         print("\n".join(issues))
         return 1

@@ -91,8 +91,10 @@ after Jamie approves an escalation.
 
 Merge immediately with T3 `pull_request_merge` while the required checks
 are green on the reviewed head. Pass `repository`, `number`, the reviewed
-`expectedHeadSha`, `method: "squash"`, and `auto: false`. Never pass
-`stack: true` or arm auto-merge. Re-run the gate if the head changes.
+`expectedHeadSha`, and `auto: false`. Use a method the repository allows,
+preferring squash when allowed. Check with
+`gh repo view <owner/name> --json squashMergeAllowed,rebaseMergeAllowed,mergeCommitAllowed`.
+Never pass `stack: true` or arm auto-merge. Re-run the gate if the head changes.
 Coord checks the entry before the merge call and writes the initiative
 checkpoint when the T3 merge call completes.
 A coord denial is final for that entry. Correct the record and rerun the
@@ -204,7 +206,7 @@ Repeat the full entry when re-gating.
   characters of evidence per rule, including for `n/a`.
 - Record `Never-auto: clear` or `Never-auto: hit` followed by evidence about
   the applicable classes.
-- Write `Verdict: **PASS**` or `Verdict: **APPROVED BY JAMIE**`. For the latter,
-  add `Approval:` with Jamie's name, the approval date in `YYYY-MM-DD` form,
-  and a thread or message reference. Include at least 20 non-space
-  characters, as in `Approval: Jamie approved on 2026-01-08 in thread example-decision`.
+- Write `Verdict: **PASS**` or `Verdict: **APPROVED BY JAMIE**`, with an optional
+  unconditional explanation. For the latter, write
+  `Approval: Jamie approved merging <head-sha-prefix-or-full> on <YYYY-MM-DD> in <thread or message reference>`.
+  For example, `Approval: Jamie approved merging 0123456789ab on 2026-01-08 in thread example-decision`.
