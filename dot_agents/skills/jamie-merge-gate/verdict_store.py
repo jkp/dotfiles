@@ -44,7 +44,8 @@ def repo_name(repo):
 def beads_dir():
     """The registry workspace, rendered from the same chezmoi data as coord's config.
 
-    Resolved once per process, so one invocation never spans two stores.
+    Resolved once per process to its physical directory, so one invocation never spans
+    two stores, even if the file changes or a symlink in the path is retargeted mid-write.
     """
     xdg = os.environ.get("XDG_CONFIG_HOME", "")
     path = (Path(xdg) if os.path.isabs(xdg) else Path.home() / ".config") / "jamie-merge-gate/beads-dir"
@@ -59,11 +60,11 @@ def beads_dir():
     segments = (rest or "").split("/")
     if (
         rest is None or not rest
-        or any(ord(char) < 32 or ord(char) == 127 for char in directory)
+        or not directory.isprintable()
         or any(segment in ("", ".", "..") for segment in segments[:-1]) or segments[-1] in (".", "..")
     ):
         raise StoreError(f"tracker file {path} must hold one plain absolute or ~/ path, not {directory!r}")
-    return str(Path.home() / rest) if directory.startswith("~/") else directory
+    return os.path.realpath(Path.home() / rest if directory.startswith("~/") else directory)
 
 
 def text(value):
@@ -75,14 +76,18 @@ def flag(value):
     return "TRUE" if value else "FALSE"
 
 
-def sql(query):
-    """Runs one statement with `bd sql --json` and returns its parsed output."""
+def sql(query, readonly=False):
+    """Runs one statement with `bd sql --json` and returns its parsed output.
+
+    `readonly` adds bd's --readonly, which also skips bd's startup maintenance and
+    version-marker writes, so a reader can be killed at any point.
+    """
     env = {
         key: value for key, value in os.environ.items()
         if not key.startswith(("BEADS_", "BD_")) or key in KEPT_BD_VARS
     }
     env["BD_NON_INTERACTIVE"] = "1"
-    argv = ["bd", "-C", beads_dir(), "--actor", "jamie-merge-gate", "--json", "sql", query]
+    argv = ["bd", "-C", beads_dir(), "--actor", "jamie-merge-gate", *(["--readonly"] if readonly else []), "--json", "sql", query]
     try:
         done = subprocess.run(
             argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=BD_TIMEOUT,
@@ -115,8 +120,8 @@ def write(query):
     return result.get("rows_affected")
 
 
-def rows(query):
-    result = sql(query)
+def rows(query, readonly=False):
+    result = sql(query, readonly)
     if not isinstance(result, list) or not all(isinstance(row, dict) for row in result):
         raise StoreError(f"unexpected bd sql query result: {str(result)[:200]}")
     return result
@@ -212,7 +217,7 @@ def read(repo):
     descending sequence, then legacy imports by descending sequence."""
     entries = {}
     columns = ("entry", "chunk", "last", "seq", "legacy", "body")
-    for row in rows(f"SELECT {', '.join(columns)} FROM {TABLE} WHERE repo = {text(repo_name(repo))} ORDER BY id"):
+    for row in rows(f"SELECT {', '.join(columns)} FROM {TABLE} WHERE repo = {text(repo_name(repo))} ORDER BY id", readonly=True):
         if not all(column in row for column in columns):
             raise StoreError(f"malformed verdict row (missing a column): {str(row)[:200]}")
         entry, chunk, seq, body = row["entry"], row["chunk"], row["seq"], row["body"]

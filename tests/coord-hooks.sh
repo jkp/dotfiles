@@ -871,7 +871,7 @@ while i < len(args):
         i += 2
     elif a == "--actor":
         i += 2
-    elif a == "--json":
+    elif a in ("--json", "--readonly"):
         i += 1
     else:
         rest.append(a)
