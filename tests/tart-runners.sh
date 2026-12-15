@@ -54,13 +54,6 @@ case "$tool" in
     # Mock the UID only. stat, -u and -L see actual metadata on the fixtures.
     printf '%s%s\n' "$owner" "${metadata#"${metadata%% *}"}"
     ;;
-  plutil)
-    case "$*" in
-      "-extract Shared_Net_Address raw -o - $TART_RUNNERS_VMNET_PLIST")
-        sed -n 's/.*<string>\([^<]*\)<\/string>.*/\1/p' "$TART_RUNNERS_VMNET_PLIST" ;;
-      "-lint -s $TART_RUNNERS_VMNET_PLIST") test -s "$TART_RUNNERS_VMNET_PLIST" ;;
-      *) exit 99 ;;
-    esac ;;
   route)
     [[ "$HOME" == "$STATE/guest" && "$*" == '-n get default' ]] || exit 99
     printf '   route to: default\n  interface: en4\n' ;;
@@ -353,11 +346,11 @@ case "$tool" in
 esac
 STUB
 chmod +x "$WORK/bin/tool"
-for cmd in date stat plutil route networksetup security sleep tart curl shasum ssh sudo softwareupdate xcode-select brew install tar launchctl; do
+for cmd in date stat route networksetup security sleep tart curl shasum ssh sudo softwareupdate xcode-select brew install tar launchctl; do
   ln -s tool "$WORK/bin/$cmd"
 done
 
-export MODE STATE HOME TMPDIR TART_RUNNERS_SOFTNET TART_RUNNERS_VMNET_PLIST
+export MODE STATE HOME TMPDIR TART_RUNNERS_SOFTNET
 fail() { printf 'FAIL (%s): %s\n' "$MODE" "$*" >&2; cat "$STATE/out" "$STATE/calls" >&2; exit 1; }
 scenario() {
   MODE=$1 STATE="$WORK/$1"
@@ -365,7 +358,6 @@ scenario() {
   TMPDIR="$STATE/tmp"
   mkdir -p "$STATE/vms" "$STATE/guest" "$HOME" "$TMPDIR"
   printf '1000000\n' > "$STATE/time"
-  TART_RUNNERS_VMNET_PLIST="$STATE/vmnet.plist"
   local parent="$SOFTNET_WORK/$MODE/parent"
   TART_RUNNERS_SOFTNET="$parent/libexec/softnet"
   mkdir -p "$parent/libexec"
@@ -479,41 +471,6 @@ for mode in rate-retry rate-reset rate-secondary rate-no-retry; do
   no_clone
 done
 
-assert_gateway_block() {
-  local expected=$1 actual
-  actual=$(awk '/^tart run / {for (i=3; i<NF; i++) if ($i ~ /^--net-softnet-block=/) print $i}' "$STATE/calls")
-  [[ "$actual" == "--net-softnet-block=$expected/32" ]] || fail "job boot did not block the expected vmnet gateway"
-  ! called '^tart run .*--net-softnet-(allow|expose)' || fail "job VM bypassed Softnet isolation"
-}
-
-for source in gateway-plist gateway-override; do
-  scenario "$source"
-  base
-  cat > "$TART_RUNNERS_VMNET_PLIST" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0">
-<dict>
-    <key>Shared_Net_Address</key>
-    <string>172.19.73.1</string>
-</dict>
-</plist>
-PLIST
-  if [[ "$source" == gateway-plist ]]; then
-    run supervise || fail "failed to supervise with the vmnet plist gateway"
-    assert_gateway_block 172.19.73.1
-  else
-    TART_RUNNERS_VMNET_GATEWAY=10.9.8.7 run supervise || fail "failed to supervise with an overridden gateway"
-    assert_gateway_block 10.9.8.7
-  fi
-  check_cleanup
-done
-
-scenario gateway-invalid
-base
-TART_RUNNERS_VMNET_GATEWAY=192.168.64.999 run supervise || fail "invalid gateway crashed the daemon"
-no_clone
-! called '^curl .* -X POST ' || fail "registered a runner without a valid gateway block"
-
 scenario rotate
 base
 TART_RUNNERS_ITERATIONS=3 run supervise || fail "round-robin failed"
@@ -581,6 +538,9 @@ for result in success failed idle hard signal; do
     *) run supervise || fail "supervisor failed" ;;
   esac
   check_cleanup
+  called '^tart run --no-graphics --net-softnet-block=@host,224[.]0[.]0[.]0/4 [^ ]+$' ||
+    fail "job VM did not block the runtime gateway and multicast"
+  ! called '^tart run .*--net-softnet-(allow|expose)' || fail "job VM bypassed Softnet isolation"
   [[ "$(cat "$STATE/boot-softnet-path")" == "$TART_RUNNERS_SOFTNET" ]] ||
     fail "Tart did not resolve the verified Softnet executable first"
   [[ ! -f "$STATE/jit-on-disk" ]] || fail "JIT config was written to a host file"
