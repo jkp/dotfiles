@@ -148,6 +148,13 @@ case "$tool" in
             if find "$TMPDIR" -type f -exec grep -lF -- "$TEST_JIT" {} + | grep . >/dev/null; then
               touch "$STATE/jit-on-disk"
             fi
+            echo >> "$STATE/jit-attempts"
+            if [[ "$MODE" == jit-write-fail || ( "$MODE" == jit-write-flaky && "$(wc -l < "$STATE/jit-attempts")" -eq 1 ) ]]; then
+              # A misbehaving transport that echoes stdin must still not leak the JIT into the log.
+              tee /dev/stderr
+              echo 'Error: guest agent connection reset' >&2
+              exit 1
+            fi
             cat > "$STATE/exec.stdin" ;;
           *)
             if [[ "$2" == *-build-* ]]; then
@@ -612,6 +619,20 @@ grep -q 'runner exited with status 7' "$WORK/failed/out" || fail "failed runner 
   fail "runner status was not rechecked before idle teardown"
 grep -qi 'idle timeout' "$WORK/idle/out" || fail "idle timeout was not reported"
 grep -qi 'hard.*timeout' "$WORK/hard/out" || fail "hard timeout was not reported"
+
+for jit_write in jit-write-flaky jit-write-fail; do
+  scenario "$jit_write"
+  base
+  run supervise || fail "a failed JIT handoff stopped the supervisor"
+  check_cleanup
+  [[ "$(wc -l < "$STATE/jit-attempts")" -eq 2 ]] || fail "JIT handoff was not retried exactly once"
+  grep -q 'JIT handoff attempt 1 failed with status 1 (guest agent unavailable)' "$STATE/out" ||
+    fail "JIT handoff failure was not logged with its status and cause"
+  ! grep -qF "$TEST_JIT" "$STATE/calls" "$STATE/out" || fail "JIT config escaped guest stdin"
+done
+[[ "$(cat "$WORK/jit-write-flaky/exec.stdin")" == "$TEST_JIT" ]] || fail "retried JIT handoff did not deliver the config"
+grep -q 'runner exited with status 0' "$WORK/jit-write-flaky/out" || fail "runner did not start after a retried JIT handoff"
+! grep -q 'runner exited' "$WORK/jit-write-fail/out" || fail "runner started without its JIT config"
 
 scenario already-built
 base
