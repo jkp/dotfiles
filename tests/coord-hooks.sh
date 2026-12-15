@@ -791,14 +791,21 @@ fi
 
 # --- e2e: a real coord, through the rendered command strings (needs COORD_BIN) ----
 if [[ -n "${COORD_BIN:-}" ]]; then
-    mkdir -p "$WORK/bin" "$WORK/state/codex-sessions" "$WORK/beads/.beads" "$WORK/e2e-payloads"
-    ln -sf "$COORD_BIN" "$WORK/bin/coord"
-    # Deterministic stub `bd` backed by a fixture JSON store in $WORK/beads/db.json so
-    # v0.3 registry-backed guardrails run cleanly without touching Dolt or ~/.local/state/coord.
-    cat >"$WORK/beads/.beads/metadata.json" <<'JSON'
+    beads="$DEST/coord-beads"
+    gate_source="$HERE/dot_agents/skills/jamie-merge-gate"
+    gate_dest="$DEST/.agents/skills/jamie-merge-gate"
+    mkdir -p "$WORK/bin" "$WORK/state/codex-sessions" "$beads/.beads" "$WORK/e2e-payloads" \
+        "$DEST/.config/coord" "$gate_dest"
+    ln -sf "$COORD_BIN" "$shim"
+    install -m 755 "$gate_source/executable_check-verdict" "$gate_dest/check-verdict"
+    cp "$gate_source/rules.md" "$gate_dest/"
+    render_config e2e
+    mv "$WORK/coord-e2e.toml" "$DEST/.config/coord/config.toml"
+    # The registry guardrails use a fixture JSON store through a deterministic bd stub.
+    cat >"$beads/.beads/metadata.json" <<'JSON'
 {"project_id":"coord-e2e-test","dolt_database":"coord","dolt_server_host":"127.0.0.1","dolt_server_port":3307}
 JSON
-    python3 - "$WORK/beads/db.json" <<'PY'
+    python3 - "$beads/db.json" <<'PY'
 import json, sys
 
 def fnv64(s: str) -> int:
@@ -908,7 +915,6 @@ PY
     printf '"thread:delegated-task:e2e-child"' >"$WORK/state/codex-sessions/e2e-codex-child"
     printf '"mcp:e2e-free"' >"$WORK/state/codex-sessions/e2e-codex-free"
 
-    printf '[registry]\nbeads_dir = "%s/beads"\n' "$WORK" >"$WORK/coord.toml"
     run() { # run <claude|codex|antigravity> <event> <payload> [env...]: the rendered command, as the harness runs it
         local cmd
         cmd="$(awk -F'\t' -v h="$1" -v e="$2" '$1 == h && $2 == e { print $3 }' "$WORK/commands")"
@@ -917,7 +923,7 @@ PY
         shift 3
         # Isolate e2e from any live local nicely daemon on :9448 so host pressure doesn't inject
         # a PreDelegate placement advisory into silence assertions; callers may still override via "$@".
-        env -i HOME="$WORK" PATH="$WORK/bin:/usr/bin:/bin" COORD_CONFIG="$WORK/coord.toml" \
+        env -i HOME="$DEST" PATH="$WORK/bin:/usr/bin:/bin" \
             COORD_STATE_DIR="$WORK/state" COORD_PLACEMENT_ADVISORY=0 "$@" sh -c "$cmd" <"$payload"
     }
     assert_deny() { # assert_deny <claude|codex|antigravity> <output> [substring]
@@ -949,10 +955,10 @@ PY
     [[ -z "$out" ]] || fail "coord spoke outside T3: $out"
     out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child COORD_HOOKS_OFF=1)"
     [[ -z "$out" ]] || fail "COORD_HOOKS_OFF=1 didn't silence coord: $out"
-    mkdir -p "$WORK/.config/coord" && touch "$WORK/.config/coord/hooks-off"
+    touch "$DEST/.config/coord/hooks-off"
     out="$(run claude PreToolUse "$delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child)"
     [[ -z "$out" ]] || fail "~/.config/coord/hooks-off didn't silence coord: $out"
-    rm "$WORK/.config/coord/hooks-off"
+    rm "$DEST/.config/coord/hooks-off"
     out="$(run codex PreToolUse "$FIX/codex-pre-delegate.json")"
     grep -q 'coord register' <<<"$out" || fail "Codex delegate without coord register wasn't told to run coord register: $out"
     out="$(run claude PostToolUse "$FIX/claude-post-delegate.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
@@ -971,10 +977,10 @@ PY
     done
     out="$(run antigravity PreToolUse "$agy_delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child COORD_HOOKS_OFF=1)"
     [[ -z "$out" ]] || fail "COORD_HOOKS_OFF=1 didn't silence Antigravity coord: $out"
-    mkdir -p "$WORK/.config/coord" && touch "$WORK/.config/coord/hooks-off"
+    touch "$DEST/.config/coord/hooks-off"
     out="$(run antigravity PreToolUse "$agy_delegate" T3CODE_THREAD_ID=thread:delegated-task:e2e-child)"
     [[ -z "$out" ]] || fail "~/.config/coord/hooks-off didn't silence Antigravity coord: $out"
-    rm "$WORK/.config/coord/hooks-off"
+    rm "$DEST/.config/coord/hooks-off"
     out="$(run antigravity PostToolUse "$FIX/antigravity-post-delegate.json" T3CODE_THREAD_ID=mcp:e2e-coordinator)" \
         || fail "Antigravity delegate result made coord exit non-zero"
     [[ -z "$out" ]] || fail "Antigravity delegate result printed: $out"
@@ -1166,6 +1172,83 @@ PY
     [[ -z "$out" ]] || fail "Codex settle with no open keys was denied: $out"
     out="$(run antigravity PreToolUse "$EP/agy-settle-self-omitted.json" T3CODE_THREAD_ID=mcp:e2e-free)"
     [[ -z "$out" ]] || fail "Antigravity settle with no open keys was denied: $out"
+
+    # The same PR/head must be denied without a verdict and admitted with one.
+    merge_head=0123456789abcdef0123456789abcdef01234567
+    python3 - "$EP" "$merge_head" "$DEST" <<'PY'
+import json, pathlib, sys
+
+payloads = pathlib.Path(sys.argv[1])
+merge = {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__t3-code__pull_request_merge",
+    "cwd": sys.argv[3],
+    "tool_input": {"repository": "example/repo", "number": 42, "expectedHeadSha": sys.argv[2], "auto": False},
+}
+(payloads / "claude-pre-merge.json").write_text(json.dumps(merge))
+auto = dict(merge, tool_input=dict(merge["tool_input"], auto=True))
+(payloads / "claude-pre-auto-merge.json").write_text(json.dumps(auto))
+merged = dict(merge, hook_event_name="PostToolUse", tool_response=json.dumps({
+    "state": "merged", "repository": "example/repo", "number": 42,
+    "url": "https://github.com/example/repo/pull/42",
+}))
+(payloads / "claude-post-merge.json").write_text(json.dumps(merged))
+PY
+    merge_env=(T3CODE_THREAD_ID=mcp:e2e-main XDG_STATE_HOME="$WORK/xdg-state")
+    gate_log="$WORK/xdg-state/jamie-merge-gate/example-repo.md"
+    mkdir -p "$(dirname "$gate_log")"
+    : >"$gate_log"
+    out="$(run claude PreToolUse "$EP/claude-pre-merge.json" "${merge_env[@]}")"
+    assert_deny claude "$out" "No verdict section for example/repo#42 at $merge_head" \
+        || fail "merge without a verdict did not return the checker's diagnostic: $out"
+    echo "PASS: rendered merge hook denies a missing verdict and relays the checker diagnostic"
+
+    cat >"$gate_log" <<EOF
+## example/repo#42
+- Head: $merge_head
+- Tier: low
+- Worst credible failure: A broken config prevents startup.
+- Detection / recovery: The smoke test checks startup.
+- Verification budget: Two files and one smoke test.
+- Scope-growth trigger: Any change outside the startup script.
+- Rollback: Revert the commit and reapply the config.
+- Never-auto classes: clear (no secrets, contracts, or production change)
+- Rules: R2 PASS (the existing config remains valid). R3 PASS (only the requested startup script changes).
+  - R4: n/a — the script reads no credentials.
+  - R5: Pass — startup defaults remain the same.
+  - R6: N/A — the PR makes no performance claim.
+  - R7: PASS — the existing review routing still applies.
+- Verdict: **PASS**
+EOF
+    out="$(run claude PreToolUse "$EP/claude-pre-merge.json" "${merge_env[@]}")"
+    [[ -z "$out" ]] || fail "merge with a complete verdict was denied: $out"
+    echo "PASS: rendered merge hook allows the same PR and head with a complete verdict"
+    out="$(run claude PreToolUse "$EP/claude-pre-auto-merge.json" "${merge_env[@]}")"
+    assert_deny claude "$out" "auto: false" || fail "auto-merge was not denied: $out"
+    echo "PASS: rendered merge hook denies auto-merge even with a complete verdict"
+
+    # The checkpoint writer is detached. With no project tracker it journals the checkpoint text.
+    out="$(run claude PostToolUse "$EP/claude-post-merge.json" "${merge_env[@]}" GIT_CEILING_DIRECTORIES="$WORK")"
+    [[ -z "$out" ]] || fail "merged PR hook printed: $out"
+    python3 - "$WORK/state/journal.ndjson" "$merge_head" <<'PY'
+import json, pathlib, sys, time
+
+journal = pathlib.Path(sys.argv[1])
+deadline = time.monotonic() + 10
+while time.monotonic() < deadline:
+    entries = [json.loads(line) for line in journal.read_text().splitlines()]
+    for entry in entries:
+        if entry["event"] == "record_checkpoint_failed" and entry.get("thread") == "mcp:e2e-main":
+            assert entry["key"] == "alpha", entry
+            assert entry["text"] == (
+                f"merged example/repo#42 at {sys.argv[2][:12]} (https://github.com/example/repo/pull/42)"
+            ), entry
+            assert entry["error"], entry
+            sys.exit(0)
+    time.sleep(0.05)
+raise SystemExit(f"FAIL: merge checkpoint was not journaled: {journal.read_text()}")
+PY
+    echo "PASS: rendered post-merge hook attempts a checkpoint for the confirmed merge"
 
     echo "PASS: e2e through the rendered commands with $COORD_BIN"
 else
