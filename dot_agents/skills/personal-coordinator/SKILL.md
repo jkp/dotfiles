@@ -218,17 +218,11 @@ items (one bead per key, assignee = owning thread); lineage is T3's.
   sub-coordinator and its open same-project sibling worker pool
   (`sub:<initiative>/<project>` ↔
   `sub:<initiative>/<project>@<host-label>`), or to `delegate_task`
-  children it launched itself, to steer one or send it rework. The
-  own-child allowance applies only when the send hook can read, on the
-  host where it runs, a record that this thread launched that child;
-  `coord` writes it on the launching host when the `delegate_task` call
-  returns. It doesn't apply to a child launched before coord 0.3.5 was
-  installed or from another host, or whose record failed to write or
-  can't be read. Any other send, including to another thread's
-  children, is denied while the hook finds this thread's
-  `main:<initiative>` bead open with an owner; if that bead is closed
-  or unowned, or the registry errors, the send hook lets every send
-  through.
+  children it launched itself on this host since coord 0.3.5 was
+  installed, to steer one or send it rework (not children launched into
+  a linked environment); sends to any other thread are denied. The
+  coord README's hook section has the exact conditions; when a send is
+  denied, do what the deny reason says.
 - **Local placement advisory (`PreToolUse` `delegate_task`):** when
   targeting the local host and local `nicely` headroom is low, `coord`
   emits a non-blocking `additionalContext` reminder on Claude/Codex
