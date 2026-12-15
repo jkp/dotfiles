@@ -156,7 +156,9 @@ case "$tool" in
               exit 1
             fi
             # A guest under host memory pressure can take longer than 15s to accept its first exec.
-            [[ "$MODE" != jit-write-slow && "$MODE" != jit-write-stuck ]] || /bin/sleep 17
+            [[ "$MODE" != jit-write-slow ]] || /bin/sleep 17
+            # Between a configured 5s limit and the old 15s one, so a limit floored at 15s would let it succeed.
+            [[ "$MODE" != jit-write-stuck ]] || /bin/sleep 9
             cat > "$STATE/exec.stdin" ;;
           *)
             if [[ "$2" == *-build-* ]]; then
