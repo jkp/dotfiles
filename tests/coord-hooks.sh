@@ -646,7 +646,7 @@ managed() { cz --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}
 for machine in "darwin tkol" "linux orchestra"; do
     # shellcheck disable=SC2086 # two words: os hostname
     m="$(managed $machine)"
-    for f in .config/coord/config.toml .config/mise/conf.d/coord.toml "$agy_rel" .agents/skills/jamie-merge-gate/check-verdict; do
+    for f in .config/coord/config.toml .config/mise/conf.d/coord.toml "$agy_rel" .agents/skills/jamie-merge-gate/check-verdict .agents/skills/jamie-merge-gate/record-verdict .agents/skills/jamie-merge-gate/verdict_store.py; do
         grep -qx "$f" <<<"$m" || fail "$machine doesn't get $f"
     done
 done
@@ -691,6 +691,9 @@ for case in ('missing', 'failed', 'malformed', 'old', 'prerelease', 'supported',
     d = tomllib.loads((w / f'coord-{case}.toml').read_text())
     want = {'registry': {'beads_dir': '~/coord-beads'}}
     if case in ('supported', 'newer'):
+        # The checker's store round trip needs more than coord's 3000 ms default, within its 4500 ms cap.
+        budget = d.get('hook', {}).pop('budget_ms', None)
+        assert isinstance(budget, int) and 3000 < budget <= 4500, (case, budget)
         want['hook'] = {'merge_check': [str(w / 'home/.agents/skills/jamie-merge-gate/check-verdict')]}
     assert d == want, (case, d)
 PY
@@ -797,8 +800,10 @@ if [[ -n "${COORD_BIN:-}" ]]; then
     mkdir -p "$WORK/bin" "$WORK/state/codex-sessions" "$beads/.beads" "$WORK/e2e-payloads" \
         "$DEST/.config/coord" "$gate_dest"
     ln -sf "$COORD_BIN" "$shim"
-    install -m 755 "$gate_source/executable_check-verdict" "$gate_dest/check-verdict"
-    cp "$gate_source/rules.md" "$gate_dest/"
+    for tool in check-verdict record-verdict init-verdict-store; do
+        install -m 755 "$gate_source/executable_$tool" "$gate_dest/$tool"
+    done
+    cp "$gate_source/rules.md" "$gate_source/verdict_store.py" "$gate_dest/"
     render_config e2e
     mv "$WORK/coord-e2e.toml" "$DEST/.config/coord/config.toml"
     # The registry guardrails use a fixture JSON store through a deterministic bd stub.
@@ -842,7 +847,7 @@ with open(sys.argv[1], 'w') as f:
 PY
     cat >"$WORK/bin/bd" <<'PY'
 #!/usr/bin/env python3
-import json, pathlib, sys
+import json, os, pathlib, sys
 
 args = sys.argv[1:]
 beads_dir = None
@@ -865,6 +870,10 @@ if not rest:
     sys.exit(2)
 
 sub = rest[0]
+if sub == "sql":
+    # The merge-gate verdict table, behind the same bd.
+    fake = pathlib.Path(sys.argv[0]).resolve().parent / "fake-bd-verdicts"
+    os.execv(str(fake), [str(fake)] + sys.argv[1:])
 if sub == "version":
     print(json.dumps({"version": "1.3.4"}))
     sys.exit(0)
@@ -909,6 +918,7 @@ print(json.dumps({"error": f"unsupported stub bd subcommand: {sub}"}))
 sys.exit(1)
 PY
     chmod +x "$WORK/bin/bd"
+    ln -s "$HERE/tests/fixtures/fake-bd-verdicts" "$WORK/bin/fake-bd-verdicts"
     # Codex session records (matching `coord register` state/codex-sessions/<session_id>).
     printf '"mcp:e2e-main"' >"$WORK/state/codex-sessions/e2e-codex-main"
     printf '"mcp:e2e-sub"' >"$WORK/state/codex-sessions/e2e-codex-sub"
@@ -1194,16 +1204,19 @@ merged = dict(merge, hook_event_name="PostToolUse", tool_response=json.dumps({
 }))
 (payloads / "claude-post-merge.json").write_text(json.dumps(merged))
 PY
-    merge_env=(T3CODE_THREAD_ID=mcp:e2e-main XDG_STATE_HOME="$WORK/xdg-state")
-    gate_log="$WORK/xdg-state/jamie-merge-gate/example-repo.md"
-    mkdir -p "$(dirname "$gate_log")"
-    : >"$gate_log"
+    merge_env=(T3CODE_THREAD_ID=mcp:e2e-main)
+    gate() { # gate <tool> [args...]: a merge-gate tool as an agent on this host runs it
+        local tool="$1"
+        shift
+        env -i HOME="$DEST" PATH="$WORK/bin:/usr/bin:/bin" "$gate_dest/$tool" "$@"
+    }
+    gate init-verdict-store >/dev/null || fail "init-verdict-store failed against coord's rendered config"
     out="$(run claude PreToolUse "$EP/claude-pre-merge.json" "${merge_env[@]}")"
     assert_deny claude "$out" "No verdict section for example/repo#42 at $merge_head" \
         || fail "merge without a verdict did not return the checker's diagnostic: $out"
     echo "PASS: rendered merge hook denies a missing verdict and relays the checker diagnostic"
 
-    cat >"$gate_log" <<EOF
+    gate record-verdict --repo example/repo >/dev/null <<EOF || fail "record-verdict failed against coord's rendered config"
 ## example/repo#42
 - Head: $merge_head
 - Tier: low

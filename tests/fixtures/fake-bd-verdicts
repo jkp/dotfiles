@@ -1,0 +1,114 @@
+#!/usr/bin/python3
+"""A `bd ... --json sql <query>` stand-in for the merge-gate verdict table.
+
+State lives in <beads dir>/fake-verdicts.json, so a call against any other
+`-C` directory finds no table. FAKE_BD_MODE makes every call fail the way
+a broken bd or an unreachable Dolt server would.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+ARG_MAX = 128 * 1024  # Linux MAX_ARG_STRLEN, terminating NUL included
+TEXT = r"CONVERT\(X'([0-9a-fA-F]*)' USING utf8mb4\)"
+
+
+def reply(value, status=0):
+    print(json.dumps(value, indent=2))
+    sys.exit(status)
+
+
+def error(message):
+    reply({"error": message}, 1)
+
+
+args = sys.argv[1:]
+if any(len(arg.encode()) + 1 > ARG_MAX for arg in args):
+    print("bd: Argument list too long", file=sys.stderr)
+    sys.exit(126)
+mode = os.environ.get("FAKE_BD_MODE", "")
+if mode == "down":
+    print("Error: Dolt server unreachable at fake-host:3307", file=sys.stderr)
+    sys.exit(1)
+if mode == "error":
+    error("query error: fake backend refused the query")
+if mode == "garbage":
+    print("this is not JSON")
+    sys.exit(0)
+if mode == "shape":
+    reply({"unexpected": "shape"})
+
+directory, query = None, None
+while args:
+    arg = args.pop(0)
+    if arg == "-C":
+        directory = args.pop(0)
+    elif arg == "--actor":
+        args.pop(0)
+    elif arg == "sql":
+        query = args.pop(0)
+if os.environ.get("BD_NON_INTERACTIVE") != "1" or "--json" not in sys.argv:
+    error("expected a non-interactive --json call")
+# Like coord, the caller keeps only credentials among bd's own settings.
+kept = {"BD_NON_INTERACTIVE", "BEADS_DOLT_PASSWORD", "BEADS_CREDENTIALS_FILE", "BEADS_DOLT_CREDENTIAL_COMMAND"}
+leaked = [key for key in os.environ if key.startswith(("BD_", "BEADS_")) and key not in kept]
+if leaked:
+    error(f"caller settings reached bd: {leaked}")
+if directory is None or query is None or args:
+    error(f"unsupported call: {sys.argv[1:]}")
+if not Path(directory).is_dir():
+    print(f"Error: no beads workspace at {directory}", file=sys.stderr)
+    sys.exit(1)
+
+state_path = Path(directory) / "fake-verdicts.json"
+state = json.loads(state_path.read_text()) if state_path.exists() else None
+
+
+def save():
+    state_path.write_text(json.dumps(state))
+
+
+def text(literal):
+    return bytes.fromhex(literal).decode("utf-8")
+
+
+query = " ".join(query.split())
+if query.startswith("CREATE TABLE IF NOT EXISTS merge_gate_verdicts "):
+    if state is None:
+        state = {"rows": [], "triggers": []}
+        save()
+    reply({"rows_affected": 0, "schema_version": 1})
+if state is None:
+    error("query error: table not found: merge_gate_verdicts")
+
+if match := re.fullmatch(r"CREATE TRIGGER (\w+) BEFORE (UPDATE|DELETE) ON merge_gate_verdicts FOR EACH ROW SIGNAL SQLSTATE '45000'.*", query):
+    if match[1] in state["triggers"]:
+        error(f"exec error: trigger already exists: {match[1]}")
+    state["triggers"].append(match[1])
+    save()
+    reply({"rows_affected": 0, "schema_version": 1})
+if "information_schema.TRIGGERS" in query or query.startswith("SHOW TRIGGERS"):
+    reply([{"TRIGGER_NAME": name, "Trigger": name} for name in state["triggers"]])
+
+if match := re.fullmatch(
+    rf"INSERT INTO merge_gate_verdicts \(repo, entry, chunk, last, recorded_host, body\) "
+    rf"VALUES \({TEXT}, {TEXT}, (\d+), (TRUE|FALSE), {TEXT}, {TEXT}\)",
+    query,
+):
+    repo, entry, chunk, last, host, body = match.groups()
+    if any(row["entry"] == text(entry) and row["chunk"] == int(chunk) for row in state["rows"]):
+        error("exec error: duplicate unique key")
+    state["rows"].append({
+        "id": len(state["rows"]) + 1, "repo": text(repo), "entry": text(entry), "chunk": int(chunk),
+        "last": int(last == "TRUE"), "recorded_host": text(host), "body": text(body),
+    })
+    save()
+    reply({"rows_affected": 1, "schema_version": 1})
+
+if match := re.fullmatch(rf"SELECT id, entry, chunk, last, body FROM merge_gate_verdicts WHERE repo = {TEXT} ORDER BY id", query):
+    rows = [row for row in state["rows"] if row["repo"] == text(match[1])]
+    reply([{key: row[key] for key in ("id", "entry", "chunk", "last", "body")} for row in rows])
+
+error(f"fake bd does not understand: {query[:200]}")
