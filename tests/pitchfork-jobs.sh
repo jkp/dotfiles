@@ -78,6 +78,8 @@ if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ]; then
   awk '/^\[daemons\.tart-runners\]/{f=1;next} /^\[/{f=0} f' "$WORK/shipped.toml" > "$WORK/runners"
   grep -qx 'boot_start = true' "$WORK/runners" && grep -qx 'retry = true' "$WORK/runners" && ! grep -q '^cron' "$WORK/runners" ||
     fail "tart-runners is not a boot-started, always-retried daemon: $(cat "$WORK/runners")"
+  grep -Eq '^stop_signal = .*timeout = "[0-9]{2,}s"' "$WORK/runners" ||
+    fail "tart-runners has no per-daemon stop grace period"
 else
   ! grep -q '"global/tart-runners"' <<<"$daemons" || fail "tart-runners daemon reached another Mac: $daemons"
 fi

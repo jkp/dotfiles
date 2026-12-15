@@ -11,12 +11,18 @@ export TART_RUNNERS_IMAGE='fixture-base' TART_RUNNERS_ITERATIONS=1
 export TART_RUNNERS_POLL_INTERVAL=15 TART_RUNNERS_BOOT_TIMEOUT=25
 export TART_RUNNERS_IDLE_TIMEOUT=10 TART_RUNNERS_HARD_TIMEOUT=12 TART_RUNNERS_MAX_VMS=2
 export TART_RUNNERS_CPUS=3 TART_RUNNERS_MEMORY_MB=6144
-export PATH="$WORK/bin:$PATH"
 
 mkdir "$WORK/bin"
 jq_bin=$(type -aP jq | awk '$0 !~ /\/mise\/shims\// && !found {print; found=1}')
 [[ -n "$jq_bin" ]] || { echo 'FAIL: jq is required'; exit 1; }
 ln -s "$jq_bin" "$WORK/bin/jq"
+ln -s "$(command -v gtimeout || command -v timeout)" "$WORK/bin/gtimeout"
+export PATH="$WORK/bin:/usr/bin:/bin"
+printf '#!/bin/sh\nexit 99\n' > "$WORK/bin/softnet"
+chmod +x "$WORK/bin/softnet"
+mv "$WORK/bin/softnet" "$WORK/softnet-fixture"
+TART_RUNNERS_VANILLA_IMAGE="fixture.invalid/sequoia@sha256:$(printf '%064d' 1)"
+export TART_RUNNERS_VANILLA_IMAGE
 cat > "$WORK/bin/tool" <<'STUB'
 #!/bin/bash
 set -euo pipefail
@@ -29,21 +35,37 @@ shutdown_guest() {
 }
 
 case "$tool" in
+  date) [[ "$*" == '+%s' ]]; cat "$STATE/time" ;;
+  stat)
+    [[ "$*" == *softnet* ]] || exit 99
+    case "$MODE" in
+      softnet-nosuid) printf '0 755\n' ;;
+      softnet-user) printf '501 4755\n' ;;
+      *) printf '0 4755\n' ;;
+    esac ;;
   security)
-    [[ "$MODE" != missing-key ]] || exit 44
+    case "$MODE" in
+      missing-key) exit 44 ;;
+      locked-key) printf '%s\n' "$TEST_PAT"; exit 36 ;;
+      stuck-key) exec /bin/sleep 20 ;;
+    esac
     printf '%s\n' "$TEST_PAT"
     ;;
   sleep)
-    if [[ "$1" == 15 ]]; then exec /bin/sleep 0.02; fi
+    if [[ "$MODE" == signal-capacity ]]; then touch "$STATE/capacity-wait"; exec /bin/sleep 8; fi
+    if (( $1 >= 15 )); then
+      echo "$(( $(cat "$STATE/time") + $1 ))" > "$STATE/time"
+      exec /bin/sleep 0.02
+    fi
     exec /bin/sleep "$@"
     ;;
   tart)
     case "$1" in
       list)
         case "$*" in
-          *'--source oci'*) [[ "$MODE" == uncached ]] || printf '%s\n' "$VANILLA" ;;
+          *'--source oci'*) [[ "$MODE" == uncached ]] || printf '%s\n' "$TART_RUNNERS_VANILLA_IMAGE" ;;
           *'--format json'*)
-            if [[ "$MODE" == capacity && ! -f "$STATE/capacity" ]]; then
+            if [[ "$MODE" == signal-capacity || ( "$MODE" == capacity && ! -f "$STATE/capacity" ) ]]; then
               touch "$STATE/capacity"
               printf '[{"State":"running"},{"State":"running"}]\n'
             else
@@ -51,7 +73,14 @@ case "$tool" in
             fi ;;
           *) ls "$STATE/vms" ;;
         esac ;;
-      clone) test -e "$STATE/vms/$2" || [[ "$2" == "$VANILLA" ]]; mkdir "$STATE/vms/$3" ;;
+      clone)
+        if find "$TMPDIR" -type f -exec grep -lF -- "$TEST_JIT" {} + | grep . >/dev/null; then
+          touch "$STATE/jit-on-disk"
+        fi
+        test -e "$STATE/vms/$2" || [[ "$2" == "$TART_RUNNERS_VANILLA_IMAGE" ]] || exit 1
+        mkdir "$STATE/vms/$3"
+        if [[ "$MODE" == signal-clone ]]; then touch "$STATE/clone-created"; exec /bin/sleep 8; fi
+        ;;
       set) test -d "$STATE/vms/$2"; [[ "$*" == *'--cpu 3'* && "$*" == *'--memory 6144'* ]] ;;
       run)
         name=${!#}
@@ -81,7 +110,11 @@ case "$tool" in
         ;;
       exec)
         case "$2" in
-          -i) cat > "$STATE/exec.stdin" ;;
+          -i)
+            if find "$TMPDIR" -type f -exec grep -lF -- "$TEST_JIT" {} + | grep . >/dev/null; then
+              touch "$STATE/jit-on-disk"
+            fi
+            cat > "$STATE/exec.stdin" ;;
           *)
             if [[ "$2" == *-build-* ]]; then
               [[ "$(wc -l < "$STATE/boots")" -eq 2 ]] || exit 1
@@ -102,7 +135,10 @@ case "$tool" in
               esac
               exit
             fi
-            if [[ "${3:-}" == true ]]; then exit 0; fi
+            if [[ "${3:-}" == true ]]; then
+              if [[ "$MODE" == signal-boot ]]; then touch "$STATE/agent-probe"; exec /bin/sleep 8; fi
+              exit 0
+            fi
             touch "$STATE/runner-started"
             case "$MODE" in
               failed) exit 7 ;;
@@ -127,6 +163,8 @@ case "$tool" in
     done
     case "$path" in
       https://raw.githubusercontent.com/Homebrew/install/*)
+        installer_ref=${path%/install.sh}
+        [[ "${installer_ref##*/}" =~ ^[[:xdigit:]]{40}$ ]] || touch "$STATE/unpinned-installer"
         printf '%s\n' 'test "${NONINTERACTIVE:-}" = 1 && test "$MODE" != brew-fail'
         exit ;;
       https://github.com/actions/runner/releases/download/*)
@@ -138,34 +176,65 @@ case "$tool" in
     input=$(cat)
     [[ "$input" == *"Authorization: Bearer $TEST_PAT"* ]] || exit 92
     printf '%s %s\n' "$method" "$path" >> "$STATE/api"
-    code=200 body='{}'
+    now=$(cat "$STATE/time")
+    if [[ -f "$STATE/rate-until" && "$now" -lt "$(cat "$STATE/rate-until")" ]]; then
+      touch "$STATE/rate-breach"
+    fi
+    code=200 body='{}' extra=''
+    repo=${path#https://api.github.com/repos/}
+    repo=${repo%%/actions/*}
     case "$method:$path" in
       GET:*/actions/runs\?*)
         body='{"workflow_runs":[]}'
-        if [[ "$path" == */wants-runner/*status=queued* ]]; then
+        if [[ "$MODE" == rate-* && ! -f "$STATE/rate-until" ]]; then
+          echo "$((now + 95))" > "$STATE/rate-until"
+          if [[ "$MODE" == rate-retry ]]; then
+            code=429 extra=$'Retry-After: 95\r\n'
+          else
+            code=403 extra=$(printf 'X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: %s\r' "$((now + 95))")$'\n'
+          fi
+        elif [[ "$path" == *status=queued* && ( "$repo" == */wants-runner || "$MODE" == rotate ) ]]; then
+          id=123 head_repo=$repo
+          case "$MODE" in
+            fork) head_repo="someone/fork" ;;
+            no-demand|sweep|rate-*) id=456 ;;
+            unsupported-label) id=457 ;;
+          esac
           if [[ "$MODE" == capacity && "$input" == *'If-None-Match: "fixture"'* ]]; then
             code=304
             touch "$STATE/revalidated"
-          elif [[ "$MODE" != no-demand ]]; then
-            body='{"workflow_runs":[{"id":123}]}'
           else
-            body='{"workflow_runs":[{"id":456}]}'
+            body=$(printf '{"workflow_runs":[{"id":%s,"head_repository":{"full_name":"%s"}}]}' "$id" "$head_repo")
           fi
         fi ;;
-      GET:*/runs/123/jobs*) body='{"jobs":[{"status":"queued","labels":["ARM64","jkp-personal"]}]}' ;;
+      GET:*/runs/123/jobs*) body='{"jobs":[{"status":"queued","labels":["aRm64","JkP-PeRsOnAl"]}]}' ;;
       GET:*/runs/456/jobs*) body='{"jobs":[{"status":"queued","labels":["other"]},{"status":"in_progress","labels":["jkp-personal"]}]}' ;;
-      POST:*/wants-runner/actions/runners/generate-jitconfig)
+      GET:*/runs/457/jobs*) body='{"jobs":[{"status":"queued","labels":["jkp-personal","gpu"]}]}' ;;
+      GET:*/actions/runners\?*)
+        body='{"total_count":0,"runners":[]}'
+        if [[ "$MODE" == sweep ]]; then
+          body='{"total_count":3,"runners":[
+            {"id":41,"name":"tart-runners-recovered-1","status":"offline","busy":false},
+            {"id":42,"name":"tart-runners-online-2","status":"online","busy":false},
+            {"id":43,"name":"lark-e2e","status":"offline","busy":false}]}'
+        fi ;;
+      POST:*/actions/runners/generate-jitconfig)
         printf '%s\n' "$payload" > "$STATE/jit-request"
+        if [[ -n "$output" && "$output" != - ]]; then touch "$STATE/jit-on-disk"; fi
         code=201
         body="{\"runner\":{\"id\":789},\"encoded_jit_config\":\"$TEST_JIT\"}" ;;
-      GET:*/wants-runner/actions/runners/789)
+      GET:*/actions/runners/789)
         if [[ "$MODE" == idle ]]; then body='{"busy":false}'; else body='{"busy":true}'; fi ;;
-      DELETE:*/wants-runner/actions/runners/789) code=404 ;;
+      DELETE:*/actions/runners/41) code=204 ;;
+      DELETE:*/actions/runners/789)
+        if [[ "$MODE" == delete-fail ]]; then code=422; else code=404; fi ;;
       *) exit 93 ;;
     esac
-    printf 'HTTP/2 %s\r\netag: "fixture"\r\n\r\n' "$code" > "$headers"
-    if [[ "$code" != 304 ]]; then printf '%s\n' "$body" > "$output"; fi
-    printf '%s' "$code"
+    printf 'HTTP/2 %s\r\netag: "fixture"\r\n%s\r\n' "$code" "$extra" > "$headers"
+    if [[ "$code" != 304 ]]; then
+      if [[ -n "$output" && "$output" != - ]]; then printf '%s\n' "$body" > "$output"; else printf '%s\n' "$body"; fi
+    fi
+    if [[ -n "$output" && "$output" != - ]]; then printf '%s' "$code"; else printf '\n%s' "$code"; fi
     ;;
   shasum)
     [[ "$1" == '-a' && "$2" == '256' && "$3" == '-c' ]] || exit 94
@@ -231,26 +300,32 @@ case "$tool" in
 esac
 STUB
 chmod +x "$WORK/bin/tool"
-for cmd in security sleep tart curl shasum ssh sudo softwareupdate xcode-select brew install tar launchctl; do
+for cmd in date stat security sleep tart curl shasum ssh sudo softwareupdate xcode-select brew install tar launchctl; do
   ln -s tool "$WORK/bin/$cmd"
 done
 
-export VANILLA='ghcr.io/cirruslabs/macos-sequoia-vanilla@sha256:57a83b1b52f928f5b11b0963927178fd6c4cac52c315279f227c27cc5ab81587'
-export MODE STATE HOME
+export MODE STATE HOME TMPDIR
 fail() { printf 'FAIL (%s): %s\n' "$MODE" "$*" >&2; cat "$STATE/out" "$STATE/calls" >&2; exit 1; }
 scenario() {
   MODE=$1 STATE="$WORK/$1"
   HOME="$STATE/home"
-  mkdir -p "$STATE/vms" "$STATE/guest" "$HOME"
+  TMPDIR="$STATE/tmp"
+  mkdir -p "$STATE/vms" "$STATE/guest" "$HOME" "$TMPDIR"
+  printf '1000000\n' > "$STATE/time"
+  rm -f "$WORK/bin/softnet"
+  [[ "$MODE" == softnet-missing ]] || ln -s "$WORK/softnet-fixture" "$WORK/bin/softnet"
   : > "$STATE/calls"
+  : > "$STATE/api"
 }
 run() { bash "$BIN" "$@" > "$STATE/out" 2>&1; }
 called() { grep -Eq "$1" "$STATE/calls"; }
 no_clone() { ! called '^tart clone ' || fail "cloned without capacity or demand"; }
 check_cleanup() {
-  called '^tart stop .*tart-wants-runner-' || fail "VM was not stopped"
-  called '^tart delete tart-wants-runner-' || fail "VM was not deleted"
   local vm
+  vm=$(awk '/^tart clone / {print $NF; exit}' "$STATE/calls")
+  [[ -n "$vm" ]] || fail "no job VM was cloned"
+  grep -Eq "^tart stop .*($vm)$" "$STATE/calls" || fail "VM was not stopped"
+  grep -Fxq "tart delete $vm" "$STATE/calls" || fail "VM was not deleted"
   for vm in "$STATE/vms"/*; do
     [[ "${vm##*/}" == "$TART_RUNNERS_IMAGE" ]] || fail "test VM survived"
   done
@@ -281,8 +356,85 @@ grep -q 'no keychain item .*; idling' "$STATE/out" || fail "missing keychain ite
 
 scenario missing-image
 run supervise || fail "missing image caused a crash"
-! called '^curl ' || fail "contacted GitHub without an image"
+! grep -Eq '^GET .*/actions/runs\?|^POST ' "$STATE/api" || fail "polled demand without an image"
+no_clone
 grep -q 'run tart-runners build-image' "$STATE/out" || fail "missing image was not reported"
+
+for denied in softnet-missing softnet-nosuid softnet-user locked-key stuck-key; do
+  scenario "$denied"
+  base
+  run supervise || fail "preflight failure crashed the daemon"
+  ! called '^(tart|curl) ' || fail "failed preflight contacted Tart or GitHub"
+  ! grep -Fq "$TEST_PAT" "$STATE/out" || fail "keychain stdout was disclosed"
+  case "$denied" in
+    softnet-*) grep -qi 'softnet.*idling' "$STATE/out" || fail "missing Softnet setup guidance" ;;
+    *) grep -qi 'keychain.*failed.*idling' "$STATE/out" || fail "did not report the keychain failure" ;;
+  esac
+done
+
+for rejected in fork unsupported-label; do
+  scenario "$rejected"
+  base
+  run supervise || fail "demand poll failed"
+  no_clone
+  ! grep -q '^POST ' "$STATE/api" || fail "registered a runner for an ineligible job"
+done
+
+scenario sweep
+base
+mkdir "$STATE/vms/tart-runners-recovered-1" "$STATE/vms/lark-e2e"
+run supervise || fail "startup sweep failed"
+[[ ! -e "$STATE/vms/tart-runners-recovered-1" && -d "$STATE/vms/lark-e2e" ]] || fail "startup VM selection was incorrect"
+read -r -a sweep_repos <<<"$TART_RUNNERS_REPOS"
+for repo in "${sweep_repos[@]}"; do
+  grep -Fq "DELETE https://api.github.com/repos/$repo/actions/runners/41" "$STATE/api" ||
+    fail "offline registration survived in $repo"
+done
+! grep -Eq '^DELETE .*/(42|43)$' "$STATE/api" || fail "startup sweep deleted a live or unrelated registration"
+no_clone
+
+for mode in rate-retry rate-reset; do
+  scenario "$mode"
+  base
+  TART_RUNNERS_ITERATIONS=2 run supervise || fail "rate limit stalled the supervisor"
+  [[ ! -f "$STATE/rate-breach" ]] || fail "made requests during rate-limit backoff"
+  [[ "$(cat "$STATE/time")" -ge "$(cat "$STATE/rate-until")" ]] || fail "did not wait until the rate limit cleared"
+  [[ "$(grep -c '/actions/runs?status=queued' "$STATE/api")" -gt 1 ]] || fail "did not resume demand checks"
+  no_clone
+done
+
+scenario rotate
+base
+TART_RUNNERS_ITERATIONS=3 run supervise || fail "round-robin failed"
+read -r -a expected_repos <<<"$TART_RUNNERS_REPOS"
+expected=$(printf '%s\n' "${expected_repos[@]}" | sed 's|^|https://api.github.com/repos/|; s|$|/actions/runners/generate-jitconfig|')
+first=$(head -1 <<<"$expected")
+[[ "$(awk '/^POST / {print $2}' "$STATE/api")" == "$expected"$'\n'"$first" ]] || fail "did not rotate between busy repositories"
+
+scenario delete-fail
+base
+TART_RUNNERS_ITERATIONS=2 run supervise || fail "failed deletion stopped the supervisor"
+[[ "$(grep -c '^POST ' "$STATE/api")" -eq 2 && "$(grep -c '^DELETE ' "$STATE/api")" -eq 2 ]] ||
+  fail "failed deletion was retried indefinitely or blocked another job"
+[[ "$(grep -c '^security ' "$STATE/calls")" -eq 2 ]] || fail "did not re-read the PAT on the next poll"
+grep -qi 'could not delete.*runner' "$STATE/out" || fail "deletion failure was silent"
+check_cleanup
+
+scenario signal-capacity
+base
+TART_RUNNERS_ITERATIONS=2 terminate_at capacity-wait supervise
+no_clone
+! grep -q '^POST ' "$STATE/api" || fail "registered a runner while waiting for capacity"
+
+scenario signal-clone
+base
+terminate_at clone-created supervise
+check_cleanup
+
+scenario signal-boot
+base
+terminate_at agent-probe supervise
+check_cleanup
 
 scenario no-demand
 base
@@ -309,6 +461,9 @@ for result in success failed idle hard signal; do
     *) run supervise || fail "supervisor failed" ;;
   esac
   check_cleanup
+  called '^tart run .*--net-softnet( |$)' || fail "job VM did not use Softnet"
+  ! called '^tart run .*--net-softnet-(allow|expose)' || fail "job VM bypassed Softnet isolation"
+  [[ ! -f "$STATE/jit-on-disk" ]] || fail "JIT config was written to a host file"
   jq -e '.runner_group_id == 1 and .work_folder == "_work" and
     (.labels | sort) == (["self-hosted","macOS","ARM64","jkp-personal"] | sort)' "$STATE/jit-request" >/dev/null ||
     fail "JIT registration did not request the runner group and job labels"
@@ -331,6 +486,8 @@ no_clone
 
 scenario built
 run build-image || fail "image build failed"
+! called '^tart run .*--net-softnet' || fail "image builder did not keep SSH-compatible networking"
+[[ ! -f "$STATE/unpinned-installer" ]] || fail "Homebrew installer was not fetched from an immutable commit"
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" ]] || fail "build was not renamed into place"
 called '^tart exec .*sudo -n launchctl disable system/com.openssh.sshd$' ||
   fail "sshd was not disabled through the restarted guest agent"
