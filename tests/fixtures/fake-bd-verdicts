@@ -105,6 +105,9 @@ def insert(repo, entry, chunk, last, seq, legacy, host, body):
         "seq": seq, "legacy": legacy, "recorded_host": host, "body": body,
     })
     save()
+    # FAKE_BD_SWAP_FILE/FAKE_BD_SWAP_TO: after a write, point the tracker file elsewhere, as a mid-write edit would.
+    if os.environ.get("FAKE_BD_SWAP_FILE"):
+        Path(os.environ["FAKE_BD_SWAP_FILE"]).write_text(os.environ["FAKE_BD_SWAP_TO"])
     reply({"rows_affected": 1, "schema_version": 1})
 
 

@@ -8,11 +8,13 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# The tools find the store through coord's config, as coord's rendered config names it.
-export HOME="$WORK/home" COORD_CONFIG="$WORK/coord.toml"
+export HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/xdg"
 beads="$HOME/coord-beads"
 mkdir -p "$beads" "$WORK/bin" "$WORK/fakebin"
-printf '# rendered shape\n[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\n# a comment\nbudget_ms = 4500\nmerge_check = ["unused"]\n' >"$COORD_CONFIG"
+# The tools find the tracker in a one-line file rendered from the same data as coord's config.
+dir_file="$XDG_CONFIG_HOME/jamie-merge-gate/beads-dir"
+mkdir -p "$(dirname "$dir_file")"
+printf '~/coord-beads\n' >"$dir_file"
 ln -s "$HERE/tests/fixtures/fake-bd-verdicts" "$WORK/fakebin/bd"
 export PATH="$WORK/fakebin:$PATH"
 for tool in check-verdict record-verdict init-verdict-store; do
@@ -497,47 +499,42 @@ closed "bd cannot reach the server" 'unreachable' FAKE_BD_MODE=down
 closed "bd reports an error" 'refused the query' FAKE_BD_MODE=error
 closed "bd prints non-JSON" 'json' FAKE_BD_MODE=garbage
 closed "bd returns an unexpected shape" 'unexpected|shape' FAKE_BD_MODE=shape
-closed "coord's config is missing" "$WORK/missing.toml" COORD_CONFIG="$WORK/missing.toml"
-printf '[registry]\n# beads_dir = "~/coord-beads"\n[hook]\nbeads_dir = "~/coord-beads"\n' >"$WORK/no-dir.toml"
-closed "coord's config has no registry beads_dir" 'beads_dir' COORD_CONFIG="$WORK/no-dir.toml"
-printf '[registry]\nbeads_dir = "~/elsewhere"\n' >"$WORK/elsewhere.toml"
+# The tracker file: one plain absolute or ~/ path, else fail closed.
+tracker_file() { # tracker_file <name> <content>: an XDG config dir whose tracker file holds exactly <content>
+    mkdir -p "$WORK/xdg-$1/jamie-merge-gate"
+    printf '%s' "$2" >"$WORK/xdg-$1/jamie-merge-gate/beads-dir"
+}
+mkdir -p "$WORK/xdg-missing"
+closed "the tracker file is missing" "$WORK/xdg-missing" XDG_CONFIG_HOME="$WORK/xdg-missing"
 mkdir -p "$HOME/elsewhere"
-closed "the config names another workspace" 'not found' COORD_CONFIG="$WORK/elsewhere.toml"
-printf '[hook]\nnote = """\n[registry]\nbeads_dir = "~/elsewhere"\n"""\n\n[registry]\nbeads_dir = "~/coord-beads"\n' >"$WORK/multiline.toml"
-closed "coord's config has a multiline string" "$WORK/multiline.toml" COORD_CONFIG="$WORK/multiline.toml"
-printf '[registry]\nbeads_dir = "~/coord-beads\\U0001F600"\n' >"$WORK/escape.toml"
-closed "beads_dir has an escape" "$WORK/escape.toml" COORD_CONFIG="$WORK/escape.toml"
-printf '[registry]\nbeads_dir = "~/coord-beads"\nbeads_dir = "~/elsewhere"\n' >"$WORK/twice.toml"
-closed "beads_dir appears twice" "$WORK/twice.toml" COORD_CONFIG="$WORK/twice.toml"
-printf '[registry]\nbeads_dir = "coord-beads"\n' >"$WORK/relative.toml"
-closed "beads_dir is relative" "$WORK/relative.toml" COORD_CONFIG="$WORK/relative.toml"
-printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\nbudget_ms = 4500\nbudget_ms = 100\n' >"$WORK/dupkey.toml"
-closed "a table repeats a key" "$WORK/dupkey.toml" COORD_CONFIG="$WORK/dupkey.toml"
-printf '[registry]\nbeads_dir = "%s"\n' "$beads" >"$WORK/absolute.toml"
-COORD_CONFIG="$WORK/absolute.toml" KEEP_STORE=1 run "an absolute beads_dir selects the same store" 0
-printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[registry]\n' >"$WORK/table-twice.toml"
-closed "a table header repeats" "$WORK/table-twice.toml" COORD_CONFIG="$WORK/table-twice.toml"
-printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\nbudget_ms = 4500\n"budget_ms" = 100\n' >"$WORK/quoted-key.toml"
-closed "a key is repeated in quoted form" "$WORK/quoted-key.toml" COORD_CONFIG="$WORK/quoted-key.toml"
-printf '[registry]\nbeads_dir = "~/coord-beads"\nnot a toml line\n' >"$WORK/garbage.toml"
-closed "a line is not a header or key" "$WORK/garbage.toml" COORD_CONFIG="$WORK/garbage.toml"
-printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\nhook.budget_ms = 4500\n' >"$WORK/dotted.toml"
-closed "a key is dotted" "$WORK/dotted.toml" COORD_CONFIG="$WORK/dotted.toml"
-printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\nmerge_check = [\n  "unused",\n]\n' >"$WORK/multiline-array.toml"
-closed "a value spans lines" "$WORK/multiline-array.toml" COORD_CONFIG="$WORK/multiline-array.toml"
-for bad in '~//coord-beads' '/abs//coord-beads' '~/a/./coord-beads' '~/a/../coord-beads' '~/coord-beads/..'; do
-    printf '[registry]\nbeads_dir = "%s"\n' "$bad" >"$WORK/segments.toml"
-    closed "beads_dir is $bad" "$WORK/segments.toml" COORD_CONFIG="$WORK/segments.toml"
+tracker_file elsewhere $'~/elsewhere\n'
+closed "the tracker file names another workspace" 'not found' XDG_CONFIG_HOME="$WORK/xdg-elsewhere"
+n=0
+for bad in '' $'\n' $'~/coord-beads\n~/elsewhere\n' $'~/coord-beads\n\n' $'~/coord-beads\r\n' 'coord-beads' \
+    '~//coord-beads' "/abs//coord-beads" '~/a/./coord-beads' '~/a/../coord-beads' '~/coord-beads/..' \
+    $'~/coord\tbeads' '~'; do
+    n=$((n + 1))
+    tracker_file "bad$n" "$bad"
+    closed "the tracker file holds $(printf '%q' "$bad")" "$WORK/xdg-bad$n" XDG_CONFIG_HOME="$WORK/xdg-bad$n"
 done
-for bad in 'budget_ms = "unterminated' 'merge_check = [' 'merge_check = ["a", "b"' 'budget_ms = 4500 extra' \
-    'budget_ms = 45x' 'merge_check = ["a" "b"]' 'flag = yes'; do
-    printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\n%s\n' "$bad" >"$WORK/value.toml"
-    closed "a value is not one complete TOML value: $bad" "$WORK/value.toml" COORD_CONFIG="$WORK/value.toml"
-done
-printf '[registry]\nbeads_dir = "~/coord-beads/" # trailing slash\n\n[hook]\nbudget_ms = 4500\nenabled = true\nmerge_check = [ "a", "b", ]\n' >"$WORK/values-ok.toml"
-COORD_CONFIG="$WORK/values-ok.toml" KEEP_STORE=1 run "strings, integers, booleans and one-line arrays are accepted" 0
-printf "[registry]\nbeads_dir = '~/coord-beads'\n" >"$WORK/literal.toml"
-closed "beads_dir is not the rendered basic string" "$WORK/literal.toml" COORD_CONFIG="$WORK/literal.toml"
+tracker_file absolute "$beads"
+XDG_CONFIG_HOME="$WORK/xdg-absolute" KEEP_STORE=1 run "an absolute path without a final newline selects the same store" 0
+tracker_file trailing $'~/coord-beads/\n'
+XDG_CONFIG_HOME="$WORK/xdg-trailing" KEEP_STORE=1 run "a trailing slash selects the same store" 0
+XDG_CONFIG_HOME= HOME="$WORK/home" KEEP_STORE=1 run "an empty XDG_CONFIG_HOME means ~/.config" 2
+grep -q "$WORK/home/.config" "$WORK/out" || fail "an empty XDG_CONFIG_HOME must look under ~/.config: $(cat "$WORK/out")"
+
+# One invocation writes to one store, even if the tracker file changes mid-write.
+mkdir -p "$HOME/swapped"
+printf '{"rows": [], "triggers": []}' >"$HOME/swapped/fake-verdicts.json"
+reset_store
+FAKE_BD_SWAP_FILE="$dir_file" FAKE_BD_SWAP_TO=$'~/swapped\n' record <"$WORK/large" \
+    || fail "recording while the tracker file changes failed: $(cat "$WORK/record-out")"
+printf '~/coord-beads\n' >"$dir_file"
+[[ "$(record_count)" == 1 ]] || fail "the record did not land whole in the store resolved at the start"
+grep -q '"rows": \[\]' "$HOME/swapped/fake-verdicts.json" || fail "chunks leaked into the store named mid-write"
+echo "PASS: a write stays in the store resolved when it started"
+
 # bd's own settings from the caller never redirect the store; credentials still pass.
 KEEP_STORE=1 BD_JSON_ENVELOPE=1 BEADS_DIR="$WORK/elsewhere" run "the caller's BD_/BEADS_ settings are ignored" 0
 

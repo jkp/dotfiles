@@ -646,13 +646,13 @@ managed() { cz --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}
 for machine in "darwin tkol" "linux orchestra"; do
     # shellcheck disable=SC2086 # two words: os hostname
     m="$(managed $machine)"
-    for f in .config/coord/config.toml .config/mise/conf.d/coord.toml "$agy_rel" .agents/skills/jamie-merge-gate/check-verdict .agents/skills/jamie-merge-gate/record-verdict .agents/skills/jamie-merge-gate/verdict_store.py; do
+    for f in .config/coord/config.toml .config/mise/conf.d/coord.toml "$agy_rel" .agents/skills/jamie-merge-gate/check-verdict .agents/skills/jamie-merge-gate/record-verdict .agents/skills/jamie-merge-gate/verdict_store.py .config/jamie-merge-gate/beads-dir; do
         grep -qx "$f" <<<"$m" || fail "$machine doesn't get $f"
     done
 done
 for machine in "darwin agatas-mac" "linux some-box"; do
     # shellcheck disable=SC2086
-    if managed $machine | grep -E '^(\.config/(coord/|mise/conf\.d/coord)|\.t3/)'; then fail "$machine gets coord"; fi
+    if managed $machine | grep -E '^(\.config/(coord/|mise/conf\.d/coord|jamie-merge-gate/)|\.t3/)'; then fail "$machine gets coord"; fi
 done
 cfg_tmpl="$HERE/dot_config/coord/config.toml.tmpl"
 version_bin="$WORK/version-bin"
@@ -700,6 +700,14 @@ PY
 
 for host in tkol orchestra; do
     COORD_VERSION_TEXT='coord 0.3.4' render_config "$host" "{\"chezmoi\":{\"hostname\":\"$host\"}}"
+    # The merge-gate tools' tracker file names the same workspace as coord's config, on one line.
+    HOME="$DEST" cz --override-data "{\"chezmoi\":{\"hostname\":\"$host\"}}" execute-template \
+        <"$HERE/dot_config/jamie-merge-gate/beads-dir.tmpl" >"$WORK/beads-dir-$host"
+    python3 - "$WORK/coord-$host.toml" "$WORK/beads-dir-$host" <<'PY'
+import pathlib, sys, tomllib
+coord = tomllib.loads(pathlib.Path(sys.argv[1]).read_text())["registry"]["beads_dir"]
+assert pathlib.Path(sys.argv[2]).read_text() == coord + "\n", (coord, pathlib.Path(sys.argv[2]).read_text())
+PY
 done
 python3 - "$WORK" <<'PY'
 import pathlib, sys, tomllib
@@ -806,6 +814,9 @@ if [[ -n "${COORD_BIN:-}" ]]; then
     cp "$gate_source/rules.md" "$gate_source/verdict_store.py" "$gate_dest/"
     render_config e2e
     mv "$WORK/coord-e2e.toml" "$DEST/.config/coord/config.toml"
+    mkdir -p "$DEST/.config/jamie-merge-gate"
+    HOME="$DEST" cz --override-data "$config_fixture" execute-template \
+        <"$HERE/dot_config/jamie-merge-gate/beads-dir.tmpl" >"$DEST/.config/jamie-merge-gate/beads-dir"
     # The registry guardrails use a fixture JSON store through a deterministic bd stub.
     cat >"$beads/.beads/metadata.json" <<'JSON'
 {"project_id":"coord-e2e-test","dolt_database":"coord","dolt_server_host":"127.0.0.1","dolt_server_port":3307}
