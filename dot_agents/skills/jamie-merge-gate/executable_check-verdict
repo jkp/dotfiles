@@ -210,9 +210,12 @@ def main():
         return 2
     target = f"{args.repo}#{args.pr} at {args.head}"
     # Each record is judged alone, newest first, so records never combine or leak fences.
+    # CR and CRLF end lines, as they did when this read a file in text mode.
     section = next(
         (found for record in records
-         if (found := latest_section("\n".join(markdown_text(record)), args.repo, args.pr, args.head))),
+         if (found := latest_section(
+             "\n".join(markdown_text(record.replace("\r\n", "\n").replace("\r", "\n"))), args.repo, args.pr, args.head,
+         ))),
         None,
     )
     if section is None:

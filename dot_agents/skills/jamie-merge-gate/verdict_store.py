@@ -49,23 +49,29 @@ def beads_dir():
     # No tomllib on macOS's Python 3.9: accept only the simple shape config.toml.tmpl renders.
     if '"""' in content or "'''" in content:
         raise StoreError(f"coord config {path} has a multiline string; expected the rendered shape")
-    section, found, keys = None, [], set()
+    # Every line is blank, a comment, a unique [bare.table] header, or bare_key = <single-line value>.
+    section, found, tables, keys = None, [], set(), set()
     for line in content.splitlines():
-        header = re.fullmatch(r"\[([A-Za-z0-9_.-]+)\][ \t]*(?:#.*)?", line)
-        key = re.match(r"\s*([A-Za-z0-9_-]+)\s*=", line)
+        header = re.fullmatch(r"\[([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)\][ \t]*(?:#.*)?", line)
+        key = re.fullmatch(r"[ \t]*([A-Za-z0-9_-]+)[ \t]*=[ \t]*([^ \t#].*)", line)
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
         if header:
+            if header[1] in tables:
+                raise StoreError(f"coord config {path} repeats the table [{header[1]}]")
             section = header[1]
-        elif re.match(r"\s*\[", line):
-            raise StoreError(f"coord config {path} has an unexpected table header: {line.strip()}")
-        if key:
-            if (section, key[1]) in keys:
-                raise StoreError(f"coord config {path} repeats {key[1]} in [{section}]")
+            tables.add(section)
+        elif not key:
+            raise StoreError(f"coord config {path} has a line outside the rendered shape: {line.strip()}")
+        elif (section, key[1]) in keys:
+            raise StoreError(f"coord config {path} repeats {key[1]} in [{section}]")
+        else:
             keys.add((section, key[1]))
-        if key and key[1] == "beads_dir":
-            value = re.fullmatch(r'beads_dir = "([^"\\]+)"[ \t]*(?:#.*)?', line)
-            if section != "registry" or not value:
-                raise StoreError(f"coord config {path} has an unexpected beads_dir line: {line.strip()}")
-            found.append(value[1])
+            if key[1] == "beads_dir":
+                value = re.fullmatch(r'beads_dir[ \t]*=[ \t]*"([^"\\]+)"[ \t]*(?:#.*)?', line.strip())
+                if section != "registry" or not value:
+                    raise StoreError(f"coord config {path} has an unexpected beads_dir line: {line.strip()}")
+                found.append(value[1])
     if len(found) != 1:
         raise StoreError(f"coord config {path} must set [registry] beads_dir exactly once")
     directory = found[0]
@@ -175,10 +181,12 @@ def record(repo, entry_text, legacy=False):
             values = f"{text(repo)}, {text(entry)}, {index}, FALSE, NULL, {flag(legacy)}, {text(host)}, {text(part.decode('utf-8'))}"
             if write(f"{columns} VALUES ({values})") != 1:
                 raise StoreError(f"chunk {index} of entry {entry} was not inserted")
-    except StoreError:
+    except StoreError as exc:
         # Another importer of the same file may have won the race.
         if legacy and imported(imported_chunks(entry)):
             return entry, 0
+        if legacy and "duplicate" in str(exc).lower():
+            raise StoreError(f"an identical legacy import is in progress; rerun once it finishes ({exc})") from exc
         raise
     final = (
         f"{columns} SELECT {text(repo)}, {text(entry)}, {len(parts) - 1}, TRUE, COALESCE(MAX(seq), 0) + 1, "
@@ -219,10 +227,11 @@ def read(repo):
     """The text of every complete record, highest precedence first: live records by
     descending sequence, then legacy imports by descending sequence."""
     entries = {}
-    for row in rows(
-        f"SELECT id, entry, chunk, last, seq, legacy, body FROM {TABLE} WHERE repo = {text(repo_name(repo))} ORDER BY id"
-    ):
-        entry, chunk, seq, body = row.get("entry"), row.get("chunk"), row.get("seq"), row.get("body")
+    columns = ("entry", "chunk", "last", "seq", "legacy", "body")
+    for row in rows(f"SELECT {', '.join(columns)} FROM {TABLE} WHERE repo = {text(repo_name(repo))} ORDER BY id"):
+        if not all(column in row for column in columns):
+            raise StoreError(f"malformed verdict row (missing a column): {str(row)[:200]}")
+        entry, chunk, seq, body = row["entry"], row["chunk"], row["seq"], row["body"]
         last, legacy = flag_value(row, "last"), flag_value(row, "legacy")
         if (
             not isinstance(entry, str) or not ENTRY.fullmatch(entry)
