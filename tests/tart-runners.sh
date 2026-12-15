@@ -149,7 +149,8 @@ case "$tool" in
             fi
             echo >> "$STATE/jit-attempts"
             if [[ "$MODE" == jit-write-fail || ( "$MODE" == jit-write-flaky && "$(wc -l < "$STATE/jit-attempts")" -eq 1 ) ]]; then
-              cat > /dev/null
+              # A misbehaving transport that echoes stdin must still not leak the JIT into the log.
+              tee /dev/stderr
               echo 'Error: guest agent connection reset' >&2
               exit 1
             fi
@@ -570,8 +571,8 @@ for jit_write in jit-write-flaky jit-write-fail; do
   run supervise || fail "a failed JIT handoff stopped the supervisor"
   check_cleanup
   [[ "$(wc -l < "$STATE/jit-attempts")" -eq 2 ]] || fail "JIT handoff was not retried exactly once"
-  grep -q 'failed with status 1: Error: guest agent connection reset' "$STATE/out" ||
-    fail "JIT handoff failure was not logged with its status and output"
+  grep -q 'JIT handoff attempt 1 failed with status 1 (guest agent unavailable)' "$STATE/out" ||
+    fail "JIT handoff failure was not logged with its status and cause"
   ! grep -qF "$TEST_JIT" "$STATE/calls" "$STATE/out" || fail "JIT config escaped guest stdin"
 done
 [[ "$(cat "$WORK/jit-write-flaky/exec.stdin")" == "$TEST_JIT" ]] || fail "retried JIT handoff did not deliver the config"

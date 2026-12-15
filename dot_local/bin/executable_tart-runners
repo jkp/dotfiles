@@ -427,7 +427,7 @@ has_demand() {
 }
 
 run_job() {
-  local repo=$1 name payload started idle_deadline next_status busy=false status=0 jit response attempt output
+  local repo=$1 name payload started idle_deadline next_status busy=false status=0 jit response attempt output cause
   name="$runner_prefix${repo##*/}-$(date +%s)-$$-$RANDOM"
   payload=$(jq -nc --arg name "$name" --argjson labels "$runner_labels" --argjson group "$runner_group_id" \
     '{name:$name, runner_group_id:$group, labels:$labels, work_folder:"_work"}') || return
@@ -448,7 +448,14 @@ run_job() {
     output=$(printf '%s' "$jit" | "${limit[@]}" 15 tart exec -i "$vm" bash -c 'umask 077; cat > "$HOME/.jit"' 2>&1) ||
       status=$?
     [[ "$status" != 0 ]] || break
-    log "$vm JIT handoff attempt $attempt failed with status $status: ${output:-no output}"
+    # The output could echo the JIT, so log only a fixed cause derived from it.
+    case "$status:$output" in
+      124:*) cause='timed out' ;;
+      *[Nn]ot' running'*) cause='VM not running' ;;
+      *[Aa]gent*) cause='guest agent unavailable' ;;
+      *) cause='unrecognized error' ;;
+    esac
+    log "$vm JIT handoff attempt $attempt failed with status $status ($cause)"
     (( attempt == 2 )) && return 1
     pause 2
   done
