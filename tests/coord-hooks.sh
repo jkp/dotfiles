@@ -283,14 +283,6 @@ assert not any(k.startswith(cfg) for k in off['hooks']['state']), off['hooks']['
 assert off['projects']['/later']['trust_level'] == 'trusted'
 off_text = (w / 'x-off.toml').read_text()
 assert 'coord hook' not in off_text and 'mise/shims/coord' not in off_text and 'run-hook' not in off_text
-# Model the prior trusted matcher in both failure modes.
-for variant in ('live', 'block'):
-    src = (w / f'x-{variant}.toml').read_text()
-    h = load(f'x-{variant}.toml')['hooks']['PreToolUse'][0]['hooks'][0]
-    matcher = PRE.replace('|pull_request_merge', '')
-    old_hash = codex_hash('pre_tool_use', matcher, h)
-    new_hash = codex_hash('pre_tool_use', PRE, h)
-    (w / f'x-prev-{variant}.toml').write_text(src.replace(PRE, matcher).replace(new_hash, old_hash))
 # Model the shim wiring (the command before run-hook) in both failure modes.
 SHIM = 'c="$HOME/.local/share/mise/shims/coord"; [ -x "$c" ] || c=coord; exec "$c" hook '
 RUN = 'exec "$HOME/.config/coord/run-hook" codex '
@@ -303,6 +295,14 @@ for variant in ('live', 'block'):
         src = src.replace(codex_hash(label, matcher, h), codex_hash(label, matcher, old_h))
     assert RUN in src, variant
     (w / f'x-shim-{variant}.toml').write_text(src.replace(RUN, SHIM))
+# Model the prior trusted matcher (it ran the shim command) in both failure modes.
+for variant in ('live', 'block'):
+    src = (w / f'x-shim-{variant}.toml').read_text()
+    h = load(f'x-shim-{variant}.toml')['hooks']['PreToolUse'][0]['hooks'][0]
+    matcher = PRE.replace('|pull_request_merge', '')
+    old_hash = codex_hash('pre_tool_use', matcher, h)
+    new_hash = codex_hash('pre_tool_use', PRE, h)
+    (w / f'x-prev-{variant}.toml').write_text(src.replace(PRE, matcher).replace(new_hash, old_hash))
 PY
 for variant in live block; do
     block=false
