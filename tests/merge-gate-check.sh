@@ -12,7 +12,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 export HOME="$WORK/home" COORD_CONFIG="$WORK/coord.toml"
 beads="$HOME/coord-beads"
 mkdir -p "$beads" "$WORK/bin" "$WORK/fakebin"
-printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\nmerge_check = ["unused"]\n' >"$COORD_CONFIG"
+printf '# rendered shape\n[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\n# a comment\nbudget_ms = 4500\nmerge_check = ["unused"]\n' >"$COORD_CONFIG"
 ln -s "$HERE/tests/fixtures/fake-bd-verdicts" "$WORK/fakebin/bd"
 export PATH="$WORK/fakebin:$PATH"
 for tool in check-verdict record-verdict init-verdict-store; do
@@ -312,6 +312,18 @@ fail_verdict | record || fail "recording an escalation failed"
 KEEP_STORE=1 run "an unclosed fence in an older record cannot hide a newer escalation" 1
 reports Verdict
 
+# Line endings: as when the checker read a file in text mode, CR and CRLF end lines.
+reset_store
+record <"$WORK/complete" || fail "recording a complete entry failed"
+fail_verdict | tr '\n' '\r' | record || fail "recording a bare-CR escalation failed"
+KEEP_STORE=1 run "a newer escalation with bare CR line endings supersedes a PASS" 1
+reports Verdict
+reset_store
+{ sed '/^- Verdict:/d' "$WORK/complete"; printf '##\n- Verdict: **PASS**\n'; } | awk '{ printf "%s\r\n", $0 }' | record \
+    || fail "recording a CRLF entry failed"
+KEEP_STORE=1 run "an empty heading ends a CRLF section, so the PASS after it does not count" 1
+reports Verdict
+
 # Seed rows directly, as concurrent or crashed writers would leave them.
 eid() { printf '%032x' "$1"; }
 seed() { # seed <entry-number chunk last seq|- legacy body-file>...
@@ -402,6 +414,8 @@ malformed "a negative chunk" "{\"entry\": \"$e\", \"chunk\": -1, \"last\": 1, \"
 malformed "a sequence on a non-final chunk" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": 0, \"seq\": 50, \"legacy\": 0, \"body\": \"x\\n\"}"
 malformed "a final chunk without a sequence" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": 1, \"seq\": null, \"legacy\": 0, \"body\": \"x\\n\"}"
 malformed "a body that is not text" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": 1, \"seq\": 50, \"legacy\": 0, \"body\": 7}"
+malformed "a row without a seq" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": 0, \"seq\": \"<absent>\", \"legacy\": 0, \"body\": \"x\\n\"}"
+malformed "a row without a chunk" "{\"entry\": \"$e\", \"chunk\": \"<absent>\", \"last\": 1, \"seq\": 50, \"legacy\": 0, \"body\": \"x\\n\"}"
 malformed "a legacy flag of 3" "{\"entry\": \"$e\", \"chunk\": 0, \"last\": 1, \"seq\": 50, \"legacy\": 3, \"body\": \"x\\n\"}"
 
 # Entries larger than one argument round-trip exactly (the fake bd refuses >128 KiB arguments).
@@ -501,6 +515,16 @@ printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\nbudget_ms = 4500\nbud
 closed "a table repeats a key" "$WORK/dupkey.toml" COORD_CONFIG="$WORK/dupkey.toml"
 printf '[registry]\nbeads_dir = "%s"\n' "$beads" >"$WORK/absolute.toml"
 COORD_CONFIG="$WORK/absolute.toml" KEEP_STORE=1 run "an absolute beads_dir selects the same store" 0
+printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[registry]\n' >"$WORK/table-twice.toml"
+closed "a table header repeats" "$WORK/table-twice.toml" COORD_CONFIG="$WORK/table-twice.toml"
+printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\nbudget_ms = 4500\n"budget_ms" = 100\n' >"$WORK/quoted-key.toml"
+closed "a key is repeated in quoted form" "$WORK/quoted-key.toml" COORD_CONFIG="$WORK/quoted-key.toml"
+printf '[registry]\nbeads_dir = "~/coord-beads"\nnot a toml line\n' >"$WORK/garbage.toml"
+closed "a line is not a header or key" "$WORK/garbage.toml" COORD_CONFIG="$WORK/garbage.toml"
+printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\nhook.budget_ms = 4500\n' >"$WORK/dotted.toml"
+closed "a key is dotted" "$WORK/dotted.toml" COORD_CONFIG="$WORK/dotted.toml"
+printf '[registry]\nbeads_dir = "~/coord-beads"\n\n[hook]\nmerge_check = [\n  "unused",\n]\n' >"$WORK/multiline-array.toml"
+closed "a value spans lines" "$WORK/multiline-array.toml" COORD_CONFIG="$WORK/multiline-array.toml"
 printf "[registry]\nbeads_dir = '~/coord-beads'\n" >"$WORK/literal.toml"
 closed "beads_dir is not the rendered basic string" "$WORK/literal.toml" COORD_CONFIG="$WORK/literal.toml"
 # bd's own settings from the caller never redirect the store; credentials still pass.

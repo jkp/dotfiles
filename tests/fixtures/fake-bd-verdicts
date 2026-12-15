@@ -137,9 +137,9 @@ if match := re.fullmatch(rf"SELECT chunk, last FROM merge_gate_verdicts WHERE en
     reply([{"chunk": row["chunk"], "last": row["last"]} for row in state["rows"] if row["entry"] == text(match[1])])
 
 if match := re.fullmatch(
-    rf"SELECT id, entry, chunk, last, seq, legacy, body FROM merge_gate_verdicts WHERE repo = {TEXT} ORDER BY id", query,
+    rf"SELECT entry, chunk, last, seq, legacy, body FROM merge_gate_verdicts WHERE repo = {TEXT} ORDER BY id", query,
 ):
-    keys = ("id", "entry", "chunk", "last", "seq", "legacy", "body")
+    keys = ("entry", "chunk", "last", "seq", "legacy", "body")
     reply([{key: row[key] for key in keys if key in row} for row in state["rows"] if row["repo"] == text(match[1])])
 
 error(f"fake bd does not understand: {query[:200]}")
