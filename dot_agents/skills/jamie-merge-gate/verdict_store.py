@@ -24,8 +24,15 @@ BD_TIMEOUT = 30
 SEQ_ATTEMPTS = 8
 # Dolt refuses a commit whose rows collide on (repo, seq) with a concurrent writer's.
 SEQ_CONFLICT = re.compile(r"constraint violation|duplicate entry|deadlock|serializ|try restarting", re.IGNORECASE)
-# A MySQL error code, as the server's own reply carries it: the statement failed and nothing was written.
-SERVER_ERROR = re.compile(r"\bError \d+ \([0-9A-Z]{5}\)")
+# The `bd sql` errors (bd 1.3.4, cmd/bd/sql.go) that prove the statement wrote nothing: the server's own refusal,
+# with its MySQL code, or one of bd's failures before the statement reaches the server.
+REFUSAL = re.compile(
+    r"(?:exec|query) error: Error \d+ \([0-9A-Z]{5}\): .+"
+    r"|no database connection available \(.*\)"
+    r"|storage backend does not support raw DB access"
+    r"|underlying database not available",
+    re.DOTALL,
+)
 # The caller's bd settings could point bd at another database; credentials cannot (as coord does).
 KEPT_BD_VARS = {"BEADS_DOLT_PASSWORD", "BEADS_CREDENTIALS_FILE", "BEADS_DOLT_CREDENTIAL_COMMAND"}
 
@@ -42,6 +49,10 @@ class NotRun(StoreError):
 
 class Refused(StoreError):
     """bd or the server answered with an error, so the statement certainly wrote nothing."""
+
+
+class Conflict(StoreError):
+    """Rows under an entry id hold something other than the text being written."""
 
 
 class OutcomeUnknown(StoreError):
@@ -128,10 +139,10 @@ def sql(query, readonly=False):
     except (UnicodeError, ValueError):
         result = None
     if isinstance(result, dict) and "error" in result:
-        message = str(result["error"])
-        # bd reports its own pre-statement failures without "exec error"/"query error"; the server's carry a code.
-        # Anything else (a dropped connection, say) leaves the statement's fate open.
-        definite = SERVER_ERROR.search(message) or not re.match(r"(exec|query) error", message)
+        message = result["error"]
+        # Only a recognised refusal with a failing exit proves nothing was written. Anything else (a dropped
+        # connection, an unknown or empty message, an error with exit 0) leaves the statement's fate open.
+        definite = done.returncode != 0 and isinstance(message, str) and REFUSAL.fullmatch(message)
         raise (Refused if definite else StoreError)(f"bd sql failed: {message}")
     if done.returncode != 0:
         lines = [line.strip() for line in done.stderr.decode("utf-8", "replace").splitlines() if line.strip()]
@@ -191,7 +202,7 @@ def record(repo, entry_text, legacy=False):
     parts = chunks(entry_text.encode("utf-8"))
     # Also proves the tracker and the store work before any write, so a failure here is plainly "not written".
     # Chunks left by an interrupted import of the same text are identical, so keep them.
-    present = entry_chunks(entry)
+    present = entry_chunks(entry, repo, legacy, parts)
     if legacy and complete(present, len(parts)):
         return entry, 0
     host = socket.gethostname().split(".")[0]
@@ -205,7 +216,7 @@ def record(repo, entry_text, legacy=False):
                 raise StoreError(f"chunk {index} of entry {entry} was not inserted")
     except StoreError as exc:
         # Another importer of the same file may have won the race.
-        if legacy and complete(entry_chunks(entry), len(parts)):
+        if legacy and complete(entry_chunks(entry, repo, legacy, parts), len(parts)):
             return entry, 0
         if legacy and "duplicate" in str(exc).lower():
             raise StoreError(f"an identical legacy import is in progress; rerun once it finishes ({exc})") from exc
@@ -221,7 +232,7 @@ def record(repo, entry_text, legacy=False):
             raise
         except Refused as exc:
             # Nothing of ours was written. A legacy import may have lost to an identical concurrent one.
-            if legacy and complete(entry_chunks(entry), len(parts)):
+            if legacy and complete(entry_chunks(entry, repo, legacy, parts), len(parts)):
                 return entry, 0
             if attempt + 1 == SEQ_ATTEMPTS or not SEQ_CONFLICT.search(str(exc)):
                 raise
@@ -236,7 +247,9 @@ def record(repo, entry_text, legacy=False):
         # The statement may have committed, or may still: read the entry back and never retry blind.
         unknown = f"outcome unknown for entry {entry}: check before re-recording; never re-record an older verdict over a newer one"
         try:
-            seen = entry_chunks(entry)
+            seen = entry_chunks(entry, repo, legacy, parts)
+        except Conflict:
+            raise
         except StoreError as lookup:
             raise OutcomeUnknown(f"{unknown} (write: {problem}; read-back: {lookup})") from lookup
         if complete(seen, len(parts)):
@@ -246,19 +259,31 @@ def record(repo, entry_text, legacy=False):
     raise AssertionError("unreachable: the last attempt returns or raises")
 
 
-def entry_chunks(entry):
-    """Chunk number -> (final flag, seq) for the rows of one entry. Malformed rows raise StoreError."""
+def entry_chunks(entry, repo, legacy, parts):
+    """Chunk number -> (final flag, seq) for the rows under one entry id, which must all hold this text.
+
+    Malformed rows raise StoreError. Rows for another repo, the other kind of record, or other bytes raise
+    Conflict, so a foreign or forged row can never pass for this write or import.
+    """
     found = {}
-    for row in rows(f"SELECT chunk, last, seq FROM {TABLE} WHERE entry = {text(entry)}"):
+    columns = ("chunk", "last", "seq", "repo", "legacy", "body")
+    for row in rows(f"SELECT {', '.join(columns)} FROM {TABLE} WHERE entry = {text(entry)}"):
         chunk, seq = row.get("chunk"), row.get("seq")
         # Exact types: True and 1.0 would otherwise pass for chunk 1.
         if (
-            not all(key in row for key in ("chunk", "last", "seq"))
+            not all(key in row for key in columns)
             or type(chunk) is not int or chunk < 0 or chunk in found
             or not (seq is None or type(seq) is int)
+            or not isinstance(row["repo"], str) or not isinstance(row["body"], str)
         ):
             raise StoreError(f"malformed rows for entry {entry}: {str(row)[:200]}")
-        found[chunk] = (flag_value(row, "last"), seq)
+        last, row_legacy = flag_value(row, "last"), flag_value(row, "legacy")
+        if chunk >= len(parts) or row["repo"] != repo or row_legacy != legacy or row["body"] != parts[chunk].decode("utf-8"):
+            raise Conflict(
+                f"conflicting rows for entry {entry}: chunk {chunk} does not hold this "
+                f"{'import' if legacy else 'record'} for {repo}"
+            )
+        found[chunk] = (last, seq)
     return found
 
 
