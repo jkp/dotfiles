@@ -74,7 +74,7 @@ case "$tool" in
       rename)
         [[ "$MODE" != publish-fail || "$2" != *-build-* || "$2" == *-previous ]] || exit 1
         if [[ "$2" == *-build-* && "$2" != *-previous ]]; then
-          [[ "$(wc -l < "$STATE/shutdowns")" -eq 2 && -f "$STATE/sshd-unloaded" ]]
+          [[ "$(wc -l < "$STATE/shutdowns")" -eq 2 && -f "$STATE/sshd-unloaded" ]] || exit 1
         fi
         test ! -e "$STATE/vms/$3"
         mv "$STATE/vms/$2" "$STATE/vms/$3"
@@ -334,7 +334,7 @@ run build-image || fail "image build failed"
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" ]] || fail "build was not renamed into place"
 called '^tart exec .*sudo -n launchctl disable system/com.openssh.sshd$' ||
   fail "sshd was not disabled through the restarted guest agent"
-grep -q 'brew shellenv'  "$STATE/guest/.bash_profile" "$STATE/guest/.zprofile" || fail "login shells lack Homebrew"
+grep -q 'brew shellenv' "$STATE/guest/.bash_profile" "$STATE/guest/.zprofile" || fail "login shells lack Homebrew"
 [[ -s "$STATE/guest/Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist" &&
    -s "$STATE/guest/Library/LaunchDaemons/org.cirruslabs.tart-guest-daemon.plist" ]] ||
   fail "guest launch services were not installed"

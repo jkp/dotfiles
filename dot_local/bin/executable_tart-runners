@@ -103,11 +103,38 @@ await_command() {
   return "$status"
 }
 
+boot_vm() {
+  tart run --no-graphics "$vm" &
+  run_pid=$!
+}
+
 start_vm() {
   TART_NO_AUTO_PRUNE=1 tart clone "$1" "$vm" || return
   tart set "$vm" --cpu "$cpus" --memory "$memory" || return
-  tart run --no-graphics "$vm" &
-  run_pid=$!
+  boot_vm
+}
+
+wait_for_agent() {
+  local deadline=$((SECONDS + boot_timeout))
+  until "${limit[@]}" 5 tart exec "$vm" true >/dev/null 2>&1; do
+    if (( SECONDS >= deadline )) || ! kill -0 "$run_pid" 2>/dev/null; then
+      log "$vm guest agent boot timeout"
+      return 1
+    fi
+    pause 1
+  done
+}
+
+shutdown_vm() {
+  local deadline=$((SECONDS + 90))
+  # A guest shutdown can close the command connection before its exit status arrives.
+  "$@" || true
+  while kill -0 "$run_pid" 2>/dev/null; do
+    (( SECONDS < deadline )) || die "timed out shutting down $vm"
+    pause 1
+  done
+  wait "$run_pid" || die "$vm exited with an error during shutdown"
+  run_pid=''
 }
 
 build_image() {
@@ -217,15 +244,19 @@ PROVISION
   command_pid=$!
   await_command || die 'runner extraction failed'
 
-  "${limit[@]}" 10 ssh "${ssh_opts[@]}" "admin@$guest_ip" \
-    'sudo -n launchctl disable system/com.openssh.sshd' </dev/null || die 'could not disable guest SSH'
-  # Disabling persists across boots. Unloading can close this SSH session.
-  "${limit[@]}" 10 ssh "${ssh_opts[@]}" "admin@$guest_ip" \
-    'sudo -n launchctl bootout system/com.openssh.sshd' </dev/null >/dev/null 2>&1 || true
-  "${limit[@]}" 70 tart stop --timeout 60 "$vm" || die 'could not shut down the build VM'
-  # Tart stop waits for the VM lock to be released. Reap the launcher before publishing.
-  wait "$run_pid" 2>/dev/null || true
-  run_pid=''
+  shutdown_vm "${limit[@]}" 10 ssh "${ssh_opts[@]}" "admin@$guest_ip" \
+    'sudo -n /sbin/shutdown -h now' </dev/null
+  rm -f "$SSH_ASKPASS"
+  unset SSH_ASKPASS SSH_ASKPASS_REQUIRE
+
+  # The RPC LaunchAgent starts at GUI login on the next boot.
+  boot_vm
+  wait_for_agent || die 'the built image could not run commands via Tart'
+  "${limit[@]}" 15 tart exec "$vm" sudo -n launchctl disable system/com.openssh.sshd ||
+    die 'could not disable guest SSH'
+  "${limit[@]}" 15 tart exec "$vm" sudo -n launchctl bootout system/com.openssh.sshd ||
+    die 'could not unload guest SSH'
+  shutdown_vm "${limit[@]}" 15 tart exec "$vm" sudo -n /sbin/shutdown -h now
 
   if "$force" && vm_exists "$image"; then
     backup="$vm-previous"
@@ -305,7 +336,7 @@ has_demand() {
 }
 
 run_job() {
-  local repo=$1 name payload deadline started idle_deadline next_status busy=false status=0
+  local repo=$1 name payload started idle_deadline next_status busy=false status=0
   name="tart-${repo##*/}-$(date +%s)-$$-$RANDOM"
   payload=$(jq -nc --arg name "$name" \
     '{name:$name, runner_group_id:1, labels:["self-hosted","macOS","ARM64","jkp-personal"], work_folder:"_work"}') || return
@@ -314,14 +345,7 @@ run_job() {
   runner_id=$(jq -er '.runner.id | select(type == "number")' "$work/jit" 2>/dev/null) || return
   vm=$name
   start_vm "$image" || return
-  deadline=$((SECONDS + boot_timeout))
-  until "${limit[@]}" 5 tart exec "$vm" true >/dev/null 2>&1; do
-    if (( SECONDS >= deadline )) || ! kill -0 "$run_pid" 2>/dev/null; then
-      log "$vm guest agent boot timeout"
-      return 1
-    fi
-    pause 1
-  done
+  wait_for_agent || return
   # shellcheck disable=SC2016 # Expanded in the guest.
   jq -ej '.encoded_jit_config | select(type == "string" and length > 0)' "$work/jit" 2>/dev/null |
     "${limit[@]}" 15 tart exec -i "$vm" bash -c 'umask 077; cat > "$HOME/.jit"' || return
