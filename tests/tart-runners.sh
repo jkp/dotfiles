@@ -102,7 +102,11 @@ case "$tool" in
               printf '[{"State":"running"},{"State":"stopped"}]\n'
             fi ;;
           # Tart stops listing a VM directory once a killed delete has removed its disk image.
-          *) for dir in "$STATE/vms"/*; do [[ ! -d "$dir" || -e "$dir/orphan" ]] || printf '%s\n' "${dir##*/}"; done ;;
+          *)
+            echo >> "$STATE/local-lists"
+            # The re-list after startup cleanup fails once.
+            [[ "$MODE" != orphan-sweep-relist-fails || "$(wc -l < "$STATE/local-lists")" -ne 2 ]] || exit 1
+            for dir in "$STATE/vms"/*; do [[ ! -d "$dir" || -e "$dir/orphan" ]] || printf '%s\n' "${dir##*/}"; done ;;
         esac ;;
       clone)
         if find "$TMPDIR" -type f -exec grep -lF -- "$TEST_JIT" {} + | grep . >/dev/null; then
@@ -682,6 +686,11 @@ grep -Fxq "tart delete $vm" "$STATE/calls" || fail "VM was not deleted"
 grep -q 'DELETE .*/fixtures/wants-runner/actions/runners/789$' "$STATE/api" || fail "registration survived"
 [[ -d "$STATE/vms/$vm" ]] || fail "removed a VM directory by hand"
 orphan_log "$STATE/vms/$vm" || fail "the orphaned VM directory was not reported"
+
+scenario orphan-sweep-relist-fails
+base
+run supervise || fail "a failed orphan re-list stopped the supervisor"
+called '^tart clone ' || fail "a failed orphan re-list kept startup from polling for jobs"
 
 scenario orphan-sweep-restored
 base

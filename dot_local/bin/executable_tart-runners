@@ -598,13 +598,15 @@ startup_sweep() {
       stop_vm "$name"
       delete_vm "$name" || { log "could not delete leftover VM $name"; return 1; }
     done <<<"$names"
-    # Re-read the listing: a VM restored while the leftovers above were deleted is no longer an orphan.
-    [[ -z "$vms_dir" ]] || names=$(local_vms) || { log 'could not inspect leftover Tart VMs'; return 1; }
-    [[ -z "$vms_dir" ]] || for dir in "$vms_dir/$runner_prefix"*; do
-      name=${dir##*/}
-      ! grep -Fx -- "$name" >/dev/null <<<"$names" || continue
-      report_orphan "$name"
-    done
+    # Re-read the listing: a VM restored while the leftovers above were deleted is no longer an orphan. Reports
+    # are advice, so a failed re-read skips them rather than holding up startup.
+    if [[ -n "$vms_dir" ]] && names=$(local_vms); then
+      for dir in "$vms_dir/$runner_prefix"*; do
+        name=${dir##*/}
+        ! grep -Fx -- "$name" >/dev/null <<<"$names" || continue
+        report_orphan "$name"
+      done
+    fi
     swept_vms=true
   fi
   for repo in "${repos[@]}"; do sweep_registrations "$repo" || true; done
