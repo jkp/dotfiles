@@ -29,7 +29,7 @@
 {{- /* UserPromptSubmit: the first wiring had one, so applying over it still finds (and drops) it. */ -}}
 {{- $ev := "(?:PreToolUse|PostToolUse|UserPromptSubmit)" -}}
 {{- $shimCmd := "c=\"$HOME/.local/share/mise/shims/coord\"; [ -x \"$c\" ] || c=coord; exec \"$c\" hook " -}}
-{{- $runHook := "exec \"$HOME/.config/coord/run-hook\" " -}}
+{{- $runHook := "r=\"$HOME/.config/coord/run-hook\"; " -}}
 {{- $cmdPat := printf "(?:coord hook |%s|%s)" (regexQuoteMeta $shimCmd) (regexQuoteMeta $runHook) -}}
 {{- $group := printf "\\[\\[hooks\\.%s\\]\\]\n(?:%s)*\n?\\[\\[hooks\\.%s\\.hooks\\]\\]\n(?:%s)*?command = '[^'\n]*%s[^'\n]*'\n(?:%s)*" $ev $kv $ev $kv $cmdPat $kv -}}
 {{- $cur := regexFind (printf "%s\n(?:\n?%s)*" (regexQuoteMeta $begin) $group) $out -}}

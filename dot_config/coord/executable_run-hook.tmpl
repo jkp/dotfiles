@@ -1,22 +1,85 @@
 #!/bin/sh
 # coord's hook, as .chezmoitemplates/coord-hook-command runs it: run-hook <claude|codex|antigravity> <event>.
 {{- $pin := includeTemplate "coord-pin" . }}
-# It runs the pinned coord {{ $pin }}, the one ~/.config/coord/config.toml is rendered for.
-c="$HOME/.local/share/mise/installs/github-jkp-coord/{{ $pin }}/coord"
-[ -x "$c" ] && exec "$c" hook "$2"
-# Without it, a merge is refused here: coord before 0.3.6 has no merge gate and answers a merge with no output
-# and exit 0, which every harness reads as allow. Other events run whichever coord is installed, as before.
+# It runs the pinned coord {{ $pin }}, the one ~/.config/coord/config.toml is rendered for, and never lets a merge
+# through without coord's decision: coord before 0.3.6 answers a merge with no output and exit 0, and Antigravity
+# runs a tool whose hook fails. Every other event gets coord's own output and exit status, as before.
+harness=$1 event=$2
+pinned="$HOME/.local/share/mise/installs/github-jkp-coord/{{ $pin }}/coord"
+# Run directly, coord doesn't get the PATH its mise shim would give it: bd is still found through the shims.
+PATH="$PATH:$HOME/.local/share/mise/shims"
+export PATH
 payload=$(cat)
-case "$2:$payload" in
-PreToolUse:*pull_request_merge*)
-    reason="coord {{ $pin }} is not installed on this host, so the merge gate cannot run: run mise install, then retry the merge."
-    if [ "$1" = antigravity ]; then
-        printf '{"decision":"deny","reason":"%s"}\n' "$reason"
+
+deny() {
+    if [ "$harness" = antigravity ]; then
+        printf '{"decision":"deny","reason":"%s"}\n' "$1"
     else
-        printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"
+        printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$1"
     fi
+    exit 0
+}
+
+# Is this a T3 pull_request_merge call? Read from the tool name as coord reads it, through the tool_call proxy.
+# Exit 0 yes, 1 no, anything else unknown.
+is_merge() {
+    printf '%s' "$payload" | python3 -c '
+import json, sys
+try:
+    p = json.load(sys.stdin)
+except ValueError:
+    sys.exit(2)
+call = p.get("toolCall")
+tool = None
+if isinstance(call, dict):
+    name, args = call.get("name"), call.get("args")
+    for prefix in ("mcp_t3-code_", "mcp_t3_code_direct_", "mcp_t3_code_"):
+        if isinstance(name, str) and name.startswith(prefix):
+            tool = name[len(prefix):]
+            break
+else:
+    name, args = p.get("tool_name"), p.get("tool_input")
+    if isinstance(name, str) and name.startswith("mcp__") and "__" in name[5:]:
+        server, tool = name[5:].rsplit("__", 1)
+        if not server.startswith(("t3-code", "t3_code")):
+            tool = None
+if tool == "tool_call":
+    tool = args.get("name") if isinstance(args, dict) else None
+sys.exit(0 if tool == "pull_request_merge" else 1)
+'
+}
+
+merge=
+if [ "$event" = PreToolUse ]; then
+    case $payload in
+    *pull_request_merge*)
+        is_merge
+        [ $? -eq 1 ] || merge=1
+        ;;
+    esac
+fi
+
+if [ -z "$merge" ]; then
+    if [ -x "$pinned" ]; then
+        c=$pinned
+    else
+        {{ includeTemplate "coord-select-binary" . | trim }}
+    fi
+    # exec here would replace only the pipeline's subshell, so exit with coord's status instead.
+    printf '%s\n' "$payload" | "$c" hook "$event"
+    exit
+fi
+
+[ -x "$pinned" ] || deny "coord {{ $pin }} is not installed on this host, so the merge gate cannot run: run mise install, then retry the merge."
+out=$(printf '%s\n' "$payload" | "$pinned" hook "$event")
+status=$?
+[ "$status" -eq 0 ] || deny "coord {{ $pin }} failed on this merge (exit $status), so the merge gate cannot run: reinstall it (mise install --force github:jkp/coord), then retry the merge."
+# coord passes a merge with no output and decides one with a JSON object; anything else is no decision.
+case $out in
+"") exit 0 ;;
+"{"*"}")
+    printf '%s\n' "$out"
     exit 0
     ;;
 esac
-{{ includeTemplate "coord-select-binary" . | trim }}
-printf '%s\n' "$payload" | exec "$c" hook "$2"
+deny "coord {{ $pin }} gave no decision on this merge, so the merge gate cannot run: reinstall it (mise install --force github:jkp/coord), then retry the merge."

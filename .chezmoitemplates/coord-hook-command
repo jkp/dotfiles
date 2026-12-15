@@ -1,1 +1,9 @@
-if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${COORD_HOOKS_OFF:-}" = 1 ]; then exec cat >/dev/null; fi; exec "$HOME/.config/coord/run-hook" {{ . -}}
+{{- /* Run by every harness as coord's hook: "<harness> <event>". Single-quote and backslash free (Codex's TOML literal
+and trust hash), so the deny it prints when run-hook is missing builds its double quote with awk. */ -}}
+{{- $harness := index (splitList " " .) 0 -}}
+{{- $event := index (splitList " " .) 1 -}}
+{{- $reason := "coord is not set up on this host (~/.config/coord/run-hook is missing), so the merge gate cannot run: run chezmoi apply, then retry the merge." -}}
+{{- $deny := printf "{${q}hookSpecificOutput${q}:{${q}hookEventName${q}:${q}PreToolUse${q},${q}permissionDecision${q}:${q}deny${q},${q}permissionDecisionReason${q}:${q}%s${q}}}" $reason -}}
+{{- if eq $harness "antigravity" }}{{ $deny = printf "{${q}decision${q}:${q}deny${q},${q}reason${q}:${q}%s${q}}" $reason }}{{ end -}}
+if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${COORD_HOOKS_OFF:-}" = 1 ]; then exec cat >/dev/null; fi; r="$HOME/.config/coord/run-hook"; [ -x "$r" ] && exec "$r" {{ $harness }} {{ $event }}; p=$(cat);
+{{- if eq $event "PreToolUse" }} case $p in *pull_request_merge*) q=$(awk -v f=%c "BEGIN{printf(f,34)}"); echo "{{ $deny }}"; exit 0;; esac;{{ end }} exit 127
