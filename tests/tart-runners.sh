@@ -155,6 +155,8 @@ case "$tool" in
               echo 'Error: guest agent connection reset' >&2
               exit 1
             fi
+            # A guest under host memory pressure can take longer than 15s to accept its first exec.
+            [[ "$MODE" != jit-write-slow && "$MODE" != jit-write-stuck ]] || /bin/sleep 17
             cat > "$STATE/exec.stdin" ;;
           *)
             if [[ "$2" == *-build-* ]]; then
@@ -478,7 +480,7 @@ terminate_at() {
 base() { mkdir "$STATE/vms/$TART_RUNNERS_IMAGE"; }
 
 scenario missing-key
-TART_RUNNERS_EXEC_TIMEOUT=bogus run supervise || fail "a bad exec timeout stopped supervise, which never uses it"
+run supervise || fail "a missing keychain item stopped supervise"
 ! called '^(tart|curl) ' || fail "accessed Tart or GitHub without a PAT"
 grep -q 'no keychain item .*; idling' "$STATE/out" || fail "missing keychain item was not reported"
 
@@ -631,6 +633,28 @@ for jit_write in jit-write-flaky jit-write-fail; do
   ! grep -qF "$TEST_JIT" "$STATE/calls" "$STATE/out" || fail "JIT config escaped guest stdin"
 done
 [[ "$(cat "$WORK/jit-write-flaky/exec.stdin")" == "$TEST_JIT" ]] || fail "retried JIT handoff did not deliver the config"
+
+scenario jit-write-slow
+base
+run supervise || fail "a slow JIT handoff stopped the supervisor"
+[[ "$(wc -l < "$STATE/jit-attempts")" -eq 1 ]] || fail "a slow JIT handoff within the exec limit was cut short"
+[[ "$(cat "$STATE/exec.stdin")" == "$TEST_JIT" ]] || fail "a slow JIT handoff did not deliver the config"
+grep -q 'runner exited with status 0' "$STATE/out" || fail "runner did not start after a slow JIT handoff"
+check_cleanup
+
+scenario jit-write-stuck
+base
+TART_RUNNERS_EXEC_TIMEOUT=5 run supervise || fail "a stuck JIT handoff stopped the supervisor"
+[[ "$(grep -c 'JIT handoff attempt [12] failed with status 124 (timed out)' "$STATE/out")" -eq 2 ]] ||
+  fail "the configured exec limit did not bound each JIT handoff attempt"
+! grep -q 'runner exited' "$STATE/out" || fail "runner started without its JIT config"
+check_cleanup
+
+scenario bad-exec-timeout-supervise
+base
+TART_RUNNERS_EXEC_TIMEOUT=bogus run supervise || fail "a bad exec timeout stopped supervise instead of idling"
+grep -q 'TART_RUNNERS_EXEC_TIMEOUT.*idling' "$STATE/out" || fail "the bad exec timeout was not reported"
+no_clone
 grep -q 'runner exited with status 0' "$WORK/jit-write-flaky/out" || fail "runner did not start after a retried JIT handoff"
 ! grep -q 'runner exited' "$WORK/jit-write-fail/out" || fail "runner started without its JIT config"
 

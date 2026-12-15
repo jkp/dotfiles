@@ -497,11 +497,12 @@ run_job() {
   # Softnet chooses the gateway at boot. @host follows that address.
   PATH="$softnet_dir:$PATH" start_vm "$image" --net-softnet-block=@host,224.0.0.0/4 || return
   wait_for_agent || return
-  # A freshly booted guest can drop an exec, and the write is idempotent, so retry once and log why each failed.
+  # A freshly booted guest can drop or stall an exec (agent errors, a swapping host), and the write is
+  # idempotent, so retry once and log why each failed.
   for attempt in 1 2; do
     status=0
     # shellcheck disable=SC2016 # Expanded in the guest.
-    output=$(printf '%s' "$jit" | "${limit[@]}" 15 tart exec -i "$vm" bash -c 'umask 077; cat > "$HOME/.jit"' 2>&1) ||
+    output=$(printf '%s' "$jit" | "${limit[@]}" "$exec_timeout" tart exec -i "$vm" bash -c 'umask 077; cat > "$HOME/.jit"' 2>&1) ||
       status=$?
     [[ "$status" != 0 ]] || break
     # The output could echo the JIT, so log only a fixed cause derived from it.
@@ -513,7 +514,7 @@ run_job() {
     esac
     log "$vm JIT handoff attempt $attempt failed with status $status ($cause)"
     (( attempt == 2 )) && return 1
-    pause 2
+    pause 5
   done
   unset jit
   # shellcheck disable=SC2016 # Expanded in the guest.
@@ -605,6 +606,10 @@ softnet_ready() {
 
 poll() {
   local repo offset running index status=0
+  if [[ ! "$exec_timeout" =~ ^[1-9][0-9]*$ ]]; then
+    log 'expected a positive TART_RUNNERS_EXEC_TIMEOUT in seconds; idling'
+    return 0
+  fi
   pat=$("${limit[@]}" 5 security find-generic-password -s "$service" -a "$account" -w 2>/dev/null) || status=$?
   case "$status" in
     0) ;;
