@@ -23,6 +23,11 @@ set -euo pipefail
 tool=${0##*/}
 printf '%s %s\n' "$tool" "$*" >> "$STATE/calls"
 
+shutdown_guest() {
+  printf '%s\n' "$1" >> "$STATE/shutdowns"
+  kill "$(cat "$1")"
+}
+
 case "$tool" in
   security)
     [[ "$MODE" != missing-key ]] || exit 44
@@ -48,7 +53,18 @@ case "$tool" in
         esac ;;
       clone) test -e "$STATE/vms/$2" || [[ "$2" == "$VANILLA" ]]; mkdir "$STATE/vms/$3" ;;
       set) test -d "$STATE/vms/$2"; [[ "$*" == *'--cpu 3'* && "$*" == *'--memory 6144'* ]] ;;
-      run) printf '%s\n' "$$" > "$STATE/pid-${!#}"; exec /bin/sleep 30 ;;
+      run)
+        name=${!#}
+        if [[ "$name" == *-build-* ]]; then
+          trap 'exit 0' TERM
+          printf '%s\n' "$name" >> "$STATE/boots"
+          printf '%s\n' "$$" > "$STATE/pid-$name"
+          until (( SECONDS >= 45 )); do /bin/sleep 0.2; done
+          exit 1
+        fi
+        printf '%s\n' "$$" > "$STATE/pid-$name"
+        exec /bin/sleep 30
+        ;;
       ip) printf '192.0.2.4\n' ;;
       stop)
         pidfile="$STATE/pid-${!#}"
@@ -57,6 +73,9 @@ case "$tool" in
       delete) rm -rf "$STATE/vms/${2:?}" ;;
       rename)
         [[ "$MODE" != publish-fail || "$2" != *-build-* || "$2" == *-previous ]] || exit 1
+        if [[ "$2" == *-build-* && "$2" != *-previous ]]; then
+          [[ "$(wc -l < "$STATE/shutdowns")" -eq 2 && -f "$STATE/sshd-unloaded" ]]
+        fi
         test ! -e "$STATE/vms/$3"
         mv "$STATE/vms/$2" "$STATE/vms/$3"
         ;;
@@ -64,6 +83,25 @@ case "$tool" in
         case "$2" in
           -i) cat > "$STATE/exec.stdin" ;;
           *)
+            if [[ "$2" == *-build-* ]]; then
+              [[ "$(wc -l < "$STATE/boots")" -eq 2 ]] || exit 1
+              case "$3" in
+                true) [[ "$MODE" != guest-agent-missing ]] || exit 1; touch "$STATE/agent-ready" ;;
+                sudo)
+                  [[ "$4" == -n && -f "$STATE/agent-ready" ]] || exit 1
+                  case "$5" in
+                    launchctl) exec "${@:5}" ;;
+                    /sbin/shutdown)
+                      [[ "$*" == *' -h now' && -f "$STATE/sshd-unloaded" ]] || exit 1
+                      shutdown_guest "$STATE/pid-$2"
+                      ;;
+                    *) exit 1 ;;
+                  esac
+                  ;;
+                *) exit 1 ;;
+              esac
+              exit
+            fi
             if [[ "${3:-}" == true ]]; then exit 0; fi
             touch "$STATE/runner-started"
             case "$MODE" in
@@ -146,6 +184,10 @@ case "$tool" in
         # Redirect Apple's fixed softwareupdate marker into the fake guest.
         sed "s|/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress|$STATE/clt-marker|g" > "$STATE/guest.sh"
         exec /bin/bash "$STATE/guest.sh" ;;
+      'sudo -n /sbin/shutdown -h now')
+        set -- "$STATE"/pid-*-build-*
+        shutdown_guest "$1" ;;
+      *launchctl*) exit 1 ;;
       *) exec /bin/bash -c "$last" ;;
     esac
     ;;
@@ -182,7 +224,7 @@ case "$tool" in
   launchctl)
     case "$1" in
       disable) [[ "$MODE" != sshd-fail ]] || exit 1; touch "$STATE/sshd-disabled" ;;
-      bootout) test -e "$STATE/sshd-disabled" ;;
+      bootout) [[ -f "$STATE/sshd-disabled" && "$MODE" != bootout-fail ]] || exit 1; touch "$STATE/sshd-unloaded" ;;
       *) exit 97 ;;
     esac ;;
   *) exit 98 ;;
@@ -290,7 +332,9 @@ no_clone
 scenario built
 run build-image || fail "image build failed"
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" ]] || fail "build was not renamed into place"
-grep -q 'brew shellenv' "$STATE/guest/.bash_profile" "$STATE/guest/.zprofile" || fail "login shells lack Homebrew"
+called '^tart exec .*sudo -n launchctl disable system/com.openssh.sshd$' ||
+  fail "sshd was not disabled through the restarted guest agent"
+grep -q 'brew shellenv'  "$STATE/guest/.bash_profile" "$STATE/guest/.zprofile" || fail "login shells lack Homebrew"
 [[ -s "$STATE/guest/Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist" &&
    -s "$STATE/guest/Library/LaunchDaemons/org.cirruslabs.tart-guest-daemon.plist" ]] ||
   fail "guest launch services were not installed"
@@ -312,10 +356,15 @@ if run build-image --force; then fail "failed image publication returned success
 [[ "$(ls "$STATE/vms")" == "$TART_RUNNERS_IMAGE" && -f "$STATE/vms/$TART_RUNNERS_IMAGE/old" ]] ||
   fail "failed publication did not restore the previous image"
 
-for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail extract-fail sshd-fail build-signal; do
+for error in uncached checksum-fail clt-fail brew-fail agent-fail plist-fail extract-fail guest-agent-missing sshd-fail bootout-fail build-signal; do
   scenario "$error"
   case "$error" in
     build-signal) terminate_at clt-started build-image ;;
+    guest-agent-missing)
+      if TART_RUNNERS_BOOT_TIMEOUT=5 run build-image; then fail "built an image without a working guest agent"; fi
+      called '^tart exec .* true$' || fail "did not probe the restarted guest agent"
+      ! called '^launchctl ' || fail "changed SSH before proving the guest agent worked"
+      ;;
     *) if run build-image; then fail "failed build returned success"; fi ;;
   esac
   [[ -z "$(ls "$STATE/vms")" ]] || fail "failed build left a VM"
