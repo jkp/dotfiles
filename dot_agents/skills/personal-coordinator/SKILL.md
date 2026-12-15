@@ -214,11 +214,15 @@ items (one bead per key, assignee = owning thread); lineage is T3's.
   keys on PostToolUse; use `t3_thread_launch` for tracked claims.)
 - **`sub:` send restriction:** a `sub:<initiative>/<scope>` thread may
   call `t3_thread_send` **only** to the owner of its open
-  `main:<initiative>` bead, or directly between a project
+  `main:<initiative>` bead, directly between a project
   sub-coordinator and its open same-project sibling worker pool
   (`sub:<initiative>/<project>` ↔
-  `sub:<initiative>/<project>@<host-label>`); sends to any other thread
-  are denied.
+  `sub:<initiative>/<project>@<host-label>`), or to `delegate_task`
+  children it launched itself on this host since coord 0.3.5 was
+  installed, to steer one or send it rework (not children launched into
+  a linked environment); sends to any other thread are denied. The
+  coord README's hook section has the exact conditions; when a send is
+  denied, do what the deny reason says.
 - **Local placement advisory (`PreToolUse` `delegate_task`):** when
   targeting the local host and local `nicely` headroom is low, `coord`
   emits a non-blocking `additionalContext` reminder on Claude/Codex
