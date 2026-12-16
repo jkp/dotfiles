@@ -2,3 +2,7 @@
 # machine without a token that reads it, like CI, would fail `mise install`.
 [tools]
 "github:jkp/coord" = "0.3.8"
+
+# Every gh call goes through coord's shim, which checks merges (coord v2 design 5.2).
+[wrappers.gh]
+command = "{{ env.HOME }}/.local/share/coord/shims/gh"

@@ -225,6 +225,36 @@ while IFS=$'\t' read -r harness event command; do
 done <"$WORK/commands"
 echo "PASS: the hooks run the pinned coord, honour both kill switches, and without coord deny only launches and merges"
 
+# --- The gh shim mise's [wrappers.gh] runs: coord gh, or without coord, deny merges and pass the rest -------
+render on dot_local/share/coord/shims/executable_gh.tmpl </dev/null >"$WORK/gh-shim"
+chmod +x "$WORK/gh-shim"
+mkdir -p "$WORK/real-gh"
+printf '#!/bin/sh\nprintf "real-gh:%%s\\n" "$*" >>"%s"\n' "$WORK/stub.log" >"$WORK/real-gh/gh"
+chmod +x "$WORK/real-gh/gh"
+gh_shim() { # gh_shim <home> <gh arguments...>: the shim as mise runs it, with the real gh on PATH; sets rc and err
+    local home="$1"; shift
+    : >"$WORK/stub.log"
+    rc=0
+    env HOME="$home" PATH="$WORK/real-gh:$PATH" "$WORK/gh-shim" "$@" </dev/null 2>"$WORK/err" || rc=$?
+    err="$(cat "$WORK/err")"
+}
+gh_shim "$WORK/on-home" --repo o/n pr merge 7 --squash
+[[ $rc -eq 0 && "$(head -1 "$WORK/stub.log")" == "pinned:gh -- --repo o/n pr merge 7 --squash" ]] \
+    || fail "the gh shim didn't hand the pinned coord its arguments: $(cat "$WORK/stub.log")"
+for args in "pr merge 7 --squash" "--repo o/n pr merge 7" "api -X PUT repos/o/n/pulls/7/merge" \
+    "api graphql -f query=mutation{mergePullRequest(input:{})}" \
+    "api graphql -f query=mutation{enablePullRequestAutoMerge(input:{})}"; do
+    # shellcheck disable=SC2086 # the words are gh's arguments
+    gh_shim "$WORK/bare-home" $args
+    [[ $rc -ne 0 && -n "$err" && ! -s "$WORK/stub.log" ]] || fail "the gh shim without coord let 'gh $args' through"
+done
+for args in "pr view 7" "pr list --state merged" "api repos/o/n/pulls/7"; do
+    # shellcheck disable=SC2086
+    gh_shim "$WORK/bare-home" $args
+    [[ $rc -eq 0 && "$(cat "$WORK/stub.log")" == "real-gh:$args" ]] || fail "the gh shim without coord didn't pass 'gh $args' to gh"
+done
+echo "PASS: the gh shim runs the pinned coord, and without it denies only merges"
+
 # --- Which hosts get coord, and the config each one gets ---------------------------------------------------
 managed() { "$chezmoi_bin" --source "$HERE" --config "$WORK/none.toml" --destination "$DEST" --override-data \
     "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}}" managed --include files --exclude encrypted </dev/null; }
@@ -233,14 +263,15 @@ hosts="$(sed -n '/^coord:/,/^[^ ]/{/^  hosts:/,/^  [^ ]/s/^    \([A-Za-z0-9.-]*\
 for host in $hosts; do
     for os in darwin linux; do
         m="$(managed "$os" "$host")"
-        for f in .config/coord/config.toml .config/mise/conf.d/coord.toml; do
+        for f in .config/coord/config.toml .config/mise/conf.d/coord.toml .config/mise/conf.d/review-workflow.toml \
+            .local/share/coord/shims/gh; do
             grep -qx "$f" <<<"$m" || fail "$os $host doesn't get $f"
         done
     done
 done
 for machine in "darwin agatas-mac" "linux some-box"; do
     # shellcheck disable=SC2086 # two words: os hostname
-    if managed $machine | grep -E '^(\.config/(coord/|mise/conf\.d/coord)|\.t3/)'; then fail "$machine gets coord"; fi
+    if managed $machine | grep -E '^(\.config/(coord/|mise/conf\.d/(coord|review-workflow))|\.local/share/coord|\.t3/)'; then fail "$machine gets coord"; fi
 done
 cfg=dot_config/coord/config.toml.tmpl
 render on "$cfg" </dev/null >"$WORK/config-store.toml" || fail "a store host's coord config didn't render"

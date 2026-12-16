@@ -1,0 +1,14 @@
+#!/bin/sh
+# gh, as mise runs it for every shell: [wrappers.gh] in ~/.config/mise/conf.d/coord.toml (coord v2 design 5.2).
+# coord gh checks a merge and execs the real gh for everything else. The wrapper names this script, not coord,
+# because mise fails every gh call when a wrapper's target can't run: without coord, only merges are denied.
+# While it runs, mise skips the wrapper, so gh here is the real one.
+c="$HOME/.local/share/mise/installs/github-jkp-coord/{{ includeTemplate "coord-pin" . }}/coord"
+[ -x "$c" ] && exec "$c" gh -- "$@"
+case " $* " in
+*" merge "* | */merge* | *mergePullRequest* | *enablePullRequestAutoMerge*)
+    echo "coord is missing at its pinned path, so gh merges are denied until it is restored: run mise install." >&2
+    exit 1
+    ;;
+esac
+exec gh "$@"
