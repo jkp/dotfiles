@@ -147,6 +147,19 @@ run = "{{ .chezmoi.homeDir }}/.local/bin/dotfiles-apply"
 cron = "0 */5 * * * *"
 {{ $onFail }}
 {{- end }}
+{{- if has "t3-placement-register" $jobs }}
+
+# Reconciles placement read sessions from the cockpit: register-node reissues any
+# 30-day session with under 7 days left and is a no-op otherwise. Daily, so a
+# stretch away or a locked ssh agent still leaves several tries before expiry.
+# Runs in the install run_onchange_after_install-t3-placement keeps at the pinned commit.
+[daemons.t3-placement-register]
+run = "{{ .chezmoi.homeDir }}/.local/bin/mise x -- node scripts/register-node.mjs"
+dir = "{{ .chezmoi.homeDir }}/.local/share/t3-placement-mcp"
+cron = "0 0 9 * * *"
+{{ $onFail }}
+env = { PATH = "{{ .chezmoi.homeDir }}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" }
+{{- end }}
 {{- if has "coord-reconciler" $jobs }}
 
 # coord's one long-running process (coord v2 design 2.6): every 5 minutes it closes the

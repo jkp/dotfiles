@@ -10,7 +10,7 @@ onePasswordAccount: "kirkpatrick.1password.com"
 # pitchfork supervisor and ~/.config/pitchfork-jobs; every other machine,
 # including Linux, gets none of it.
 jobs:
-  tkol: [worktree-reap, git-maintenance, cargo-scratch-clean, backup-exclusions, accounts-backup, network-config-drift, snapshot-thin, docker-prune, scratch-check, nicely-ensure, coord-reconciler, tart-runners]
+  tkol: [worktree-reap, git-maintenance, cargo-scratch-clean, backup-exclusions, accounts-backup, network-config-drift, snapshot-thin, docker-prune, scratch-check, nicely-ensure, t3-placement-register, coord-reconciler, tart-runners]
 
 # Folders kept on the Scratch volume, which Time Machine never snapshots:
 # ~/.<name> links to /Volumes/Scratch/<name>. Create it with `scratch-volume create`.
@@ -33,7 +33,8 @@ nicely:
 # ~/.local/share/t3-placement-mcp on these hosts and serving placement on loopback :9449:
 # Linux under a user systemd unit, macOS as a pitchfork job (a Mac also needs a jobs entry,
 # which ships the supervisor). Each host's T3 registers t3-placement against it; the repo's
-# scripts/register-node.mjs, run on tkol, writes the sessions and host entries.
+# scripts/register-node.mjs, run daily on tkol by the t3-placement-register pitchfork job,
+# writes the sessions and host entries.
 t3Placement:
   rev: d74136f927a5b4f95f3b8bae0ce01396bd81b07f
   hosts:
