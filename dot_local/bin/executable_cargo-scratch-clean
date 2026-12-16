@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Remove old Cargo build output in idle T3 and Antigravity scratch checkouts."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import stat
+import subprocess
+import time
+
+
+def settled_scratch(db, root):
+    # Read only T3's current projections. A missing or changed schema aborts cleanup.
+    rows = db.execute("""
+        SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root),
+               (t.archived_at IS NOT NULL OR (
+                   json_extract(t.payload_json, '$.settledAt') IS NOT NULL
+                   AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'unsettled'
+               )) AND NOT EXISTS (
+                   SELECT 1 FROM orchestration_v2_projection_runs r
+                   WHERE r.thread_id = t.thread_id
+                     AND r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+               )
+        FROM orchestration_v2_projection_threads t
+        LEFT JOIN projection_projects p USING (project_id)
+        WHERE t.deleted_at IS NULL
+    """)
+    settled, busy = set(), set()
+    for path, inactive in rows:
+        if not path:
+            continue
+        parts = Path(path).parts
+        if parts[:len(root.parts)] == root.parts and len(parts) > len(root.parts):
+            (settled if inactive else busy).add(root / parts[len(root.parts)])
+    return settled - busy
+
+
+def old_tree(target, cutoff):
+    device = target.stat().st_dev
+    # Cargo tags the directory, but an unexpected top-level entry can be user data.
+    layout = {
+        'CACHEDIR.TAG', '.rustc_info.json', '.rustdoc_fingerprint.json',
+        'debug', 'release', 'doc', 'tmp',
+        'aarch64-apple-darwin', 'x86_64-apple-darwin',
+        'aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu',
+    }
+    if any(entry.name not in layout for entry in target.iterdir()):
+        return False
+    pending = [target]
+    while pending:
+        path = pending.pop()
+        info = path.lstat()
+        if info.st_dev != device or info.st_mtime >= cutoff or path.name == '.git':
+            return False
+        if stat.S_ISDIR(info.st_mode):
+            pending.extend(path.iterdir())
+    return True
+
+
+def unused(root):
+    opened = subprocess.run(
+        ['/usr/sbin/lsof', '-nP', '-a', '-u', str(os.getuid()), '-F0n'],
+        capture_output=True, check=True, timeout=15,
+    ).stdout
+    prefix = b'n' + os.fsencode(root)
+    return not any(field == prefix or field.startswith(prefix + b'/')
+                   for field in opened.replace(b'\0\n', b'\0').split(b'\0'))
+
+
+def provider_idle(db):
+    return db.execute("""
+        SELECT 1 FROM orchestration_v2_projection_runs
+        WHERE provider = 'antigravity'
+          AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+        LIMIT 1
+    """).fetchone() is None
+
+
+def cargo_target(target, cutoff, copied=False):
+    project = target.parent
+    marker = target / 'CACHEDIR.TAG'
+    if (target != target.resolve() or marker.is_symlink()
+            or not (project / 'Cargo.toml').is_file() or not marker.is_file()
+            or target.stat().st_mtime >= cutoff):
+        return False
+    with marker.open('rb') as tag:
+        if tag.readline(64).strip() != b'Signature: 8a477f597d28d172789f06886806bc55':
+            return False
+    if copied and not (project / '.git').exists():
+        ignore = project / '.gitignore'
+        if not ignore.is_file() or ignore.is_symlink():
+            return False
+        if not {'target', '/target', 'target/', '/target/'}.intersection(ignore.read_text().splitlines()):
+            return False
+    else:
+        git = ['git', '-C', str(project)]
+        if subprocess.run([*git, 'check-ignore', '-q', '--', 'target/'],
+                          capture_output=True, timeout=10).returncode:
+            return False
+        if subprocess.check_output([*git, 'ls-files', '--', 'target/'], timeout=10):
+            return False
+    return old_tree(target, cutoff)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--execute', action='store_true', help='remove eligible targets')
+    args = parser.parse_args()
+    t3 = Path.home() / '.t3'
+    root = t3 / 'scratch'
+    if not root.is_dir() or root != root.resolve():
+        return
+    cutoff = time.time() - 5 * 86400
+    before = shutil.disk_usage(root).free
+    db_path = (t3 / 'userdata/statev2.sqlite').as_uri()
+    removed = 0
+    with sqlite3.connect(f'{db_path}?mode=ro', uri=True, timeout=5) as db:
+        candidates = []
+        for scratch in sorted(settled_scratch(db, root)):
+            if not scratch.is_symlink() and scratch.is_dir():
+                candidates.extend((scratch, target, False) for target in
+                                  [scratch / 'target', *scratch.glob('*/target')])
+        if provider_idle(db):
+            provider = t3 / 'userdata/providers/antigravity'
+            candidates.extend((target.parent, target, True) for target in
+                              provider.glob('*/antigravity-acp/brain/*/scratch/*/target'))
+        for scratch, target, copied in candidates:
+            if not cargo_target(target, cutoff, copied) or not unused(scratch):
+                continue
+            if not (provider_idle(db) if copied else scratch in settled_scratch(db, root)):
+                continue
+            if args.execute:
+                shutil.rmtree(target)
+                removed += 1
+                print(f'Removed {target}', flush=True)
+            else:
+                print(f'Would remove {target}', flush=True)
+    after = shutil.disk_usage(root).free
+    print(f'{removed} Cargo targets removed. Free space {before / 2**30:.1f} → {after / 2**30:.1f} GiB.')
+
+
+if __name__ == '__main__':
+    main()
