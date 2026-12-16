@@ -294,7 +294,7 @@ if render on "$cfg" </dev/null >/dev/null 2>&1; then fail "a store host without 
 mv "$WORK/metadata.json" "$beads/.beads/metadata.json"
 echo "PASS: every coord host gets coord, others don't, and [store] comes from the host's coord workspace or is left out"
 
-# The hooks run the pinned coord, so a pin below the floor, or none, fails the render instead of shipping.
+# The hooks run the pinned coord, so a pin below the v2 floor, or none, fails the render instead of shipping.
 pin_render() { # pin_render <name> <pin file content, or - for none>
     local src="$WORK/pin-$1"
     mkdir -p "$src/dot_config/coord" "$src/dot_config/mise/conf.d"
@@ -304,12 +304,12 @@ pin_render() { # pin_render <name> <pin file content, or - for none>
     render on "$cfg" false "$src" </dev/null >/dev/null 2>"$WORK/pin-$1.err"
 }
 pin_render ok "$(cat "$HERE/dot_config/mise/conf.d/coord.toml")" || fail "the shipped pin fails the render: $(cat "$WORK/pin-ok.err")"
-for bad in '"0.3.5"' '"0.3.6-rc.1"' '"latest"' '""'; do
+for bad in '"0.3.8"' '"0.4.0-rc.1"' '"latest"' '""'; do
     if pin_render bad "$(printf '[tools]\n"github:jkp/coord" = %s\n' "$bad")"; then fail "the pin $bad rendered"; fi
     grep -q 'conf.d/coord.toml' "$WORK/pin-bad.err" || fail "the failure for the pin $bad must name the pin file: $(cat "$WORK/pin-bad.err")"
 done
 if pin_render none -; then fail "a missing pin file rendered"; fi
-echo "PASS: only a release pin at or above the floor renders"
+echo "PASS: only a v2 release pin renders"
 
 # The rendered config loads in a real coord: it reaches for the (unroutable) store, exit 69, instead of
 # rejecting the config, exit 78. Never the real store: the fixture names a TEST-NET address.
