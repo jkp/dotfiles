@@ -1,0 +1,37 @@
+{{- $ks := .tailscaleKillSwitch -}}
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Tailscale system policies (https://tailscale.com/kb/1315/mdm-keys) for the
+     Standalone app. Installed by run_after_tailscale-kill-switch.sh. -->
+<plist version="1.0">
+<dict>
+  <key>PayloadType</key><string>Configuration</string>
+  <key>PayloadVersion</key><integer>1</integer>
+  <key>PayloadIdentifier</key><string>co.kirkconsulting.tailscale-kill-switch</string>
+  <key>PayloadUUID</key><string>C67933C6-B12F-4F03-9322-8CEBA9513271</string>
+  <key>PayloadDisplayName</key><string>Tailscale kill switch</string>
+  <key>PayloadDescription</key><string>Forces a Mullvad exit node through Tailscale; no internet without one.</string>
+  <key>PayloadOrganization</key><string>Kirk Consulting</string>
+  <key>PayloadScope</key><string>System</string>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadType</key><string>io.tailscale.ipn.macsys</string>
+      <key>PayloadVersion</key><integer>1</integer>
+      <key>PayloadIdentifier</key><string>co.kirkconsulting.tailscale-kill-switch.policies</string>
+      <key>PayloadUUID</key><string>8A95FFC7-17CE-47A0-93FB-363FD692884D</string>
+      <key>PayloadDisplayName</key><string>Tailscale system policies</string>
+      <key>ExitNodeID</key><string>auto:any</string>
+      <key>AllowedSuggestedExitNodes</key>
+      <array>
+{{- range $ks.exitNodes }}
+        <string>{{ . }}</string>
+{{- end }}
+      </array>
+      <key>AlwaysOn.Enabled</key><true/>
+      <key>AlwaysOn.OverrideWithReason</key><true/>
+      <key>ReconnectAfter</key><string>{{ $ks.reconnectAfter }}</string>
+    </dict>
+  </array>
+</dict>
+</plist>
