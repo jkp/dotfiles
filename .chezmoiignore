@@ -88,6 +88,12 @@ load-colima.sh
 accounts-backup-secrets.sh
 {{ end }}
 
+# Tailscale kill-switch profile only on Macs listed in .chezmoidata.yaml.
+{{ if or (ne .chezmoi.os "darwin") (not (has .chezmoi.hostname .tailscaleKillSwitch.hosts)) }}
+.config/tailscale/kill-switch.mobileconfig
+tailscale-kill-switch.sh
+{{ end }}
+
 # Repo tests, not dotfiles
 tests
 

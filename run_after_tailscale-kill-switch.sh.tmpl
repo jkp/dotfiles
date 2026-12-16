@@ -1,0 +1,35 @@
+{{- if and (eq .chezmoi.os "darwin") (has .chezmoi.hostname .tailscaleKillSwitch.hosts) -}}
+#!/bin/bash
+# Keep the Tailscale kill-switch profile installed (~/.config/tailscale/kill-switch.mobileconfig).
+# macOS only installs a profile after you approve it in System Settings, so until the
+# installed policies match, this opens it there on every interactive apply.
+# The same policies written to user defaults (Tailscale's no-MDM test method) are
+# removed once the profile holds them, as Tailscale asks before managing by profile.
+set -euo pipefail
+profile="$HOME/.config/tailscale/kill-switch.mobileconfig"
+managed="/Library/Managed Preferences/io.tailscale.ipn.macsys.plist"
+userprefs="$HOME/Library/Preferences/io.tailscale.ipn.macsys.plist"
+keys=(ExitNodeID AllowedSuggestedExitNodes AlwaysOn.Enabled AlwaysOn.OverrideWithReason ReconnectAfter)
+
+# Installed when every policy key in the managed preferences equals the profile's.
+installed() {
+  /usr/bin/python3 -I - "$profile" "$managed" "${keys[@]}" <<'PY'
+import plistlib, sys
+src, dst, keys = sys.argv[1], sys.argv[2], sys.argv[3:]
+want = plistlib.load(open(src, "rb"))["PayloadContent"][0]
+try:
+    have = plistlib.load(open(dst, "rb"))
+except (OSError, plistlib.InvalidFileException):
+    sys.exit(1)
+sys.exit(0 if all(want.get(k) == have.get(k) for k in keys) else 1)
+PY
+}
+
+if installed; then
+  for k in "${keys[@]}"; do defaults delete "$userprefs" "$k" 2>/dev/null || true; done
+  exit 0
+fi
+echo "Tailscale kill-switch profile not installed (or out of date): approve it in System Settings > General > Device Management."
+[ -t 0 ] && open "$profile"
+exit 0
+{{ end -}}

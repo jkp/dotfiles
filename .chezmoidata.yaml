@@ -86,3 +86,33 @@ coord:
   # delegate_task and t3_thread_launch, in both Claude and Codex. Off switch:
   # `coord disable` / `coord enable` (no apply or restart).
   onFailureBlock: true
+
+# Tailscale as the VPN kill switch, on these Macs: a configuration profile forces
+# an exit node chosen from exitNodes (Mullvad, by node ID from `tailscale status
+# --json`); with none reachable there is no internet. AlwaysOn allows a disconnect
+# with a reason (captive portals); Tailscale reconnects after reconnectAfter.
+tailscaleKillSwitch:
+  hosts: [tkol]
+  reconnectAfter: 10m
+  exitNodes:
+    - n7N41v5Rgy11CNTRL # gb-glw-wg-002
+    - npNoD3LstD11CNTRL # gb-glw-wg-001
+    - n62G177bu311CNTRL # gb-lon-wg-305
+    - nBYbENTpR211CNTRL # gb-lon-wg-004
+    - nGDS8QP3oE11CNTRL # gb-lon-wg-001
+    - nUDE48DLKG11CNTRL # gb-lon-wg-308
+    - nW5o3SNBEN11CNTRL # gb-lon-wg-102
+    - nWzi8s5xTM11CNTRL # gb-lon-wg-005
+    - nXDi34W9JB11CNTRL # gb-lon-wg-306
+    - nYYz8LLGn321CNTRL # gb-lon-wg-006
+    - nc9Jsx2wAS11CNTRL # gb-lon-wg-008
+    - ndnR8vcsBr11CNTRL # gb-lon-wg-103
+    - nehj53fta721CNTRL # gb-lon-wg-101
+    - nmNZx6xGEm11CNTRL # gb-lon-wg-003
+    - nuJbgB1RB511CNTRL # gb-lon-wg-002
+    - ny1B5w7Lb921CNTRL # gb-lon-wg-007
+    - nB2LNCcUNd11CNTRL # gb-mnc-wg-003
+    - nEN1cHaLaq11CNTRL # gb-mnc-wg-001
+    - nUeopBCEWz11CNTRL # gb-mnc-wg-202
+    - nhrTdMqKjn11CNTRL # gb-mnc-wg-002
+    - nt1YJG171n11CNTRL # gb-mnc-wg-004
