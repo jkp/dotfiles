@@ -185,6 +185,6 @@ When pushing updates to an existing PR that has received review comments:
 3. **Post responses via `gh pr comment`** so the reviewer sees your thinking alongside the new commits
 4. **Then push** - this triggers CI rebuild and re-review with full context available
 
-**Why this matters**: The push triggers automated review. If your rationale for decisions isn't in the PR comments, the reviewer (human or automated) can't understand your reasoning and may re-raise the same concerns.
+**Why this matters**: Where the repository reviews in CI, the push triggers automated review (otherwise follow its AGENTS.md). If your rationale for decisions isn't in the PR comments, the reviewer (human or automated) can't understand your reasoning and may re-raise the same concerns.
 
 This is guidance, not a hard rule - use judgment for trivial updates or when there are no substantive comments to address.

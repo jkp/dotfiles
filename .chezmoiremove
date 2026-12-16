@@ -29,3 +29,5 @@ Library/LaunchAgents/co.kirkconsulting.safari-tabs-export.plist
 # 2026-12-08 (Tue): moved to ~/.config/pitchfork-jobs (run by co.kirkconsulting.pitchfork);
 # run_onchange_after_load-pitchfork boots out the old agent.
 Library/LaunchAgents/co.kirkconsulting.t3-placement-mcp.plist
+# 2026-12-16 (Wed): coord v2 cutover (design 6.2): coord brief gate replaces the gate's procedure.
+.agents/skills/jamie-merge-gate/GATE.md

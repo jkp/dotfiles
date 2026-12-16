@@ -1,7 +1,7 @@
 # Jamie's merge-gate rules
 
 Growing judgement for the personal gate in [SKILL.md](SKILL.md).
-The gate in [GATE.md](GATE.md) applies every rule here on every PR.
+The gate applies every rule here on every PR (`coord brief gate`).
 This file holds **merge-authority rules only** (not code-review checks).
 It is Jamie's, not team policy. Edit only through the capture process
 at the bottom.
@@ -128,6 +128,28 @@ Regardless of tier or rule answers, these always ESCALATE:
   test cleanup; the gate checked runtime was unchanged but had no
   question about review strength (no rule).
 
+## Escape capture
+
+When Jamie corrects a PR, catches an escape in a spot check, or finds a
+problem after merge:
+
+1. Record it: `coord attest audit <owner>/<name>#<n> --outcome escape --ref
+   <where Jamie said so>`, whether or not a rule results.
+2. Route the miss. A **code-review miss** (bug, behavioural regression,
+   unnecessary coupling, over-broad check or task inputs, weak test) is
+   fixed in `review-workflow`, the repository's `AGENTS.md` or a
+   deterministic check; stop there and add no rule here. A
+   **merge-authority miss** (a reviewed, green PR that should have
+   escalated to Jamie) continues.
+3. Classify it: no rule existed, a rule's answer was wrong, the gate
+   looked at the wrong scope, or the risk profile was wrong.
+4. Draft the change in the capture format below, describing Jamie's
+   example without naming the repository or PR. Show him the draft and
+   append it only on his approval.
+
+Fixing the one PR without the rule, or without the upstream fix, is a
+half-finished job.
+
 ## Capture format (for new or tightened rules)
 
 Only merge-authority misses belong here (code-review misses go into
@@ -147,4 +169,4 @@ exactly this shape and show it to Jamie before appending above:
 ```
 
 Keep repository names, PR links and client details out of rules: this
-file is published. The PR link goes in that repository's sampling log.
+file is published. The PR link goes in the escape's audit row.

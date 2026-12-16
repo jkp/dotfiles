@@ -17,15 +17,10 @@ mission.
 
 ## Step 1: resolve the shared `coord` tracker
 
-Read `beads_dir` from `~/.config/coord/config.toml`:
-
-```bash
-raw=$(sed -n 's/^beads_dir[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' ~/.config/coord/config.toml)
-beads_dir="${raw/#\~/$HOME}"
-```
-
-If `~/.config/coord/config.toml` or `bd` is missing, tell Jamie in one line and
-stop rather than guessing a path.
+Find the `jkp/coord` project's tracker with `personal-beads` project discovery
+(the `coord-beads` workspace beside the `jkp/coord` checkout) and set
+`beads_dir` to it. If there is none on this host, or `bd` is missing, tell
+Jamie in one line and stop rather than guessing a path.
 
 ## Step 2: gather minimal forensic context (no secrets)
 
@@ -70,16 +65,13 @@ EOF
 
 ### Optional ping if a triage coordinator is already active
 
-Check whether a `main:workflow-triage*` coordinator is currently open:
+Check `coord status` for an open `workflow-triage-*` initiative, and read its
+owner with `coord initiative show <key> --json` (`owner_thread`).
 
-```bash
-bd -C "$beads_dir" list --status open --label coord:main --json
-```
-
-Only if **all** of these hold — (1) an open `main:workflow-triage*` bead exists,
-(2) its `assignee` is a different thread from `$T3CODE_THREAD_ID`, and (3) this
-thread is allowed to call `t3_thread_send` (skip silently in delegated children
-and `sub:` threads) — send a single one-line `t3_thread_send` to that owner:
+Only if **all** of these hold — (1) such an initiative is open, (2) its owner is
+a different thread from `$T3CODE_THREAD_ID`, and (3) this is not a delegated
+child (skip silently there) — send a single one-line `t3_thread_send` with
+`freshContext` to that owner:
 `New workflow-triage item: <bead-id> — <title>`. If the send fails (for example,
 the triage thread is on another host whose `environmentId` is unknown), ignore
 the ping error — the bead in the shared tracker is already durable. Otherwise

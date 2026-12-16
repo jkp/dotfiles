@@ -51,6 +51,10 @@ for tool in "${gate_tools[@]}"; do
 done
 [[ -z "$(find "$dest/$gate" -name __pycache__)" ]] || fail "the merge-gate tools wrote bytecode into the skill"
 
+# The coordinator skill's ceiling (coord v2 design 10.2): raise it only with Jamie's approval.
+lines=$(( $(wc -l <"$skills/personal-coordinator/SKILL.md") ))
+(( lines <= 200 )) || fail "personal-coordinator/SKILL.md is $lines lines, over its 200-line ceiling"
+
 # Portable and publishable: no home paths, no project mappings in the skills.
 if grep -rnE '/Users/|/home/' "$skills"; then fail "home path in a skill"; fi
 [[ ! -d "$skills/personal-beads/references" ]] || fail "project mappings belong in tracker workspaces"

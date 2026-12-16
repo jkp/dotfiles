@@ -30,9 +30,8 @@ hunting for things to check:
 - **Jobs you started** — background shells, running subagents/delegates, PR
   watches, deploys, long test runs. Check them, don't assume they finished clean.
 - **`coord` & T3 ownership** *(when `coord` is installed and inside a T3 thread)* —
-  `coord status` (any open `main:`, `sub:`, `sidequest:`, or `incident:` key owned by this
-  thread that must be closed before settling; if `main:`, `coord show <slug>`
-  for open `sub:` streams).
+  `coord status` (any open initiative owned by this thread must be closed before
+  settling; `coord initiative show <key>` for its record).
 - **Linked threads / tickets** — any thread, GitHub issue, or ticket referenced
   in this session. Someone may have replied.
 - **Working tree** — uncommitted or stashed changes you forgot about.
@@ -95,8 +94,8 @@ TODO you left, the flaky test you worked around, the ugly code you noticed in
 passing, the follow-up idea. Omit or write "none" if there aren't any.
 
 For each item, recommend one disposition:
-- **Record** — worth keeping outside this transcript (via `coord finding add`,
-  an issue, or a durable doc/memory note), or
+- **Record** — worth keeping outside this transcript (via a bead
+  (`personal-beads`), an issue, or a durable doc/memory note), or
 - **Drop** — low value / not worth tracking. Default to dropping minor nits
   rather than hoarding everything.
 
@@ -124,18 +123,17 @@ End with an explicit verdict. One of:
 
 **The settle test is mission completion + durability.** A thread is ready to
 close as soon as its §1 Goal is met (or moot) and every surviving artifact or
-decision worth keeping exists outside scrollback (a merged commit, a `coord`
-finding, an issue, a doc, or a message).
+decision worth keeping exists outside scrollback (a merged commit, a bead,
+an issue, a doc, or a message).
 
 **When the user says to close/settle (after a recap):**
-1. Flush only the §5 items the user wants to keep (e.g. `coord finding add --key <key> "<title>"`, issue, or doc) and drop the rest.
+1. Flush only the §5 items the user wants to keep (e.g. a bead, issue, or doc) and drop the rest.
 2. Unwatch any watched PRs (`unwatch_pull_request`, in T3).
-3. Close any `coord` keys owned by this thread. If the key's
-   `initiative:<key>` record bead is still active, pass a handoff with
-   a separate `Open decisions:` line.
+3. Close any initiative this thread owns, with a handoff that has a separate
+   `Open decisions:` line.
 
    ```fish
-   coord close main:example --handoff 'Delivered the reviewed changes.
+   coord initiative close example --handoff 'Delivered the reviewed changes.
    Open decisions: none'
    ```
 

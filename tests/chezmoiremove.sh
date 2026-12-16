@@ -35,7 +35,8 @@ for os in darwin linux; do
         Library/LaunchAgents/co.kirkconsulting.backup-exclusions.plist \
         Library/LaunchAgents/co.kirkconsulting.network-config-drift.plist \
         Library/LaunchAgents/co.kirkconsulting.safari-tabs-export.plist \
-        Library/LaunchAgents/co.kirkconsulting.t3-placement-mcp.plist | sort)"
+        Library/LaunchAgents/co.kirkconsulting.t3-placement-mcp.plist \
+        .agents/skills/jamie-merge-gate/GATE.md | sort)"
     [[ "$got" == "$want" ]] || fail "$os entries are not the dropped configs: $got"
 
     managed="$(cz "$os" --destination "$WORK/empty" managed --include all)"
