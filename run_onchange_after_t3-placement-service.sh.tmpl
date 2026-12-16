@@ -10,6 +10,8 @@ checkout="$HOME/{{ $checkout }}"
 if [ ! -d "$checkout/.git" ]; then
   GIT_TERMINAL_PROMPT=0 git -c credential.helper= clone -q https://github.com/jkp/t3-placement-mcp.git "$checkout"
 fi
+# Other accounts share these hosts: never start a server that lets them in (jkp/t3-placement-mcp#2).
+grep -q loopbackPeerUid "$checkout/src/http-server.mjs" || { echo "t3-placement: $checkout predates the same-user check; git pull there, then apply again" >&2; exit 1; }
 (cd "$checkout" && mise trust -q && mise install -q && mise x -- npm ci --silent)
 systemctl --user daemon-reload
 systemctl --user enable t3-placement-mcp.service
