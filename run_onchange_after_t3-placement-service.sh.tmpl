@@ -16,4 +16,6 @@ grep -q loopbackPeerUid "$checkout/src/http-server.mjs" || { echo "t3-placement:
 systemctl --user daemon-reload
 systemctl --user enable t3-placement-mcp.service
 systemctl --user restart t3-placement-mcp.service
+# coord v2 retires the snooze-keeper. Its unit file stays for a rollback until cutover step 11.
+systemctl --user disable --now t3-snooze-keeper.service 2>/dev/null || true
 {{ end -}}

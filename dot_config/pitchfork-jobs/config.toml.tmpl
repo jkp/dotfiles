@@ -137,13 +137,12 @@ boot_start = true
 retry = true
 {{ $onFail }}
 {{- end }}
-{{- if and (has "t3-snooze-keeper" $jobs) (stat (joinPath (toString .chezmoi.homeDir) "Work/personal/t3-placement-mcp/src/snooze-keeper.mjs")) }}
+{{- if has "coord-reconciler" $jobs }}
 
-# Event-driven loopback keeper subscribing to T3's orchestration.subscribeShell
-# stream so agent-launched sub-coordinators stay indefinitely snoozed until settled.
-[daemons.t3-snooze-keeper]
-run = "{{ .chezmoi.homeDir }}/.local/bin/mise x -- node src/snooze-keeper.mjs"
-dir = "{{ .chezmoi.homeDir }}/Work/personal/t3-placement-mcp"
+# coord's one long-running process (coord v2 design 2.6): every 5 minutes it closes the
+# initiative of an owner thread that was archived. It runs the pinned coord.
+[daemons.coord-reconciler]
+run = "{{ .chezmoi.homeDir }}/.local/share/mise/installs/github-jkp-coord/{{ includeTemplate "coord-pin" . }}/coord reconcile"
 boot_start = true
 retry = true
 {{ $onFail }}

@@ -9,6 +9,11 @@ set -euo pipefail
 for old in accounts-backup-run accounts-backup-stale accounts-backup-verify backup-exclusions network-config-drift safari-tabs-export t3-placement-mcp; do
     launchctl bootout "gui/$(id -u)/co.kirkconsulting.$old" 2>/dev/null || true
 done
+# Daemons dropped from the jobs config run in their own process group, so they outlive the
+# supervisor's restart: stop them while the old supervisor still knows them.
+for old in t3-snooze-keeper; do
+    "$HOME/.local/bin/mise" exec pitchfork -- pitchfork stop "global/$old" >/dev/null 2>&1 || true
+done
 label=co.kirkconsulting.pitchfork
 launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
 # bootout returns before the old job has exited, and bootstrap fails (5) until it has.

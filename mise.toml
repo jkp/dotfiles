@@ -172,6 +172,54 @@ mise doctor 2>&1 | grep -E "(version|error|warning)" | head -5 || echo "  ✓ He
 """
 
 # =============================================================================
+# Fleet
+# =============================================================================
+
+[tasks.fleet-deploy]
+description = "Apply a pushed dotfiles commit on every coord host, then check they agree"
+usage = 'arg "<sha>" help="The commit to apply, pushed to origin: usually main after a merge"'
+shell = "bash -c"
+# coord v2 design 5.5. On each host in .chezmoidata.yaml coord.hosts (this one locally, the rest over
+# ssh): a detached-worktree `chezmoi apply` of <sha>, `mise install`, then `coord fleet report --json`.
+# Hosts with a store record theirs and `coord status --fleet` compares them; a host without one (its
+# value is "") is compared here with the first that has one. A coord with no fleet command (a rollback
+# to v1, design 7.6) skips both checks. Raw: chezmoi's templates, not mise's.
+run = '''{% raw %}
+set -euo pipefail
+export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+sha="$usage_sha"
+here="$(chezmoi execute-template '{{ .chezmoi.hostname }}')"
+hosts="$(chezmoi --source "$PWD" execute-template '{{ range $h, $_ := .coord.hosts }}{{ $h }} {{ end }}')"
+# bash reads main whole before running it, so nothing in it can read the rest of the script from stdin.
+step='main() {
+  set -euo pipefail
+  export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+  local src="$HOME/.local/share/chezmoi" tmp exclude=""
+  tmp="$(mktemp -d)/src"
+  git -C "$src" fetch -q origin
+  git -C "$src" worktree add -q --detach "$tmp" "$1"
+  [ "$(uname)" = Darwin ] || exclude=--exclude=encrypted
+  chezmoi apply --source "$tmp" $exclude >&2
+  git -C "$src" worktree remove --force "$tmp"
+  cd ~ && mise install -q >&2
+  if mise x -- coord fleet report --help >/dev/null 2>&1; then mise x -- coord fleet report --json; fi
+}
+main "$@" </dev/null'
+reports="$(mktemp)"
+for h in $hosts; do
+  echo "== $h" >&2
+  if [ "$h" = "$here" ]; then bash -c "$step" step "$sha"; else ssh "$h" bash -s "$sha" <<<"$step"; fi >>"$reports" ||
+    { echo "fleet-deploy: $h failed, so the hosts after it in [ $hosts] were not deployed" >&2; exit 1; }
+done
+[ -s "$reports" ] || { echo "fleet-deploy: the pinned coord has no fleet report, so the hosts were not compared" >&2; exit 0; }
+drift="$(jq -rs '(map(select(.stored))[0]) as $ref | .[] | select(.stored | not) as $r | $r.components[] as $c
+  | $ref.components[] | select(.component == $c.component and . != $c)
+  | "\($r.host) \($c.component) \($c.version) differs from \($ref.host) \(.version)"' "$reports")"
+[ -z "$drift" ] || { echo "fleet-deploy: a host without a store differs from the fleet:" >&2; echo "$drift" >&2; exit 1; }
+cd ~ && mise x -- coord status --fleet
+{% endraw %}'''
+
+# =============================================================================
 # Testing
 # =============================================================================
 
