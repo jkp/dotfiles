@@ -1,6 +1,6 @@
 {{- if eq .chezmoi.os "darwin" -}}
 #!/bin/bash
-# Window and Spaces settings, as on tkol. Codex.spoon hides workspaces by
+# Window, Spaces and AirPlay settings, as on tkol. Codex.spoon hides workspaces by
 # parking windows off-screen, so macOS mustn't reorder Spaces or jump between
 # them on its own. Reruns whenever this file changes.
 set -euo pipefail
@@ -18,6 +18,11 @@ defaults write com.apple.WindowManager EnableTiledWindowMargins -bool false
 defaults write com.apple.WindowManager HideDesktop -bool true
 defaults write com.apple.WindowManager AutoHide -bool true
 defaults write com.apple.WindowManager AppWindowGroupingBehavior -int 0
+
+# AirPlay Receiver off: nothing casts to this Mac, and it listens on 5000/7000
+# on every network. Apple's key really is spelled "Reciever".
+defaults -currentHost write com.apple.controlcenter AirplayRecieverEnabled -bool false
+killall ControlCenter || true # relaunches and closes the receiver's ports
 
 killall Dock || true # Dock owns Spaces and WindowManager; it relaunches with these
 {{ end -}}
