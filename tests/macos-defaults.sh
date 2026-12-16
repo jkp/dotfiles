@@ -37,7 +37,9 @@ want=(
     "defaults write com.apple.WindowManager HideDesktop -bool true"
     "defaults write com.apple.WindowManager AutoHide -bool true"
     "defaults write com.apple.WindowManager AppWindowGroupingBehavior -int 0"
+    "defaults -currentHost write com.apple.controlcenter AirplayRecieverEnabled -bool false"
 )
 for w in "${want[@]}"; do grep -qxF "$w" "$WORK/calls" || fail "missing: $w"; done
 [[ "$(tail -1 "$WORK/calls")" == "killall Dock" ]] || fail "Dock isn't restarted last: $(cat "$WORK/calls")"
-echo "PASS: writes tkol's window and Spaces settings, then restarts the Dock"
+grep -qxF "killall ControlCenter" "$WORK/calls" || fail "ControlCenter isn't restarted, so AirPlay Receiver keeps listening"
+echo "PASS: writes tkol's window, Spaces and AirPlay settings, then restarts ControlCenter and the Dock"
