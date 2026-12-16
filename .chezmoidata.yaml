@@ -29,6 +29,14 @@ nicely:
   supervised:
     - orchestra
 
+# t3-placement-mcp (jkp/t3-placement-mcp) on Linux workers, by hostname: its checkout,
+# relative to ~. Each gets a user systemd unit serving placement on loopback :9449, and
+# its T3 registers t3-placement against it. tkol runs the pitchfork job instead.
+# Sessions and host entries come from the repo's register-node, run on tkol.
+t3Placement:
+  orchestra: Development/t3-placement-mcp
+  supertest-dev-01: src/t3-placement-mcp
+
 # Agent plugins for Claude Code and Codex, from GitHub marketplaces.
 # modify_ templates declare them; run_onchange_after_install-agent-skills installs them.
 agentPlugins:

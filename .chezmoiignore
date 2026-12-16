@@ -141,6 +141,11 @@ load-pitchfork.sh
 .local/bin/tart-runners
 {{ end }}
 
+# t3-placement only on the Linux workers listed in .chezmoidata.yaml (t3Placement).
+{{ if not (and (eq .chezmoi.os "linux") (hasKey .t3Placement .chezmoi.hostname)) }}
+.config/systemd/user/t3-placement-mcp.service
+{{ end }}
+
 # nicely only on the hosts listed in .chezmoidata.yaml (nicely.hosts).
 {{ if not (has .chezmoi.hostname .nicely.hosts) }}
 .config/mise/conf.d/nicely.toml
