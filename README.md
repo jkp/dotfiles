@@ -26,8 +26,9 @@ mise run test
 
 ## coord hooks
 
-On the hosts in `.chezmoidata.yaml` (`coord.hosts`), Claude, Codex, and Antigravity run `coord hook` on delegates and
-launches. To turn them off at once, with no apply or restart (fish):
+On the hosts in `.chezmoidata.yaml` (`coord.hosts`), Claude, Codex, and Antigravity run the pinned `coord hook` on
+launches, merges and the other calls coord guards; without it, launches and merges are denied. To turn the hooks off
+at once, with no apply or restart (fish):
 
 ```fish
 coord disable   # off (writes ~/.config/coord/hooks-off)

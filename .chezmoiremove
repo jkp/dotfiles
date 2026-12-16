@@ -29,5 +29,12 @@ Library/LaunchAgents/co.kirkconsulting.safari-tabs-export.plist
 # 2026-12-08 (Tue): moved to ~/.config/pitchfork-jobs (run by co.kirkconsulting.pitchfork);
 # run_onchange_after_load-pitchfork boots out the old agent.
 Library/LaunchAgents/co.kirkconsulting.t3-placement-mcp.plist
-# 2026-12-16 (Wed): coord v2 cutover (design 6.2): coord brief gate replaces the gate's procedure.
+# 2026-12-16 (Wed): coord v2 cutover (design 6.2, 6.3): coord brief gate, gate, verdict and the
+# in-process merge check replace the gate's procedure, its programs, beads-dir and run-hook.
 .agents/skills/jamie-merge-gate/GATE.md
+.agents/skills/jamie-merge-gate/check-verdict
+.agents/skills/jamie-merge-gate/init-verdict-store
+.agents/skills/jamie-merge-gate/record-verdict
+.agents/skills/jamie-merge-gate/verdict_store.py
+.config/jamie-merge-gate
+.config/coord/run-hook

@@ -36,7 +36,9 @@ for os in darwin linux; do
         Library/LaunchAgents/co.kirkconsulting.network-config-drift.plist \
         Library/LaunchAgents/co.kirkconsulting.safari-tabs-export.plist \
         Library/LaunchAgents/co.kirkconsulting.t3-placement-mcp.plist \
-        .agents/skills/jamie-merge-gate/GATE.md | sort)"
+        .agents/skills/jamie-merge-gate/GATE.md .agents/skills/jamie-merge-gate/check-verdict \
+        .agents/skills/jamie-merge-gate/init-verdict-store .agents/skills/jamie-merge-gate/record-verdict \
+        .agents/skills/jamie-merge-gate/verdict_store.py .config/jamie-merge-gate .config/coord/run-hook | sort)"
     [[ "$got" == "$want" ]] || fail "$os entries are not the dropped configs: $got"
 
     managed="$(cz "$os" --destination "$WORK/empty" managed --include all)"
