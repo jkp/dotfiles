@@ -93,8 +93,7 @@ coord:
   hosts:
     orchestra: true
     tkol: true
-    # No store credentials until jkp/network-config#145 deploys coord-only credentials.
-    supertest-dev-01: false
+    supertest-dev-01: true
   # J-Dog 12/3: fail loudly. A coord hook that crashes or times out blocks
   # delegate_task and t3_thread_launch, in both Claude and Codex. Off switch:
   # `coord disable` / `coord enable` (no apply or restart).
