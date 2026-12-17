@@ -3,7 +3,7 @@
 [tools]
 # review-workflow needs Python 3.13 or later. `python` installs that runtime privately for this tool
 # and leaves the host's own Python alone. A project that pins its own ref repeats it.
-"pypi:git+https://github.com/supertest-ai/review-workflow.git" = { version = "7264386e55c831383c3a053c1e871c7ced583c7c", python = "3.13" }
+"pypi:git+https://github.com/supertest-ai/review-workflow.git" = { version = "082605c05eb028557c588d1389abd649cbac423f", python = "3.13" }
 
 [tasks.review]
 description = "Tree-bound local review of the current branch"
