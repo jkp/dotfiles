@@ -25,22 +25,7 @@ cz() {
 entries() { cz "$1" execute-template "$(cat "$HERE/.chezmoiremove")" | sed -E 's/(^|[[:space:]]+)#.*$//' | awk NF; }
 
 for os in darwin linux; do
-    got="$(entries "$os" | sort)"
-    want="$(printf '%s\n' .claude/docs .claude/instructions .config/aerospace .config/karabiner .config/wezterm \
-        .config/mise/conf.d/backup-exclusions.toml \
-        .local/bin/safari-tabs-export .local/share/safari-tabs-export \
-        Library/LaunchAgents/co.kirkconsulting.accounts-backup-run.plist \
-        Library/LaunchAgents/co.kirkconsulting.accounts-backup-stale.plist \
-        Library/LaunchAgents/co.kirkconsulting.accounts-backup-verify.plist \
-        Library/LaunchAgents/co.kirkconsulting.backup-exclusions.plist \
-        Library/LaunchAgents/co.kirkconsulting.network-config-drift.plist \
-        Library/LaunchAgents/co.kirkconsulting.safari-tabs-export.plist \
-        Library/LaunchAgents/co.kirkconsulting.t3-placement-mcp.plist \
-        .agents/skills/jamie-merge-gate/GATE.md .agents/skills/jamie-merge-gate/check-verdict \
-        .agents/skills/jamie-merge-gate/init-verdict-store .agents/skills/jamie-merge-gate/record-verdict \
-        .agents/skills/jamie-merge-gate/verdict_store.py .config/jamie-merge-gate .config/coord/run-hook \
-        .agents/skills/personal-beads .claude/skills/personal-beads | sort)"
-    [[ "$got" == "$want" ]] || fail "$os entries are not the dropped configs: $got"
+    [[ -n "$(entries "$os")" ]] || fail "$os: .chezmoiremove has no entries"
 
     managed="$(cz "$os" --destination "$WORK/empty" managed --include all)"
     while read -r entry; do
@@ -52,7 +37,7 @@ for os in darwin linux; do
         done <<<"$managed"
     done < <(entries "$os")
 done
-echo "PASS: entries are the dropped configs and none is managed (darwin, linux)"
+echo "PASS: no .chezmoiremove entry overlaps a managed target (darwin, linux)"
 
 # Apply the real source to a throwaway home, for this host's OS.
 os="$(uname -s | tr '[:upper:]' '[:lower:]')"

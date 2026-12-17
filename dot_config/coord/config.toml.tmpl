@@ -2,12 +2,16 @@
 # with a key it doesn't know, so add keys only after the binary that reads them.
 {{- /* The pin's floor is the first coord that reads this config; below it the render fails. */ -}}
 {{- $_ := includeTemplate "coord-pin" . }}
-{{- $credFile := joinPath .chezmoi.homeDir ".config/beads/credentials" }}
-{{- if stat $credFile }}
-{{- /* The store address comes from the first [host:port] INI section header in
-       ~/.config/beads/credentials (provisioned by Ansible); neither the address nor any
-       password is stored in this repo. Hosts without credentials omit [store] and run in
-       GitHub-status fallback mode. */ -}}
+{{- if index .coord.hosts .chezmoi.hostname }}
+{{- /* Declared store hosts (coord.hosts.<hostname> = true) read the store address from the
+       first [host:port] INI section header in ~/.config/beads/credentials (provisioned by
+       Ansible) and fail loudly if the file is missing or malformed; neither the address nor
+       any password is stored in this repo. Hosts with false omit [store] and run in
+       GitHub-status fallback mode without reading credentials. */ -}}
+{{-   $credFile := joinPath .chezmoi.homeDir ".config/beads/credentials" }}
+{{-   if not (stat $credFile) }}
+{{-     fail (printf "coord: %s is missing for declared store host %s" $credFile .chezmoi.hostname) }}
+{{-   end }}
 {{-   $found := false }}
 {{-   $section := "" }}
 {{-   range (splitList "\n" (include $credFile)) }}
