@@ -372,11 +372,33 @@ echo "PASS: only a v2 release pin renders"
 # A valid config makes coord try the unroutable TEST-NET fixture address and exit 69 (store unreachable).
 # Invalid config keys or syntax exit 78 (configuration error) before connecting.
 if [[ -n "${COORD_BIN:-}" ]]; then
+    coord_bin="$(command -v "$COORD_BIN")" || fail "COORD_BIN not found: $COORD_BIN"
     for pair in "$store_home config-store.toml" "$port_home config-port.toml"; do
         read -r home_dir cfg_name <<<"$pair"
         rc=0
-        HOME="$home_dir" COORD_CONFIG="$WORK/$cfg_name" "$COORD_BIN" store init 2>"$WORK/e2e.err" || rc=$?
+        HOME="$home_dir" COORD_CONFIG="$WORK/$cfg_name" "$coord_bin" store init 2>"$WORK/e2e.err" || rc=$?
         [[ $rc -eq 69 ]] || fail "coord did not load $cfg_name (exit $rc): $(cat "$WORK/e2e.err")"
     done
-    echo "PASS: $("$COORD_BIN" --version) loads the rendered configs (default and custom port)"
+    echo "PASS: $("$coord_bin" --version) loads the rendered configs (default and custom port)"
+
+    empty_path="$WORK/empty-path"
+    mkdir -p "$empty_path"
+    dummy_head="0123456789abcdef0123456789abcdef01234567"
+    for pair in "$store_home config-store.toml" "$nostore_home config-nostore.toml"; do
+        read -r home_dir cfg_name <<<"$pair"
+        rc=0
+        out="$(HOME="$home_dir" PATH="$empty_path" COORD_CONFIG="$WORK/$cfg_name" \
+            "$coord_bin" check-merge --json --repo supertest-ai/supertest --pr 1 --head "$dummy_head" 2>"$WORK/e2e.err")" || rc=$?
+        [[ $rc -eq 0 ]] || fail "coord check-merge did not allow supertest-ai/supertest with $cfg_name (exit $rc): $out $(cat "$WORK/e2e.err")"
+        python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["allow"] is True and d["reason"] == "repo_owned", d' "$out" \
+            || fail "coord check-merge did not allow supertest-ai/supertest as repo_owned with $cfg_name: $out"
+
+        rc=0
+        out="$(HOME="$home_dir" PATH="$empty_path" COORD_CONFIG="$WORK/$cfg_name" \
+            "$coord_bin" check-merge --json --repo jkp/dotfiles --pr 1 --head "$dummy_head" 2>"$WORK/e2e.err")" || rc=$?
+        [[ $rc -ne 0 ]] || fail "coord check-merge unexpectedly allowed jkp/dotfiles without a verdict/store with $cfg_name: $out"
+        python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["allow"] is False and d["reason"] != "repo_owned", d' "$out" \
+            || fail "coord check-merge did not deny jkp/dotfiles as coord-gated with $cfg_name: $out"
+    done
+    echo "PASS: $("$coord_bin" --version) allows supertest-ai/supertest as repo_owned without a store while gating jkp/*"
 fi
