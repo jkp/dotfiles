@@ -369,6 +369,37 @@ done
 if pin_render none -; then fail "a missing pin file rendered"; fi
 echo "PASS: only a v2 release pin renders"
 
+# A pin bump reloads the job supervisor, so the reconciler runs the new coord rather than the old one.
+loader=run_onchange_after_load-pitchfork.sh.tmpl
+bump_src="$WORK/pin-bump"
+mkdir -p "$bump_src/dot_config/pitchfork-jobs" "$bump_src/private_Library/private_LaunchAgents"
+for f in .chezmoidata.yaml .chezmoitemplates dot_config/mise dot_config/pitchfork-jobs/config.toml.tmpl \
+    private_Library/private_LaunchAgents/co.kirkconsulting.pitchfork.plist.tmpl "$loader"; do
+    cp -R "$HERE/$f" "$bump_src/$f"
+done
+render on "$loader" false "$bump_src" tkol </dev/null >"$WORK/loader-before" || fail "$loader doesn't render on tkol"
+grep -q '^# jobs' "$WORK/loader-before" || fail "$loader renders no jobs line on tkol: $(cat "$WORK/loader-before")"
+printf '[tools]\n"github:jkp/coord" = "%s"\n' "${PIN%.*}.$((${PIN##*.} + 1))" >"$bump_src/dot_config/mise/conf.d/coord.toml"
+render on "$loader" false "$bump_src" tkol </dev/null >"$WORK/loader-after" || fail "$loader doesn't render after a pin bump"
+! cmp -s "$WORK/loader-before" "$WORK/loader-after" || fail "a coord pin bump leaves $loader unchanged, so pitchfork never reloads"
+echo "PASS: a coord pin bump reloads the job supervisor"
+
+# Before an apply writes coord's config, an upgraded host installs the pinned coord; a fresh host skips it.
+installer=run_onchange_before_20-install-coord.sh.tmpl
+[[ -z "$(render off "$installer" </dev/null)" ]] || fail "$installer renders on a host without coord"
+render on "$installer" </dev/null >"$WORK/installer.sh" || fail "$installer doesn't render on a coord host"
+inst_home="$WORK/installer-home"
+mkdir -p "$inst_home/.local/bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\n' "$WORK/installer.log" >"$inst_home/.local/bin/mise"
+chmod +x "$inst_home/.local/bin/mise"
+HOME="$inst_home" bash "$WORK/installer.sh" || fail "$installer failed on a fresh host"
+[[ ! -e "$WORK/installer.log" ]] || fail "$installer ran mise on a fresh host: $(cat "$WORK/installer.log")"
+mkdir -p "$inst_home/.local/share/mise/installs/github-jkp-coord"
+HOME="$inst_home" bash "$WORK/installer.sh" || fail "$installer failed on an upgraded host"
+[[ "$(cat "$WORK/installer.log")" == "install -q github:jkp/coord@$PIN" ]] ||
+    fail "$installer didn't install the pinned coord: $(cat "$WORK/installer.log")"
+echo "PASS: an apply installs the pinned coord before it writes coord's config"
+
 # A valid config makes coord try the unroutable TEST-NET fixture address and exit 69 (store unreachable).
 # Invalid config keys or syntax exit 78 (configuration error) before connecting.
 if [[ -n "${COORD_BIN:-}" ]]; then
