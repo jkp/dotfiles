@@ -28,7 +28,7 @@ When `command -v coord` finds `coord`, apply this personal workflow. This is a p
 **Global change pipeline** (default when `coord` is installed; repository `AGENTS.md` and CI policies take precedence):
 - Run `coord brief worker` before you start a change (add `--pr <owner>/<repo>#<n> --head <sha>` once the PR exists) and follow it. It is the only list of pipeline steps. When it says a repo owns its review and merge, follow that repo's `AGENTS.md` and run no coord attest, gate or verdict step.
 - To gate a PR you did not write, run `coord brief gate --pr <owner>/<repo>#<n> --head <sha>` and follow it.
-- Never review or merge your own PR.
+- Run `mise run review`, fix P0–P2 findings until it approves, and record `coord attest review --pr <n>` in your own thread as `coord brief worker` instructs; never gate or merge your own PR.
 - If `coord` reports the store is unreachable, stop and report it; never work around it.
 
 - Before beginning work, use `date` to find the current date
