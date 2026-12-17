@@ -7,6 +7,16 @@
 # next idle moment instead; the new client returns at once (30 s read timeout at most).
 set -euo pipefail
 mise install "github:supertest-ai/nicely@{{ $pin }}"
+# Find the server the unit runs: its socket lives under the user manager's runtime dir, which a
+# non-interactive ssh apply may lack. Without it the client finds no server and exits 0.
+unset NICELY_SOCK
+XDG_RUNTIME_DIR="$(systemctl --user show-environment | sed -n 's/^XDG_RUNTIME_DIR=//p')"
+export XDG_RUNTIME_DIR
+sock="$XDG_RUNTIME_DIR/nicely-$(id -u)/nicely.sock"
+if systemctl --user is-active --quiet nicely.service && [ ! -S "$sock" ]; then
+    echo "nicely.service is running but has no socket at $sock: can't ask it to retire" >&2
+    exit 1
+fi
 rc=0
 mise x "github:supertest-ai/nicely@{{ $pin }}" -- nicely retire --when-idle || rc=$?
 case "$rc" in
