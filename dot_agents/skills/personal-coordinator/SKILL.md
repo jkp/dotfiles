@@ -37,10 +37,19 @@ writes.
 
 Before you run slices in parallel, map each one's whole write footprint:
 test setup, routes, configuration, generated files. Give each shared
-edit one owner, or sequence it. When three or more slices edit the same
-hub file, stack them on one branch chain instead of fanning parallel PRs
-off the default branch. Repeated conflicts in the same files mean the
-ownership or the order is wrong. Do not answer them with another rebase.
+edit one owner, or sequence it. Prefer stacking dependent slices — or
+three or more slices editing the same hub file — on one branch chain
+over parallel PRs that force rebasing and re-reviewing after each merge.
+Repeated conflicts in the same files mean the ownership or the order is
+wrong. Do not answer them with another rebase.
+
+Gate each stacked layer independently on its own diff (`coord gate` plus
+a `PASS` or `APPROVED_BY_JAMIE` verdict at its head), then merge
+bottom-up or the whole stack at once via `pull_request_merge`
+(`stack: true`) or from the shell with
+`gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge-async -f sha=<head> -f merge_method=squash`:
+`coord` verifies every open downstack layer has a valid verdict at its
+live head before GitHub merges the stack.
 
 Start dependent work only on a verified prerequisite: a merged PR, a
 named revision or a delivered artefact, never a promise. Everything
