@@ -37,9 +37,10 @@ writes.
 
 Before you run slices in parallel, map each one's whole write footprint:
 test setup, routes, configuration, generated files. Give each shared
-edit one owner, or sequence it. Repeated conflicts in the same files
-mean the ownership or the order is wrong, not that another rebase is
-due.
+edit one owner, or sequence it. When three or more slices edit the same
+hub file, stack them on one branch chain instead of fanning parallel PRs
+off the default branch. Repeated conflicts in the same files mean the
+ownership or the order is wrong. Do not answer them with another rebase.
 
 Start dependent work only on a verified prerequisite: a merged PR, a
 named revision or a delivered artefact, never a promise. Everything
