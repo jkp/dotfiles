@@ -81,9 +81,11 @@ sidebar.
 The brief comes from coord. `coord brief worker --initiative <key>`
 prints the pipeline and the reply shape; add only the goal, its scope
 and its done condition, and what you checked about the environment.
-When a worker hands back a PR and head, delegate one gate child with
-`coord brief gate --pr <owner>/<name>#<n> --head <sha> --initiative <key>`. It
-reviews, judges, records the verdict and merges on PASS. Never gate a
+The worker runs `mise run review` and `coord attest review --pr <n>`
+before it hands back a reviewed PR and head. Then delegate one gate child
+with `coord brief gate --pr <owner>/<name>#<n> --head <sha> --initiative <key>`.
+It judges, records the verdict and merges on PASS, running `mise run review`
+only when the review attestation is missing or stale. Never gate a
 PR you or your worker wrote yourself, and never merge around a verdict.
 
 Choose the model by role and set it on every launch: a builder model for
