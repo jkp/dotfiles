@@ -304,7 +304,19 @@ pin_render() { # pin_render <name> <pin file content, or - for none>
     render on "$cfg" false "$src" </dev/null >/dev/null 2>"$WORK/pin-$1.err"
 }
 pin_render ok "$(cat "$HERE/dot_config/mise/conf.d/coord.toml")" || fail "the shipped pin fails the render: $(cat "$WORK/pin-ok.err")"
-for bad in '"0.3.8"' '"0.4.0-rc.1"' '"latest"' '""'; do
+pin_floor="$(sed -n 's/.*[$]floor := "\([^"]*\)".*/\1/p' "$HERE/.chezmoitemplates/coord-pin")"
+[[ "$pin_floor" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "could not parse \$floor from .chezmoitemplates/coord-pin: '$pin_floor'"
+IFS=. read -r floor_maj floor_min floor_pat <<<"$pin_floor"
+if (( floor_pat > 0 )); then
+    below_floor="${floor_maj}.${floor_min}.$((floor_pat - 1))"
+elif (( floor_min > 0 )); then
+    below_floor="${floor_maj}.$((floor_min - 1)).0"
+elif (( floor_maj > 0 )); then
+    below_floor="$((floor_maj - 1)).0.0"
+else
+    fail "cannot compute version below floor $pin_floor"
+fi
+for bad in '"0.3.8"' "\"$below_floor\"" "\"${pin_floor}-rc.1\"" '"latest"' '""'; do
     if pin_render bad "$(printf '[tools]\n"github:jkp/coord" = %s\n' "$bad")"; then fail "the pin $bad rendered"; fi
     grep -q 'conf.d/coord.toml' "$WORK/pin-bad.err" || fail "the failure for the pin $bad must name the pin file: $(cat "$WORK/pin-bad.err")"
 done

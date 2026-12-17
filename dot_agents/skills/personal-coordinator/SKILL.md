@@ -60,7 +60,13 @@ There is one primitive: `delegate_task`. A child's result comes back to
 you on its own, so it carries no key and needs no title. Ask
 `t3-placement` (`choose_delegate_environment`) where to run a slice
 before you launch it. Work in another T3 project goes to another host:
-T3 refuses a cross-project delegate on the same host.
+T3 refuses a cross-project delegate on the same host. If the chosen
+remote host does not have the repository registered yet, clone and
+register it once with `t3_project_clone` and `t3_project_create` on that
+`environmentId` before calling `delegate_task`. If a rare same-host
+cross-project `leaf:` thread is unavoidable on `tkol`, settle or archive
+it right after accepting its result so it does not linger in the
+sidebar.
 
 The brief comes from coord. `coord brief worker --initiative <key>`
 prints the pipeline and the reply shape; add only the goal, its scope

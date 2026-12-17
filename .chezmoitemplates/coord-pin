@@ -1,8 +1,8 @@
 {{- /* The coord version pinned in dot_config/mise/conf.d/coord.toml, for coord's config and the hook commands, which
-run that exact install. $floor is coord v2, the first that reads [store], [gate] and [repos] and runs `coord gh`, so a missing,
-unparseable or older pin fails the render rather than ship a coord that lets merges through unchecked. */ -}}
+run that exact install. $floor is 0.4.3, the first that reads verify = "auto" and wildcard [repos] in config.toml, so a missing,
+unparseable or older pin fails the render rather than ship a coord that rejects the config or lets merges through unchecked. */ -}}
 {{- $pinFile := "dot_config/mise/conf.d/coord.toml" -}}
-{{- $floor := "0.4.0" -}}
+{{- $floor := "0.4.3" -}}
 {{- if not (stat (joinPath .chezmoi.sourceDir $pinFile)) -}}
 {{-   fail (printf "coord: the coord pin %s is missing; the hooks and config need coord >= %s" $pinFile $floor) -}}
 {{- end -}}

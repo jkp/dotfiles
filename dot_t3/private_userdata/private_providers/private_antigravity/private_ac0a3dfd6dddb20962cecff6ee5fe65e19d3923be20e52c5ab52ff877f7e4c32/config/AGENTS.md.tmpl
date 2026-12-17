@@ -1,0 +1,5 @@
+{{- include "dot_agents/AGENTS.md" | trim }}
+{{- if has .chezmoi.hostname .nicely.hosts }}
+
+{{ include "dot_config/nicely/agent-guidance.md" | trim }}
+{{- end }}

@@ -30,26 +30,32 @@ budget_ms = 3000
 rules = "~/.agents/skills/jamie-merge-gate/rules.md"
 status_context = "merge-gate"
 
-# Gated repositories: one table each; a repository not listed is not gated.
-# Tier 1: review is attested locally and coord posts the merge-gate status; verify is
-# attested locally (default) unless a repo's CI checks are its verification gate.
-[repos."jkp/coord"]
+# Wildcard defaults: every repository is gated without per-repo setup.
+# Exact <owner>/<name> overrides <owner>/*, which overrides *.
+[repos."*"]
+verify = "auto"
+status = false
 
+[repos."jkp/*"]
+verify = "auto"
+status = true
+
+# Overrides for repositories whose verification or review comes from CI checks,
+# or team repositories with custom status/verify rules.
 [repos."jkp/dotfiles"]
 verify = "check:test,test-macos"
 
 [repos."jkp/network-config"]
 verify = "check:ci-ok"
 
-[repos."jkp/t3-placement-mcp"]
-
 [repos."supertest-ai/network-config"]
 verify = "check:Validate Ansible"
+status = true
 
 [repos."supertest-ai/nicely"]
+verify = "attest"
+status = true
 
-# Tier 2, a team repository: the evidence is its CI check-runs, and coord posts nothing.
-# The Review workflow's check-run is its job, "code"; verify is the rest of main's required checks.
 [repos."supertest-ai/supertest"]
 review = "check:code"
 verify = "check:suite / Browser e2e,suite / Lint & static checks,suite / Production build validation,suite / Repo policy,suite / Moon input edges"

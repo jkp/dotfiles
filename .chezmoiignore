@@ -151,8 +151,16 @@ load-pitchfork.sh
 {{ if not (has .chezmoi.hostname .nicely.hosts) }}
 .config/mise/conf.d/nicely.toml
 .config/nicely
+.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/skills/configuring-tasks
+{{ end }}
+
+# Antigravity shared instructions and skills directory on nicely or coord hosts.
+{{ if not (or (has .chezmoi.hostname .nicely.hosts) (hasKey .coord.hosts .chezmoi.hostname)) }}
 .t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/AGENTS.md
 .t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/skills
+{{ if not (stat (joinPath (toString .chezmoi.destDir) ".t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/hooks.json")) }}
+.t3
+{{ end }}
 {{ end }}
 
 # coord only on the hosts listed in .chezmoidata.yaml (coord.hosts).
@@ -161,7 +169,12 @@ load-pitchfork.sh
 .config/mise/conf.d/coord.toml
 .config/mise/conf.d/review-workflow.toml
 .local/share/coord
+.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/skills/personal-coordinator
+.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/skills/jamie-merge-gate
+.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/skills/wf
+.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/skills/wf-triage
+.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/skills/recap
 {{ if not (stat (joinPath (toString .chezmoi.destDir) ".t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/hooks.json")) }}
-.t3
+.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/hooks.json
 {{ end }}
 {{ end }}
