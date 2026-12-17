@@ -11,18 +11,11 @@ without leaving or derailing the current thread.
 ## Rule zero: capture only
 
 Do **not** investigate deeply, do **not** edit workflow repos or skills, and do
-**not** start a fix from this thread. Record clean forensic context into the
-shared `coord` tracker and return in one line so the current thread stays on
-mission.
+**not** start a fix from this thread. Record clean forensic context as a
+`workflow-triage` GitHub issue in `jkp/coord` and return in one line so the
+current thread stays on mission.
 
-## Step 1: resolve the shared `coord` tracker
-
-Find the `jkp/coord` project's tracker with `personal-beads` project discovery
-(the `coord-beads` workspace beside the `jkp/coord` checkout) and set
-`beads_dir` to it. If there is none on this host, or `bd` is missing, tell
-Jamie in one line and stop rather than guessing a path.
-
-## Step 2: gather minimal forensic context (no secrets)
+## Step 1: gather minimal forensic context (no secrets)
 
 Collect only lightweight facts already at hand (never print tokens or secrets,
 never run heavy commands):
@@ -39,14 +32,15 @@ never run heavy commands):
   current conversation capturing the concrete symptom, exact tool/hook error or
   misbehaviour, and any relevant file path, PR URL, or timestamp.
 
-## Step 3: file the `workflow-triage` bead
+## Step 2: file the `workflow-triage` issue in `jkp/coord`
 
-Create one issue in the shared tracker labeled `workflow-triage`:
+Create one GitHub issue in `jkp/coord` labeled `workflow-triage` (if `gh` is
+missing or unauthenticated, tell Jamie in one line and stop):
 
 ```bash
-bd -C "$beads_dir" create "<concise imperative title>" \
-  --type bug \
-  --labels workflow-triage \
+gh issue create --repo jkp/coord \
+  --label workflow-triage \
+  --title "<concise imperative title>" \
   --body-file - <<'EOF'
 ## Note
 <Jamie's note verbatim>
@@ -72,13 +66,13 @@ Only if **all** of these hold — (1) such an initiative is open, (2) its owner 
 a different thread from `$T3CODE_THREAD_ID`, and (3) this is not a delegated
 child (skip silently there) — send a single one-line `t3_thread_send` with
 `freshContext` to that owner:
-`New workflow-triage item: <bead-id> — <title>`. If the send fails (for example,
-the triage thread is on another host whose `environmentId` is unknown), ignore
-the ping error — the bead in the shared tracker is already durable. Otherwise
-leave it queued in Beads; the next `/wf-triage` thread will pick it up.
+`New workflow-triage item: <issue-url> — <title>`. If the send fails (for
+example, the triage thread is on another host whose `environmentId` is unknown),
+ignore the ping error — the GitHub issue is already durable. Otherwise leave it
+queued; the next `/wf-triage` thread will pick it up.
 
-## Step 4: one-line reply
+## Step 3: one-line reply
 
-Reply to Jamie in **one line** with the created bead ID and title (plus whether
-an active triage thread was pinged), and stop — or continue the thread's main
-task if he asked you to keep going.
+Reply to Jamie in **one line** with the created GitHub issue URL and title (plus
+whether an active triage thread was pinged), and stop — or continue the thread's
+main task if he asked you to keep going.
