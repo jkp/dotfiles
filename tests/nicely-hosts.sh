@@ -23,8 +23,18 @@ conf=.config/mise/conf.d/nicely.toml
 nconf=.config/nicely/config.toml
 guide=.config/nicely/agent-guidance.md
 agy=.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config
+agy_src="$HERE/dot_t3/private_userdata/private_providers/private_antigravity/private_ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config"
 agy_rule="$agy/AGENTS.md"
 agy_skill="$agy/skills/configuring-tasks"
+coord_skills=()
+for l in "$agy_src/skills"/symlink_*; do
+    [[ -f "$l" ]] || continue
+    s="$(basename "$l")"
+    s="${s#symlink_}"
+    [[ "$s" == configuring-tasks ]] && continue
+    coord_skills+=("$s")
+done
+(( ${#coord_skills[@]} > 0 )) || fail "no Antigravity coord skill symlinks found in $agy_src/skills"
 mkdir -p "$WORK/home/$agy"
 printf '{}\n' >"$WORK/home/$agy/hooks.json"
 
@@ -32,26 +42,37 @@ hosts="$(sed -n '/^nicely:/,/^[^ ]/s/^ *- *\([A-Za-z0-9.-]*\).*/\1/p' "$HERE/.ch
 [ -n "$hosts" ] || fail "no nicely.hosts in .chezmoidata.yaml"
 for h in $hosts; do
     for os in darwin linux; do
-        managed "$os" "$h" | grep -qx "$conf" || fail "$os $h doesn't get $conf"
-        managed "$os" "$h" | grep -qx "$nconf" || fail "$os $h doesn't get $nconf"
-        managed "$os" "$h" | grep -qx "$guide" || fail "$os $h doesn't get $guide"
-        managed "$os" "$h" | grep -Fxq "$agy_rule" || fail "$os $h doesn't get the Antigravity rule"
-        managed "$os" "$h" | grep -Fxq "$agy_skill" || fail "$os $h doesn't get the Antigravity skill link"
+        m="$(managed "$os" "$h")"
+        grep -qx "$conf" <<<"$m" || fail "$os $h doesn't get $conf"
+        grep -qx "$nconf" <<<"$m" || fail "$os $h doesn't get $nconf"
+        grep -qx "$guide" <<<"$m" || fail "$os $h doesn't get $guide"
+        grep -Fxq "$agy_rule" <<<"$m" || fail "$os $h doesn't get the Antigravity rule"
+        grep -Fxq "$agy_skill" <<<"$m" || fail "$os $h doesn't get the Antigravity skill link"
+    done
+done
+coord_hosts="$(sed -n '/^coord:/,/^[^ ]/{/^  hosts:/,/^  [^ ]/s/^    \([A-Za-z0-9.-]*\):.*/\1/p;}' "$HERE/.chezmoidata.yaml")"
+[ -n "$coord_hosts" ] || fail "no coord.hosts in .chezmoidata.yaml"
+for h in $coord_hosts; do
+    for os in darwin linux; do
+        m="$(managed "$os" "$h")"
+        grep -Fxq "$agy_rule" <<<"$m" || fail "$os coord host $h doesn't get the Antigravity rule"
+        for s in "${coord_skills[@]}"; do
+            grep -Fxq "$agy/skills/$s" <<<"$m" || fail "$os coord host $h doesn't get Antigravity skill $s"
+        done
     done
 done
 for machine in "linux some-box" "darwin agatas-mac"; do
     # shellcheck disable=SC2086 # two words: os hostname
-    if managed $machine | grep -qx "$conf"; then fail "$machine gets $conf"; fi
-    # shellcheck disable=SC2086
-    if managed $machine | grep -qx "$nconf"; then fail "$machine gets $nconf"; fi
-    # shellcheck disable=SC2086
-    if managed $machine | grep -qx "$guide"; then fail "$machine gets $guide"; fi
-    # shellcheck disable=SC2086
-    if managed $machine | grep -Fxq "$agy_rule"; then fail "$machine gets the Antigravity rule"; fi
-    # shellcheck disable=SC2086
-    if managed $machine | grep -Fxq "$agy/skills"; then fail "$machine gets the Antigravity skills directory"; fi
-    # shellcheck disable=SC2086
-    if managed $machine | grep -Fxq "$agy_skill"; then fail "$machine gets the Antigravity skill link"; fi
+    m="$(managed $machine)"
+    if grep -qx "$conf" <<<"$m"; then fail "$machine gets $conf"; fi
+    if grep -qx "$nconf" <<<"$m"; then fail "$machine gets $nconf"; fi
+    if grep -qx "$guide" <<<"$m"; then fail "$machine gets $guide"; fi
+    if grep -Fxq "$agy_rule" <<<"$m"; then fail "$machine gets the Antigravity rule"; fi
+    if grep -Fxq "$agy/skills" <<<"$m"; then fail "$machine gets the Antigravity skills directory"; fi
+    if grep -Fxq "$agy_skill" <<<"$m"; then fail "$machine gets the Antigravity skill link"; fi
+    for s in "${coord_skills[@]}"; do
+        if grep -Fxq "$agy/skills/$s" <<<"$m"; then fail "$machine gets Antigravity coord skill $s"; fi
+    done
 done
 
 # The third-party installer populates the shared skill. Exercise both targets through apply.
@@ -71,7 +92,8 @@ PY
 cmp -s "$WORK/home/$agy_skill/SKILL.md" "$WORK/home/.agents/skills/configuring-tasks/SKILL.md" \
     || fail "Antigravity skill misses the shared upstream skill"
 
-# A synthetic coord-only host (not in nicely.hosts) gets AGENTS.md without nicely guidance and no configuring-tasks link.
+# A synthetic coord-only host (not in nicely.hosts) gets AGENTS.md without nicely guidance,
+# all coord skills, and no configuring-tasks link.
 coord_only_home="$WORK/coord-only-home"
 mkdir -p "$coord_only_home/$agy"
 printf '{}\n' >"$coord_only_home/$agy/hooks.json"
@@ -80,6 +102,9 @@ coord_only_managed="$(chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --p
     --destination "$coord_only_home" --no-tty --override-data "$coord_only_data" \
     managed --include dirs,files,symlinks </dev/null)"
 grep -Fxq "$agy_rule" <<<"$coord_only_managed" || fail "coord-only host misses $agy_rule"
+for s in "${coord_skills[@]}"; do
+    grep -Fxq "$agy/skills/$s" <<<"$coord_only_managed" || fail "coord-only host misses $agy/skills/$s"
+done
 if grep -Fxq "$agy_skill" <<<"$coord_only_managed"; then
     fail "coord-only host gets $agy_skill"
 fi
@@ -94,6 +119,23 @@ agents = pathlib.Path(sys.argv[2]).read_text()
 guide = pathlib.Path(sys.argv[3]).read_text()
 assert agents.strip() in rendered and guide.strip() not in rendered, "unexpected coord-only AGENTS.md"
 PY
+
+# A synthetic nicely-only host (not in coord.hosts) gets AGENTS.md and configuring-tasks,
+# and none of the coord skills.
+nicely_only_home="$WORK/nicely-only-home"
+mkdir -p "$nicely_only_home/$agy"
+printf '{}\n' >"$nicely_only_home/$agy/hooks.json"
+nicely_only_data='{"chezmoi":{"os":"linux","hostname":"nicely-only-box"},"coord":{"hosts":{}},"nicely":{"hosts":["nicely-only-box"]}}'
+nicely_only_managed="$(chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/nicely-only-state.boltdb" \
+    --destination "$nicely_only_home" --no-tty --override-data "$nicely_only_data" \
+    managed --include dirs,files,symlinks </dev/null)"
+grep -Fxq "$agy_rule" <<<"$nicely_only_managed" || fail "nicely-only host misses $agy_rule"
+grep -Fxq "$agy_skill" <<<"$nicely_only_managed" || fail "nicely-only host misses $agy_skill"
+for s in "${coord_skills[@]}"; do
+    if grep -Fxq "$agy/skills/$s" <<<"$nicely_only_managed"; then
+        fail "nicely-only host gets $agy/skills/$s"
+    fi
+done
 
 src="$HERE/dot_config/mise/conf.d/nicely.toml"
 [ -f "$src" ] || fail "no $src"
