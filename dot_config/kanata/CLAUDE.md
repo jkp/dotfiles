@@ -5,7 +5,7 @@
 Always validate config changes before telling the user to reload:
 
 ```bash
-kanata --check --cfg /Users/jkp/.config/kanata/colemak-dh-iso.kbd
+kanata --check --cfg ~/.config/kanata/colemak-dh-iso.kbd
 ```
 
 ## Key Syntax Notes
