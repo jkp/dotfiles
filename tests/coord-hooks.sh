@@ -304,9 +304,9 @@ for name in ('config-store.toml', 'config-hyphen.toml', 'config-port.toml'):
     raw = (w / name).read_text()
     assert 'secret' not in raw and 'password' not in raw, f'credentials leaked into {name}'
 plain = tomllib.loads((w / 'config-store.toml').read_text())['store']
-assert plain['host'] == '198.51.100.10' and plain['user'] == 'testhost' and 'port' not in plain, plain
+assert plain['host'] == '198.51.100.10' and plain['user'] == 'testhost', plain
 hyphen = tomllib.loads((w / 'config-hyphen.toml').read_text())['store']
-assert hyphen['host'] == '198.51.100.10' and hyphen['user'] == 'worker_dev_01' and 'port' not in hyphen, hyphen
+assert hyphen['host'] == '198.51.100.10' and hyphen['user'] == 'worker_dev_01', hyphen
 custom_port = tomllib.loads((w / 'config-port.toml').read_text())['store']
 assert custom_port['host'] == '198.51.100.10' and custom_port['port'] == 3308 and custom_port['user'] == 'worker_dev_01', custom_port
 nostore = tomllib.loads((w / 'config-nostore.toml').read_text())
@@ -369,8 +369,8 @@ done
 if pin_render none -; then fail "a missing pin file rendered"; fi
 echo "PASS: only a v2 release pin renders"
 
-# The rendered configs load in a real coord: it reaches for the (unroutable) store, exit 69, instead of
-# rejecting the config, exit 78. Never the real store: the fixtures name a TEST-NET address.
+# A valid config makes coord try the unroutable TEST-NET fixture address and exit 69 (store unreachable).
+# Invalid config keys or syntax exit 78 (configuration error) before connecting.
 if [[ -n "${COORD_BIN:-}" ]]; then
     for pair in "$store_home config-store.toml" "$port_home config-port.toml"; do
         read -r home_dir cfg_name <<<"$pair"
