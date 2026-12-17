@@ -1,6 +1,7 @@
 logs
 README.md
 CLAUDE.md
+AGENTS.md
 bootstrap.sh
 test.sh
 mise.toml
