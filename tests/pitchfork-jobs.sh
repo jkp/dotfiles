@@ -68,11 +68,14 @@ if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ] && [ -f "$
   grep -qx 'boot_start = true' "$WORK/placement" && grep -qx 'retry = true' "$WORK/placement" && ! grep -q '^cron' "$WORK/placement" ||
     fail "t3-placement-mcp is not a boot-started, always-retried daemon: $(cat "$WORK/placement")"
 fi
-if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ] && [ -f "$HOME/Work/personal/t3-placement-mcp/src/snooze-keeper.mjs" ]; then
-  grep -q '"global/t3-snooze-keeper"' <<<"$daemons" || fail "t3-snooze-keeper daemon missing on tkol: $daemons"
-  awk '/^\[daemons\.t3-snooze-keeper\]/{f=1;next} /^\[/{f=0} f' "$WORK/shipped.toml" > "$WORK/snooze"
-  grep -qx 'boot_start = true' "$WORK/snooze" && grep -qx 'retry = true' "$WORK/snooze" && ! grep -q '^cron' "$WORK/snooze" ||
-    fail "t3-snooze-keeper is not a boot-started, always-retried daemon: $(cat "$WORK/snooze")"
+if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ]; then
+  grep -q '"global/coord-reconciler"' <<<"$daemons" || fail "coord-reconciler daemon missing on tkol: $daemons"
+  ! grep -q '"global/t3-snooze-keeper"' <<<"$daemons" || fail "the snooze-keeper still runs beside the reconciler: $daemons"
+  awk '/^\[daemons\.coord-reconciler\]/{f=1;next} /^\[/{f=0} f' "$WORK/shipped.toml" > "$WORK/reconciler"
+  grep -qx 'boot_start = true' "$WORK/reconciler" && grep -qx 'retry = true' "$WORK/reconciler" && ! grep -q '^cron' "$WORK/reconciler" ||
+    fail "coord-reconciler is not a boot-started, always-retried daemon: $(cat "$WORK/reconciler")"
+  grep -qx "run = \"$HOME/.local/share/mise/installs/github-jkp-coord/[0-9.]*/coord reconcile\"" "$WORK/reconciler" ||
+    fail "coord-reconciler doesn't run the pinned coord's loop: $(cat "$WORK/reconciler")"
 fi
 if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ]; then
   grep -q '"global/tart-runners"' <<<"$daemons" || fail "tart-runners daemon missing on tkol: $daemons"

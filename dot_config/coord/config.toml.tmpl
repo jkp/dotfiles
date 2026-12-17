@@ -1,14 +1,56 @@
 # coord's config, from .chezmoidata.yaml (coord.hosts). coord refuses a whole config
 # with a key it doesn't know, so add keys only after the binary that reads them.
-[registry]
-beads_dir = {{ index .coord.hosts .chezmoi.hostname | quote }}
-
-{{- /* The [hook] block follows the coord pin (coord-pin fails the render below the merge gate's floor), never a
-probe of the installed binary, which would silently drop merge_check when it failed. run-hook runs that pinned
-coord; install it (mise install) before chezmoi apply, as an older coord rejects this config. */ -}}
+{{- /* The pin's floor is the first coord that reads this config; below it the render fails. */ -}}
 {{- $_ := includeTemplate "coord-pin" . }}
+{{- $workspace := index .coord.hosts .chezmoi.hostname }}
+{{- if $workspace }}
+{{- /* The store is where the host's coord-beads workspace points: network-config's beads-clients
+       playbook writes that metadata and the credentials file, so neither the address nor a secret is here. */ -}}
+{{-   if hasPrefix "~/" $workspace }}{{ $workspace = joinPath .chezmoi.homeDir (trimPrefix "~/" $workspace) }}{{ end }}
+{{-   $metaFile := joinPath $workspace ".beads/metadata.json" }}
+{{-   if not (stat $metaFile) }}
+{{-     fail (printf "coord: %s is missing, so the store's address is unknown: run network-config's beads-clients playbook" $metaFile) }}
+{{-   end }}
+{{-   $meta := include $metaFile | fromJson }}
+{{-   range list "dolt_server_host" "dolt_server_user" "dolt_database" }}
+{{-     if not (get $meta .) }}{{ fail (printf "coord: %s has no %s" $metaFile .) }}{{ end }}
+{{-   end }}
+
+[store]
+host = {{ $meta.dolt_server_host | quote }}
+user = {{ $meta.dolt_server_user | quote }}
+database = {{ $meta.dolt_database | quote }}
+credentials = "~/.config/beads/credentials"
+{{- end }}
 
 [hook]
-# coord's cap: a merge check is a registry lookup plus check-verdict's shared-store round trip.
-budget_ms = 4500
-merge_check = [{{ printf "%s/.agents/skills/jamie-merge-gate/check-verdict" $.chezmoi.homeDir | quote }}]
+budget_ms = 3000
+
+[gate]
+rules = "~/.agents/skills/jamie-merge-gate/rules.md"
+status_context = "merge-gate"
+
+# Gated repositories: one table each; a repository not listed is not gated.
+# Tier 1: review is attested locally and coord posts the merge-gate status; verify is
+# attested locally (default) unless a repo's CI checks are its verification gate.
+[repos."jkp/coord"]
+
+[repos."jkp/dotfiles"]
+verify = "check:test,test-macos"
+
+[repos."jkp/network-config"]
+verify = "check:ci-ok"
+
+[repos."jkp/t3-placement-mcp"]
+
+[repos."supertest-ai/network-config"]
+verify = "check:Validate Ansible"
+
+[repos."supertest-ai/nicely"]
+
+# Tier 2, a team repository: the evidence is its CI check-runs, and coord posts nothing.
+# The Review workflow's check-run is its job, "code"; verify is the rest of main's required checks.
+[repos."supertest-ai/supertest"]
+review = "check:code"
+verify = "check:suite / Browser e2e,suite / Lint & static checks,suite / Production build validation,suite / Repo policy,suite / Moon input edges"
+status = false

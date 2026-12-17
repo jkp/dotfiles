@@ -92,10 +92,7 @@ Read live beads for priorities instead of copying dated recommendations here.
   Record the outcome, evidence, uncertainty, disposition and useful next action.
   Do not mirror the issue backlog or bulk-import tickets as routine maintenance.
 - Join every new bead to its originating outcome or workstream with the closest
-  truthful parent or related relationship. Reserve `initiative:<key>`
-  exclusively for the single authoritative initiative record bead; link child
-  tasks, bugs and merge packets via parent or dependency relationships so
-  `coord`'s mechanical record lookup stays unambiguous. Record whether it is
+  truthful parent or related relationship. Record whether it is
   merely captured, needs shaping, is a candidate inside an authorized pool, or
   is explicitly ready. An isolated bead with only a label or transcript
   reference is not reconciled work.

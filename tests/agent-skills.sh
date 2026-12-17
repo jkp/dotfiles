@@ -26,30 +26,14 @@ for l in "$links"/symlink_*; do
     [[ -d "$skills/$(basename "$l" | sed 's/^symlink_//')" ]] || fail "dangling Claude link $l"
 done
 
-# Skill contents are copied verbatim. Only the merge-gate tools need an
-# attribute so chezmoi installs their executable bits.
-gate_tools=(check-verdict record-verdict init-verdict-store)
-skill_paths="$(cd "$skills" && find . -mindepth 1 | grep -vxE "\./jamie-merge-gate/executable_($(IFS='|'; echo "${gate_tools[*]}"))")"
+# Skill contents are copied verbatim: no chezmoi attribute in a skill path.
+skill_paths="$(cd "$skills" && find . -mindepth 1)"
 if grep -E '/(dot_|private_|executable_|exact_|encrypted_|readonly_|empty_|literal_|create_|modify_|remove_|run_|symlink_|external_|once_|onchange_|\.chezmoi)|\.(tmpl|literal|age|asc)$' <<<"$skill_paths"; then
     fail "unexpected chezmoi attribute in a skill path"
 fi
-dest="$WORK/home"
-gate=.agents/skills/jamie-merge-gate
-gate_link=.claude/skills/jamie-merge-gate
-mkdir -p "$dest/.agents/skills" "$dest/.claude/skills"
-chezmoi --source "$HERE" --config "$WORK/none.toml" --persistent-state "$WORK/state.boltdb" \
-    --destination "$dest" apply --include dirs,files,symlinks "$dest/$gate" "$dest/$gate_link"
-for tool in "${gate_tools[@]}"; do
-    [[ -x "$dest/$gate_link/$tool" ]] || fail "chezmoi did not install an executable $tool through the Claude skill link"
-    # --help imports the shared store module from beside the linked script.
-    # A fresh home shows any bytecode cache Python writes at startup (macOS's python3 caches under ~/Library/Caches).
-    fresh="$WORK/fresh-$tool"
-    mkdir -p "$fresh"
-    env -i HOME="$fresh" PATH=/usr/bin:/bin "$dest/$gate_link/$tool" --help >/dev/null \
-        || fail "$tool cannot start through the Claude skill link"
-    [[ -z "$(find "$fresh" -type f)" ]] || fail "$tool wrote files into a fresh home: $(find "$fresh" -type f | head -3)"
-done
-[[ -z "$(find "$dest/$gate" -name __pycache__)" ]] || fail "the merge-gate tools wrote bytecode into the skill"
+# The coordinator skill's ceiling (coord v2 design 10.2): raise it only with Jamie's approval.
+lines=$(( $(wc -l <"$skills/personal-coordinator/SKILL.md") ))
+(( lines <= 200 )) || fail "personal-coordinator/SKILL.md is $lines lines, over its 200-line ceiling"
 
 # Portable and publishable: no home paths, no project mappings in the skills.
 if grep -rnE '/Users/|/home/' "$skills"; then fail "home path in a skill"; fi
@@ -138,4 +122,4 @@ managed="$(chezmoi --source "$HERE" --config "$WORK/none.toml" managed --path-st
 grep -qx 'dot_claude/modify_private_settings.json' <<<"$managed" || fail "Claude settings.json not managed as private"
 grep -qx 'dot_codex/modify_private_config.toml' <<<"$managed" || fail "Codex config.toml not managed as private"
 
-echo "PASS: skills portable and Claude-linked; plugin config merges idempotently"
+echo "PASS: skills portable and Claude-linked (personal-coordinator/SKILL.md: $lines/200 lines); plugin config merges idempotently"
