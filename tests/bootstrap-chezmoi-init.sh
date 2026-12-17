@@ -33,7 +33,8 @@ setup() {
 
     local key="$WORK/home/.config/chezmoi/key.txt" src="$WORK/home/.local/share/chezmoi"
     in_home chezmoi age-keygen --output "$key" 2>/dev/null
-    local recipient; recipient="$(in_home chezmoi age-keygen --convert "$key")"
+    local recipient; recipient="$(awk '/^# public key: /{print $4; exit}' "$key")"
+    [ -n "$recipient" ] || fail "could not parse age public key from $key"
     in_home git init -q --bare "$WORK/origin.git"
     in_home git clone -q "$WORK/origin.git" "$src" 2>/dev/null
     printf 'encryption = "age"\n[age]\n    recipient = "%s"\n    identity = "~/.config/chezmoi/key.txt"\n' \
