@@ -47,9 +47,64 @@ agents_md="$HERE/dot_agents/AGENTS.md"
 [[ "$(cat "$HERE/dot_claude/symlink_CLAUDE.md" 2>/dev/null)" == "../.agents/AGENTS.md" ]] || fail "~/.claude/CLAUDE.md must link to AGENTS.md"
 [[ "$(cat "$HERE/dot_codex/symlink_AGENTS.md" 2>/dev/null)" == "../.agents/AGENTS.md" ]] || fail "~/.codex/AGENTS.md must link to AGENTS.md"
 if grep -nE '(^|[[:space:]])@[~./a-zA-Z]' "$agents_md"; then fail "AGENTS.md uses @imports Codex can't read"; fi
-grep -q 'personal-beads/SKILL.md' "$agents_md" || fail "AGENTS.md lost the personal-beads pointer"
+grep -q 'personal-coordinator/SKILL.md' "$agents_md" || fail "AGENTS.md lost the personal-coordinator pointer"
+grep -q 'jamie-merge-gate/rules.md' "$agents_md" || fail "AGENTS.md lost the jamie-merge-gate rules pointer"
 for p in $(grep -oE '~/\.agents/[A-Za-z0-9_./-]+[A-Za-z0-9_]' "$agents_md"); do
     [[ -e "$HERE/dot_agents/${p#\~/.agents/}" ]] || fail "AGENTS.md points at missing $p"
+done
+
+# Antigravity parity on coord hosts: AGENTS.md and the 5 coord skills are managed and resolve.
+agy_src="$HERE/dot_t3/private_userdata/private_providers/private_antigravity/private_ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config"
+agy_dst=".t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config"
+coord_skills=(personal-coordinator jamie-merge-gate wf wf-triage recap)
+for s in "${coord_skills[@]}"; do
+    [[ "$(cat "$agy_src/skills/symlink_$s" 2>/dev/null)" == "../../../../../../../.agents/skills/$s" ]] \
+        || fail "Antigravity symlink for $s is missing or wrong"
+done
+coord_hosts="$(sed -n '/^coord:/,/^[^ ]/{/^  hosts:/,/^  [^ ]/s/^    \([A-Za-z0-9.-]*\):.*/\1/p;}' "$HERE/.chezmoidata.yaml")"
+[[ -n "$coord_hosts" ]] || fail "no coord.hosts in .chezmoidata.yaml"
+mkdir -p "$WORK/agy-home"
+agy_managed() {
+    chezmoi --source "$HERE" --config "$WORK/none.toml" --persistent-state "$WORK/agy-state.boltdb" \
+        --destination "$WORK/agy-home" --no-tty \
+        --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}${3:-}}" \
+        managed --include dirs,files,symlinks --exclude encrypted </dev/null
+}
+for h in $coord_hosts; do
+    m="$(agy_managed linux "$h")"
+    grep -Fxq "$agy_dst/AGENTS.md" <<<"$m" || fail "coord host $h misses Antigravity AGENTS.md"
+    for s in "${coord_skills[@]}"; do
+        grep -Fxq "$agy_dst/skills/$s" <<<"$m" || fail "coord host $h misses Antigravity skill $s"
+    done
+done
+# Non-coord hosts (neither, or nicely-only) must not get the coord skills.
+for machine in "linux some-box" "darwin agatas-mac"; do
+    # shellcheck disable=SC2086 # two words: os hostname
+    m="$(agy_managed $machine)"
+    if grep -Fxq "$agy_dst/AGENTS.md" <<<"$m"; then fail "$machine gets Antigravity AGENTS.md"; fi
+    for s in "${coord_skills[@]}"; do
+        if grep -Fxq "$agy_dst/skills/$s" <<<"$m"; then fail "$machine gets Antigravity coord skill $s"; fi
+    done
+done
+m_nicely_only="$(agy_managed linux nicely-only ',"nicely":{"hosts":["nicely-only"]}')"
+grep -Fxq "$agy_dst/AGENTS.md" <<<"$m_nicely_only" || fail "nicely-only host misses Antigravity AGENTS.md"
+grep -Fxq "$agy_dst/skills/configuring-tasks" <<<"$m_nicely_only" || fail "nicely-only host misses configuring-tasks"
+for s in "${coord_skills[@]}"; do
+    if grep -Fxq "$agy_dst/skills/$s" <<<"$m_nicely_only"; then fail "nicely-only host gets Antigravity coord skill $s"; fi
+done
+# Apply into a temp home on a coord host and verify every Antigravity coord skill symlink resolves to SKILL.md.
+mkdir -p "$WORK/agy-home/.agents/skills" "$WORK/agy-home/$agy_dst/skills"
+apply_targets=("$WORK/agy-home/$agy_dst/AGENTS.md")
+for s in "${coord_skills[@]}"; do
+    apply_targets+=("$WORK/agy-home/.agents/skills/$s" "$WORK/agy-home/$agy_dst/skills/$s")
+done
+chezmoi --source "$HERE" --config "$WORK/none.toml" --persistent-state "$WORK/agy-state.boltdb" \
+    --destination "$WORK/agy-home" --no-tty \
+    --override-data '{"chezmoi":{"os":"linux","hostname":"supertest-dev-01"}}' \
+    apply "${apply_targets[@]}" </dev/null
+for s in "${coord_skills[@]}"; do
+    [[ -f "$WORK/agy-home/$agy_dst/skills/$s/SKILL.md" ]] \
+        || fail "Antigravity skill symlink $s did not resolve to SKILL.md after apply"
 done
 for gone in .claude/instructions .claude/docs; do
     grep -qx "$gone" "$HERE/.chezmoiremove" || fail "$gone must be in .chezmoiremove"

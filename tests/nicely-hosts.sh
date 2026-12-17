@@ -54,15 +54,42 @@ for machine in "linux some-box" "darwin agatas-mac"; do
     if managed $machine | grep -Fxq "$agy_skill"; then fail "$machine gets the Antigravity skill link"; fi
 done
 
-# The third-party installer populates the shared skill. Exercise both links through apply.
+# The third-party installer populates the shared skill. Exercise both targets through apply,
+# including upgrading from a prior symlink_AGENTS.md to the rendered AGENTS.md template.
 mkdir -p "$WORK/home/.agents/skills/configuring-tasks" "$WORK/home/.config/nicely" "$WORK/home/$agy/skills"
 printf '%s\n' 'upstream skill fixture' >"$WORK/home/.agents/skills/configuring-tasks/SKILL.md"
+ln -s "../../../../../../.config/nicely/agent-guidance.md" "$WORK/home/$agy_rule"
 chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
     --destination "$WORK/home" --no-tty --override-data '{"chezmoi":{"hostname":"orchestra"}}' \
     apply "$WORK/home/$guide" "$WORK/home/$agy_rule" "$WORK/home/$agy_skill" </dev/null
-cmp -s "$WORK/home/$agy_rule" "$WORK/home/$guide" || fail "Antigravity rule misses installed guidance"
+[[ ! -L "$WORK/home/$agy_rule" ]] || fail "Antigravity rule stayed a symlink instead of rendering AGENTS.md.tmpl"
+python3 - "$WORK/home/$agy_rule" "$HERE/dot_agents/AGENTS.md" "$WORK/home/$guide" <<'PY' \
+    || fail "Antigravity rule on nicely+coord host misses shared instructions or installed guidance"
+import pathlib, sys
+rule = pathlib.Path(sys.argv[1]).read_text()
+agents = pathlib.Path(sys.argv[2]).read_text().strip()
+guide = pathlib.Path(sys.argv[3]).read_text().strip()
+assert rule == f"{agents}\n\n{guide}\n", "unexpected rendered AGENTS.md"
+PY
 cmp -s "$WORK/home/$agy_skill/SKILL.md" "$WORK/home/.agents/skills/configuring-tasks/SKILL.md" \
     || fail "Antigravity skill misses the shared upstream skill"
+
+# A coord-only host (not in nicely.hosts) gets AGENTS.md without nicely guidance and no configuring-tasks link.
+if managed linux supertest-dev-01 | grep -Fxq "$agy_skill"; then
+    fail "coord-only host supertest-dev-01 gets $agy_skill"
+fi
+chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
+    --destination "$WORK/home" --no-tty --override-data '{"chezmoi":{"os":"linux","hostname":"supertest-dev-01"}}' \
+    cat "$WORK/home/$agy_rule" </dev/null >"$WORK/coord-only-agy.md"
+python3 - "$WORK/coord-only-agy.md" "$HERE/dot_agents/AGENTS.md" "$WORK/home/$guide" <<'PY' \
+    || fail "Antigravity rule on coord-only host shouldn't include nicely guidance"
+import pathlib, sys
+rule = pathlib.Path(sys.argv[1]).read_text()
+agents = pathlib.Path(sys.argv[2]).read_text().strip()
+guide = pathlib.Path(sys.argv[3]).read_text().strip()
+assert rule == f"{agents}\n", "unexpected coord-only AGENTS.md"
+assert guide not in rule
+PY
 
 src="$HERE/dot_config/mise/conf.d/nicely.toml"
 [ -f "$src" ] || fail "no $src"

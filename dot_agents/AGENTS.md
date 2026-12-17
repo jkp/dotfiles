@@ -1,11 +1,21 @@
 # 🧑‍💻 Instructions for people AND LLMs
 
-## Personal work tracking
+## Default coordination & change pipeline (coord)
 
-When starting or resuming project work, read
-`~/.agents/skills/personal-beads/SKILL.md` and apply its project discovery
-and local-first capture workflow. This is a personal preference, not permission
-to initialise a tracker or change team policy. Repository requirements still apply.
+**Auto-promote by default:**
+- **Quick question or single bounded fix/PR:** handle directly (no initiative overhead), still following the change pipeline below for any PR.
+- **Multi-part outcome** (2+ slices/PRs, multiple repos, or work that must outlive this thread): automatically check `coord status`, join a matching open initiative or run `coord initiative open <key> "<title>"`, read `~/.agents/skills/personal-coordinator/SKILL.md`, and delegate slices via `delegate_task` + `t3-placement`.
+
+**Global change pipeline** (applies to every repo without per-repo setup; stricter repo `AGENTS.md` rules take precedence):
+1. Branch from a pushed ref; never commit to the default branch.
+2. If the repo defines a local `mise run verify` task, run `coord attest verify` before pushing.
+3. Open the PR with its `<!-- risk-profile:v1 -->` block, then run `coord attest author --pr <n>` (and again after every push).
+4. Never review or merge your own PR; hand back the PR URL and head SHA, then stop.
+5. An independent thread runs `mise run review` (using the repo's review task or the user-level `mise run review` fallback), then `coord attest review --pr <n>`.
+6. `coord gate <n>` must print `READY` before recording a verdict.
+7. Record the verdict via `coord verdict record <n> --head <sha> --json -` judged against `~/.agents/skills/jamie-merge-gate/rules.md`.
+8. Merge only with `pull_request_merge` or `gh pr merge <n> --squash --match-head-commit <sha>` (never `--auto` or `--admin`).
+9. If `coord` reports the store is unreachable, stop and report it; never work around it.
 
 - Before beginning work, use `date` to find the current date
 

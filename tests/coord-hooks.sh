@@ -288,6 +288,9 @@ for name in ('config-store.toml', 'config-nostore.toml'):
     d = tomllib.loads((w / name).read_text())
     d.pop('store', None)
     assert d == nostore, (name, d)
+repos = nostore['repos']
+assert repos['*'] == {'verify': 'auto', 'status': False}, repos['*']
+assert repos['jkp/*'] == {'verify': 'auto', 'status': True}, repos['jkp/*']
 PY
 mv "$beads/.beads/metadata.json" "$WORK/metadata.json"
 if render on "$cfg" </dev/null >/dev/null 2>&1; then fail "a store host without its coord workspace rendered a config"; fi
@@ -304,7 +307,7 @@ pin_render() { # pin_render <name> <pin file content, or - for none>
     render on "$cfg" false "$src" </dev/null >/dev/null 2>"$WORK/pin-$1.err"
 }
 pin_render ok "$(cat "$HERE/dot_config/mise/conf.d/coord.toml")" || fail "the shipped pin fails the render: $(cat "$WORK/pin-ok.err")"
-for bad in '"0.3.8"' '"0.4.0-rc.1"' '"latest"' '""'; do
+for bad in '"0.3.8"' '"0.4.2"' '"0.4.3-rc.1"' '"latest"' '""'; do
     if pin_render bad "$(printf '[tools]\n"github:jkp/coord" = %s\n' "$bad")"; then fail "the pin $bad rendered"; fi
     grep -q 'conf.d/coord.toml' "$WORK/pin-bad.err" || fail "the failure for the pin $bad must name the pin file: $(cat "$WORK/pin-bad.err")"
 done
