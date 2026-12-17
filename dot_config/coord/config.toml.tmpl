@@ -2,24 +2,47 @@
 # with a key it doesn't know, so add keys only after the binary that reads them.
 {{- /* The pin's floor is the first coord that reads this config; below it the render fails. */ -}}
 {{- $_ := includeTemplate "coord-pin" . }}
-{{- $workspace := index .coord.hosts .chezmoi.hostname }}
-{{- if $workspace }}
-{{- /* The store is where the host's coord-beads workspace points: network-config's beads-clients
-       playbook writes that metadata and the credentials file, so neither the address nor a secret is here. */ -}}
-{{-   if hasPrefix "~/" $workspace }}{{ $workspace = joinPath .chezmoi.homeDir (trimPrefix "~/" $workspace) }}{{ end }}
-{{-   $metaFile := joinPath $workspace ".beads/metadata.json" }}
-{{-   if not (stat $metaFile) }}
-{{-     fail (printf "coord: %s is missing, so the store's address is unknown: run network-config's beads-clients playbook" $metaFile) }}
+{{- $credFile := joinPath .chezmoi.homeDir ".config/beads/credentials" }}
+{{- if stat $credFile }}
+{{- /* The store address comes from the first [host:port] INI section header in
+       ~/.config/beads/credentials (provisioned by Ansible); neither the address nor any
+       password is stored in this repo. Hosts without credentials omit [store] and run in
+       GitHub-status fallback mode. */ -}}
+{{-   $found := false }}
+{{-   $section := "" }}
+{{-   range (splitList "\n" (include $credFile)) }}
+{{-     $line := trim . }}
+{{-     if and (not $found) (hasPrefix "[" $line) }}
+{{-       if not (hasSuffix "]" $line) }}
+{{-         fail (printf "coord: %s has a malformed [host:port] section header" $credFile) }}
+{{-       end }}
+{{-       $found = true }}
+{{-       $section = trimPrefix "[" (trimSuffix "]" $line) | trim }}
+{{-     end }}
 {{-   end }}
-{{-   $meta := include $metaFile | fromJson }}
-{{-   range list "dolt_server_host" "dolt_server_user" "dolt_database" }}
-{{-     if not (get $meta .) }}{{ fail (printf "coord: %s has no %s" $metaFile .) }}{{ end }}
+{{-   if not $found }}
+{{-     fail (printf "coord: %s has no [host:port] section header" $credFile) }}
+{{-   end }}
+{{-   $parts := splitList ":" $section }}
+{{-   if ne (len $parts) 2 }}
+{{-     fail (printf "coord: %s has a malformed [host:port] section header" $credFile) }}
+{{-   end }}
+{{-   $host := index $parts 0 | trim }}
+{{-   $port := index $parts 1 | trim }}
+{{-   if or (not $host) (regexMatch "[[:space:]]" $host) (not (regexMatch "^[1-9][0-9]{0,4}$" $port)) }}
+{{-     fail (printf "coord: %s has a malformed [host:port] section header (need non-empty host and numeric port 1..65535)" $credFile) }}
+{{-   end }}
+{{-   if gt (atoi $port) 65535 }}
+{{-     fail (printf "coord: %s has a malformed [host:port] section header (port %s out of range 1..65535)" $credFile $port) }}
 {{-   end }}
 
 [store]
-host = {{ $meta.dolt_server_host | quote }}
-user = {{ $meta.dolt_server_user | quote }}
-database = {{ $meta.dolt_database | quote }}
+host = {{ $host | quote }}
+{{- if ne $port "3307" }}
+port = {{ $port }}
+{{- end }}
+user = {{ .chezmoi.hostname | replace "-" "_" | quote }}
+database = "coord"
 credentials = "~/.config/beads/credentials"
 {{- end }}
 

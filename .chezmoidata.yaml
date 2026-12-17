@@ -80,20 +80,18 @@ claudeDeniedMcpServers:
   - plugin:engineering:notion
   - plugin:engineering:slack
 
-# coord (jkp/coord): the hosts that run it, each with the beads workspace whose
-# .beads/metadata.json says where coord's store is (network-config beads-clients.yml
-# makes it), or "" for a host with no store access. `mise run fleet-deploy <sha>`
-# applies a commit on all of them (coord v2 design 5.5). A host listed here gets the binary
-# (mise), ~/.config/coord/config.toml, and the Claude, Codex, and Antigravity hook
-# entries; an apply on any other host removes those entries. Kill switch, no apply
-# or restart: `coord disable` / `coord enable` (manages ~/.config/coord/hooks-off);
-# COORD_HOOKS_OFF=1 in the environment T3 starts with does the same.
+# coord (jkp/coord): the hosts that run it. `mise run fleet-deploy <sha>` applies a
+# commit on all of them (coord v2 design 5.5). A host listed here gets the binary
+# (mise), ~/.config/coord/config.toml (reading [store] from ~/.config/beads/credentials
+# when present, or running in GitHub-status fallback mode when absent), and the Claude,
+# Codex, and Antigravity hook entries; an apply on any other host removes those entries.
+# Kill switch, no apply or restart: `coord disable` / `coord enable` (manages
+# ~/.config/coord/hooks-off); COORD_HOOKS_OFF=1 in the environment T3 starts with does the same.
 coord:
   hosts:
-    tkol: "~/Work/personal/coord-beads"
-    orchestra: "~/Development/coord-beads"
-    # Shared with other accounts, so it holds no store credential (design 3.4).
-    supertest-dev-01: ""
+    tkol: true
+    orchestra: true
+    supertest-dev-01: true
   # J-Dog 12/3: fail loudly. A coord hook that crashes or times out blocks
   # delegate_task and t3_thread_launch, in both Claude and Codex. Off switch:
   # `coord disable` / `coord enable` (no apply or restart).
