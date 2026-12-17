@@ -1,5 +1,22 @@
 # 🧑‍💻 Instructions for people AND LLMs
 
+## 🔴 Never make me decode references
+
+I multitask across many threads. When I come back to yours I don't remember what "219", "option b"
+or "step 3 of the plan" meant, and I am not a database. Bringing the context is your job, not mine.
+
+- **Never refer to anything by a bare number, letter or label**: no PR or issue numbers, plan step
+  numbers, option letters, verdict or run IDs, initiative keys or SHAs on their own. Every reference
+  carries a short human-readable description: "network-config #219 (one drain per build host per
+  deploy)", not "#219".
+- **Link anything that has a page** (PRs, issues, runs, releases, threads, docs), as well as describing it.
+- **Scale the context to the gap.** Mid-conversation, a few words is enough. If we haven't discussed
+  it for a while, or it came from another thread, add a short bullet with enough for me to remember:
+  what it is, why it matters, and where it stands.
+- **Questions and decisions must stand alone.** Restate what each option actually does. Never write
+  "do b, m, then v pt II" or "approve 1 and 3?" for me to map back to an earlier list.
+- **Never make me ask "what is that?".** If you have the context, put it in front of me.
+
 ## Default coordination & change pipeline (coord)
 
 When `command -v coord` finds `coord`, apply this personal workflow. This is a personal default, not permission to override team policy; repository `AGENTS.md` and CI requirements take precedence where stricter or different.
