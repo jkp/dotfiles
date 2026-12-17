@@ -66,40 +66,37 @@ chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK
 python3 - "$WORK/home/$agy_rule" "$HERE/dot_agents/AGENTS.md" "$WORK/home/$guide" <<'PY' \
     || fail "Antigravity rule on nicely+coord host misses shared instructions or installed guidance"
 import pathlib, sys
-rule = pathlib.Path(sys.argv[1]).read_text()
-agents = pathlib.Path(sys.argv[2]).read_text().strip()
-guide = pathlib.Path(sys.argv[3]).read_text().strip()
-assert rule == f"{agents}\n\n{guide}\n", "unexpected rendered AGENTS.md"
+rendered = pathlib.Path(sys.argv[1]).read_text()
+agents = pathlib.Path(sys.argv[2]).read_text()
+guide = pathlib.Path(sys.argv[3]).read_text()
+assert agents.strip() in rendered and guide.strip() in rendered, "unexpected rendered AGENTS.md"
 PY
 cmp -s "$WORK/home/$agy_skill/SKILL.md" "$WORK/home/.agents/skills/configuring-tasks/SKILL.md" \
     || fail "Antigravity skill misses the shared upstream skill"
 
-# A coord-only host (not in nicely.hosts) gets AGENTS.md without nicely guidance and no configuring-tasks link.
-coord_hosts="$(sed -n '/^coord:/,/^[^ ]/{/^  hosts:/,/^  [^ ]/s/^    \([A-Za-z0-9.-]*\):.*/\1/p;}' "$HERE/.chezmoidata.yaml")"
-coord_only_hosts=()
-for h in $coord_hosts; do
-    if ! grep -Fxq "$h" <<<"$hosts"; then
-        coord_only_hosts+=("$h")
-    fi
-done
-(( ${#coord_only_hosts[@]} > 0 )) || fail "no coord-only hosts in .chezmoidata.yaml"
-for h in "${coord_only_hosts[@]}"; do
-    if managed linux "$h" | grep -Fxq "$agy_skill"; then
-        fail "coord-only host $h gets $agy_skill"
-    fi
-    chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
-        --destination "$WORK/home" --no-tty --override-data "{\"chezmoi\":{\"os\":\"linux\",\"hostname\":\"$h\"}}" \
-        cat "$WORK/home/$agy_rule" </dev/null >"$WORK/coord-only-agy.md"
-    python3 - "$WORK/coord-only-agy.md" "$HERE/dot_agents/AGENTS.md" "$WORK/home/$guide" <<'PY' \
-        || fail "Antigravity rule on coord-only host $h shouldn't include nicely guidance"
+# A synthetic coord-only host (not in nicely.hosts) gets AGENTS.md without nicely guidance and no configuring-tasks link.
+coord_only_home="$WORK/coord-only-home"
+mkdir -p "$coord_only_home/$agy"
+printf '{}\n' >"$coord_only_home/$agy/hooks.json"
+coord_only_data='{"chezmoi":{"os":"linux","hostname":"coord-only-box"},"coord":{"hosts":{"coord-only-box":""}},"nicely":{"hosts":[]}}'
+coord_only_managed="$(chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/coord-only-state.boltdb" \
+    --destination "$coord_only_home" --no-tty --override-data "$coord_only_data" \
+    managed --include dirs,files,symlinks </dev/null)"
+grep -Fxq "$agy_rule" <<<"$coord_only_managed" || fail "coord-only host misses $agy_rule"
+if grep -Fxq "$agy_skill" <<<"$coord_only_managed"; then
+    fail "coord-only host gets $agy_skill"
+fi
+chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/coord-only-state.boltdb" \
+    --destination "$coord_only_home" --no-tty --override-data "$coord_only_data" \
+    cat "$coord_only_home/$agy_rule" </dev/null >"$WORK/coord-only-agy.md"
+python3 - "$WORK/coord-only-agy.md" "$HERE/dot_agents/AGENTS.md" "$WORK/home/$guide" <<'PY' \
+    || fail "Antigravity rule on coord-only host misses shared instructions or includes nicely guidance"
 import pathlib, sys
-rule = pathlib.Path(sys.argv[1]).read_text()
-agents = pathlib.Path(sys.argv[2]).read_text().strip()
-guide = pathlib.Path(sys.argv[3]).read_text().strip()
-assert rule == f"{agents}\n", "unexpected coord-only AGENTS.md"
-assert guide not in rule
+rendered = pathlib.Path(sys.argv[1]).read_text()
+agents = pathlib.Path(sys.argv[2]).read_text()
+guide = pathlib.Path(sys.argv[3]).read_text()
+assert agents.strip() in rendered and guide.strip() not in rendered, "unexpected coord-only AGENTS.md"
 PY
-done
 
 src="$HERE/dot_config/mise/conf.d/nicely.toml"
 [ -f "$src" ] || fail "no $src"

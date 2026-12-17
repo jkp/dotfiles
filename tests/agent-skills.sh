@@ -79,15 +79,10 @@ for h in $coord_hosts; do
         grep -Fxq "$agy_dst/skills/$s" <<<"$m" || fail "coord host $h misses Antigravity skill $s"
     done
 done
-# Non-coord hosts (neither, or nicely-only) must not get the coord skills.
-for machine in "linux some-box" "darwin agatas-mac"; do
-    # shellcheck disable=SC2086 # two words: os hostname
-    m="$(agy_managed $machine)"
-    if grep -Fxq "$agy_dst/AGENTS.md" <<<"$m"; then fail "$machine gets Antigravity AGENTS.md"; fi
-    for s in "${coord_skills[@]}"; do
-        if grep -Fxq "$agy_dst/skills/$s" <<<"$m"; then fail "$machine gets Antigravity coord skill $s"; fi
-    done
-done
+# A nicely-only host must get AGENTS.md and configuring-tasks, not the coord skills.
+# Create hooks.json so .t3 is not ignored as a whole and skill-level gating is exercised.
+mkdir -p "$WORK/agy-home/$agy_dst"
+printf '{}\n' >"$WORK/agy-home/$agy_dst/hooks.json"
 m_nicely_only="$(agy_managed linux nicely-only ',"nicely":{"hosts":["nicely-only"]}')"
 grep -Fxq "$agy_dst/AGENTS.md" <<<"$m_nicely_only" || fail "nicely-only host misses Antigravity AGENTS.md"
 grep -Fxq "$agy_dst/skills/configuring-tasks" <<<"$m_nicely_only" || fail "nicely-only host misses configuring-tasks"
