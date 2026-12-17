@@ -58,6 +58,11 @@
 [credential "https://gist.github.com"]
     helper =
     helper = !gh auth git-credential
+
+# GitHub over HTTPS + gh, so fetch/push never wait on a locked 1Password SSH agent.
+[url "https://github.com/"]
+    insteadOf = git@github.com:
+    insteadOf = ssh://git@github.com/
 {{- end }}
 {{- $key := joinPath .chezmoi.homeDir ".ssh/git_signing_ed25519" }}
 {{- if stat $key }}
