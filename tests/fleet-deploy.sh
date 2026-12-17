@@ -17,6 +17,7 @@ MISE="$(command -v mise)" || { echo "FAIL: mise isn't installed"; exit 1; }
 command -v jq >/dev/null || { echo "FAIL: jq isn't installed"; exit 1; }
 BIN="$WORK/home/.local/bin"
 mkdir -p "$BIN"
+ln -s "$("$MISE" which jq 2>/dev/null || command -v jq)" "$BIN/jq" # a real jq: under the fake HOME the mise shim for jq runs the stub mise
 stub() { printf '#!/bin/bash\nhost="${FAKEHOST:-$LOCAL}"\n%s\n' "$2" > "$BIN/$1"; chmod +x "$BIN/$1"; }
 stub chezmoi 'case "$*" in
     *.chezmoi.hostname*) echo "$LOCAL" ;;
