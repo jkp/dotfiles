@@ -32,6 +32,10 @@ hooks {
                 glob = List(".chezmoidata.yaml", ".chezmoiignore", "dot_config/mise/**", "dot_config/nicely/**", "dot_agents/AGENTS.md*", "dot_t3/**/AGENTS.md.tmpl", "dot_t3/**/symlink_configuring-tasks", "tests/nicely-hosts.sh")
                 check = "bash tests/nicely-hosts.sh"
             }
+            ["nicely-retire"] {
+                glob = List(".chezmoidata.yaml", "dot_config/mise/conf.d/nicely.toml", "run_onchange_after_restart-supervised-nicely.sh.tmpl", "tests/nicely-retire.sh")
+                check = "bash tests/nicely-retire.sh"
+            }
             ["memory-staleness"] {
                 glob = List("dot_agents/skills/memory-staleness/**", "tests/memory-staleness.sh")
                 check = "bash tests/memory-staleness.sh"
