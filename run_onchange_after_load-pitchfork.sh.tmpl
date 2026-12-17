@@ -2,7 +2,8 @@
 #!/bin/bash
 # Restart the job supervisor whenever its agent or its jobs change.
 # plist: {{ include "private_Library/private_LaunchAgents/co.kirkconsulting.pitchfork.plist.tmpl" | sha256sum }}
-# jobs: {{ include "dot_config/pitchfork-jobs/config.toml.tmpl" | sha256sum }}
+# jobs, rendered so the templates they include (the coord pin) count:
+# {{ includeTemplate "dot_config/pitchfork-jobs/config.toml.tmpl" . | sha256sum }}
 set -euo pipefail
 "$HOME/.local/bin/mise" install pitchfork
 # Agents whose jobs moved into the jobs config, or were dropped.
