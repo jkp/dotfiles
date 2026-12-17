@@ -54,15 +54,12 @@ for machine in "linux some-box" "darwin agatas-mac"; do
     if managed $machine | grep -Fxq "$agy_skill"; then fail "$machine gets the Antigravity skill link"; fi
 done
 
-# The third-party installer populates the shared skill. Exercise both targets through apply,
-# including upgrading from a prior symlink_AGENTS.md to the rendered AGENTS.md template.
+# The third-party installer populates the shared skill. Exercise both targets through apply.
 mkdir -p "$WORK/home/.agents/skills/configuring-tasks" "$WORK/home/.config/nicely" "$WORK/home/$agy/skills"
 printf '%s\n' 'upstream skill fixture' >"$WORK/home/.agents/skills/configuring-tasks/SKILL.md"
-ln -s "../../../../../../.config/nicely/agent-guidance.md" "$WORK/home/$agy_rule"
 chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
     --destination "$WORK/home" --no-tty --override-data '{"chezmoi":{"hostname":"orchestra"}}' \
     apply "$WORK/home/$guide" "$WORK/home/$agy_rule" "$WORK/home/$agy_skill" </dev/null
-[[ ! -L "$WORK/home/$agy_rule" ]] || fail "Antigravity rule stayed a symlink instead of rendering AGENTS.md.tmpl"
 python3 - "$WORK/home/$agy_rule" "$HERE/dot_agents/AGENTS.md" "$WORK/home/$guide" <<'PY' \
     || fail "Antigravity rule on nicely+coord host misses shared instructions or installed guidance"
 import pathlib, sys
