@@ -66,7 +66,7 @@ The brief comes from coord. `coord brief worker --initiative <key>`
 prints the pipeline and the reply shape; add only the goal, its scope
 and its done condition, and what you checked about the environment.
 When a worker hands back a PR and head, delegate one gate child with
-`coord brief gate --pr <repo>#<n> --head <sha> --initiative <key>`. It
+`coord brief gate --pr <owner>/<name>#<n> --head <sha> --initiative <key>`. It
 reviews, judges, records the verdict and merges on PASS. Never gate a
 PR you or your worker wrote yourself, and never merge around a verdict.
 
@@ -149,11 +149,18 @@ several slices, have one bounded delegate exercise the combined result
 and the seams between slices. Say plainly what has been seen only on
 mocked data, and what is still blocked; never claim it met.
 
-Then close with `coord initiative close <key> --handoff "<what was
-delivered>. Open decisions: <each deferred decision and its trigger, or
-none>"` and settle. If a finished run taught you something that bears
-on a rule here, draft the change with its evidence and put it to Jamie;
-edit this skill only on his approval.
+Then close with a handoff that puts `Open decisions:` on its own line —
+`none`, or each deferred decision as `<decision> deferred until <review
+trigger>` separated by `; ` — and settle:
+
+```fish
+coord initiative close <key> --handoff '<what was delivered>.
+Open decisions: none'
+```
+
+If a finished run taught you something that bears on a rule here, draft
+the change with its evidence and put it to Jamie; edit this skill only
+on his approval.
 
 ## Boundaries
 

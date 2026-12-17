@@ -122,4 +122,4 @@ managed="$(chezmoi --source "$HERE" --config "$WORK/none.toml" managed --path-st
 grep -qx 'dot_claude/modify_private_settings.json' <<<"$managed" || fail "Claude settings.json not managed as private"
 grep -qx 'dot_codex/modify_private_config.toml' <<<"$managed" || fail "Codex config.toml not managed as private"
 
-echo "PASS: skills portable and Claude-linked; plugin config merges idempotently"
+echo "PASS: skills portable and Claude-linked (personal-coordinator/SKILL.md: $lines/200 lines); plugin config merges idempotently"

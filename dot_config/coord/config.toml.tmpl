@@ -24,19 +24,28 @@ credentials = "~/.config/beads/credentials"
 {{- end }}
 
 [hook]
-budget_ms = 4500
+budget_ms = 3000
 
 [gate]
 rules = "~/.agents/skills/jamie-merge-gate/rules.md"
 status_context = "merge-gate"
 
 # Gated repositories: one table each; a repository not listed is not gated.
-# Tier 1: review and verify are attested locally, and coord posts the merge-gate status.
+# Tier 1: review is attested locally and coord posts the merge-gate status; verify is
+# attested locally (default) unless a repo's CI checks are its verification gate.
 [repos."jkp/coord"]
+
 [repos."jkp/dotfiles"]
+verify = "check:test,test-macos"
+
 [repos."jkp/network-config"]
+verify = "check:ci-ok"
+
 [repos."jkp/t3-placement-mcp"]
+
 [repos."supertest-ai/network-config"]
+verify = "check:Validate Ansible"
+
 [repos."supertest-ai/nicely"]
 
 # Tier 2, a team repository: the evidence is its CI check-runs, and coord posts nothing.

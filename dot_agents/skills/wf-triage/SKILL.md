@@ -95,7 +95,14 @@ open**, record the exact deploy gap, and escalate to Jamie.
    - any parked decisions or external drafts awaiting his go-ahead (batched at
      the end).
 3. Once Jamie needs nothing further on this batch (or after he resolves the
-   final decision), run
-   `coord initiative close workflow-triage-MMDD --handoff "<what shipped>. Open decisions: <or none>"`
-   and settle the thread with `t3_thread_organize(action="settle")`. Leave future `/wf`
+   final decision), close the initiative with `Open decisions:` on its own line
+   (`none`, or each deferred decision as `<decision> deferred until <review
+   trigger>` separated by `; `):
+
+   ```fish
+   coord initiative close workflow-triage-MMDD --handoff '<what shipped>.
+   Open decisions: none'
+   ```
+
+   Then settle the thread with `t3_thread_organize(action="settle")`. Leave future `/wf`
    captures in `coord-beads` for the next fresh bounded batch.

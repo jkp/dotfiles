@@ -21,7 +21,7 @@ stub() { printf '#!/bin/bash\nhost="${FAKEHOST:-$LOCAL}"\n%s\n' "$2" > "$BIN/$1"
 stub chezmoi 'case "$*" in
     *.chezmoi.hostname*) echo "$LOCAL" ;;
     *.coord.hosts*) echo "$HOSTS" ;;
-    apply*) echo "$host chezmoi $*" >> "$LOG" ;;
+    apply*) echo "$host chezmoi $*" >> "$LOG"; [[ "$host" != "${APPLY_BROKEN:-}" ]] ;;
 esac'
 stub git 'echo "$host git $*" >> "$LOG"; [[ "$1 $2 $3" != "-C $HOME/.local/share/chezmoi fetch" || "$host" != "${BROKEN:-}" ]]'
 stub ssh 'h="$1"; shift; FAKEHOST="$h" exec "$@"'
@@ -70,4 +70,16 @@ deploy
 
 deploy V2=1 BROKEN=b
 [[ $status -ne 0 ]] && ! grep -q "^c " "$WORK/log" || fail "the deploy didn't stop at a host that failed"
-echo "PASS: fleet-deploy applies on every host, stops at a failure, and compares the host without a store"
+
+# A failed chezmoi apply still cleans up its detached worktree via trap.
+deploy V2=1 APPLY_BROKEN=b
+[[ $status -ne 0 ]] && grep -q "^b git -C $WORK/home/.local/share/chezmoi worktree remove --force " "$WORK/log" &&
+    ! grep -q "^c " "$WORK/log" || fail "a failed chezmoi apply didn't clean up its worktree"
+
+# If no host reports stored: true, the jq comparison skips cleanly instead of crashing on null.
+report a false coord=0.4.0 skills=1111
+report b false coord=0.4.0 skills=1111
+report c false coord=0.4.0 skills=1111
+deploy V2=1
+[[ $status -eq 0 ]] || fail "all-unstored reports caused jq to fail"
+echo "PASS: fleet-deploy applies on every host, stops at a failure, cleans up on apply error, and compares unstored hosts safely"
