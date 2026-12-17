@@ -35,10 +35,10 @@ fi
 lines=$(( $(wc -l <"$skills/personal-coordinator/SKILL.md") ))
 (( lines <= 200 )) || fail "personal-coordinator/SKILL.md is $lines lines, over its 200-line ceiling"
 
-# Portable and publishable: no home paths, no project mappings in the skills.
+# Portable and publishable: no home paths, no retired personal-beads references.
 if grep -rnE '/Users/|/home/' "$skills"; then fail "home path in a skill"; fi
-[[ ! -d "$skills/personal-beads/references" ]] || fail "project mappings belong in tracker workspaces"
-grep -q 'TRACKER.md' "$skills/personal-beads/SKILL.md" || fail "personal-beads must discover TRACKER.md"
+[[ ! -e "$skills/personal-beads" && ! -e "$links/symlink_personal-beads" ]] || fail "retired personal-beads skill is still managed"
+if grep -rn 'personal-beads' "$skills"; then fail "a skill still references retired personal-beads"; fi
 
 # One personal instructions file for both agents. Codex doesn't expand @imports,
 # so it must be self-contained, and any ~/.agents file it points at must exist.
@@ -70,7 +70,7 @@ for s in "${coord_skills[@]}"; do
 done
 chezmoi --source "$HERE" --config "$WORK/none.toml" --persistent-state "$WORK/agy-state.boltdb" \
     --destination "$WORK/agy-home" --no-tty \
-    --override-data '{"chezmoi":{"os":"linux","hostname":"coord-apply-box"},"coord":{"hosts":{"coord-apply-box":""}},"nicely":{"hosts":[]}}' \
+    --override-data '{"chezmoi":{"os":"linux","hostname":"coord-apply-box"},"coord":{"hosts":{"coord-apply-box":true}},"nicely":{"hosts":[]}}' \
     apply "${apply_targets[@]}" </dev/null
 for s in "${coord_skills[@]}"; do
     [[ -L "$WORK/agy-home/$agy_dst/skills/$s" && -r "$WORK/agy-home/$agy_dst/skills/$s/SKILL.md" ]] \
@@ -78,7 +78,7 @@ for s in "${coord_skills[@]}"; do
     cmp -s "$WORK/agy-home/$agy_dst/skills/$s/SKILL.md" "$WORK/agy-home/.agents/skills/$s/SKILL.md" \
         || fail "Antigravity skill symlink $s does not match .agents/skills/$s/SKILL.md"
 done
-for gone in .claude/instructions .claude/docs; do
+for gone in .claude/instructions .claude/docs .agents/skills/personal-beads .claude/skills/personal-beads; do
     grep -qx "$gone" "$HERE/.chezmoiremove" || fail "$gone must be in .chezmoiremove"
 done
 

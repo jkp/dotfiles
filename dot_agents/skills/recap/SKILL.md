@@ -94,8 +94,8 @@ TODO you left, the flaky test you worked around, the ugly code you noticed in
 passing, the follow-up idea. Omit or write "none" if there aren't any.
 
 For each item, recommend one disposition:
-- **Record** — worth keeping outside this transcript (via a bead
-  (`personal-beads`), an issue, or a durable doc/memory note), or
+- **Record** — worth keeping outside this transcript (via a GitHub issue
+  or a durable doc/memory note), or
 - **Drop** — low value / not worth tracking. Default to dropping minor nits
   rather than hoarding everything.
 
@@ -123,11 +123,11 @@ End with an explicit verdict. One of:
 
 **The settle test is mission completion + durability.** A thread is ready to
 close as soon as its §1 Goal is met (or moot) and every surviving artifact or
-decision worth keeping exists outside scrollback (a merged commit, a bead,
-an issue, a doc, or a message).
+decision worth keeping exists outside scrollback (a merged commit, a
+GitHub issue, a doc, or a message).
 
 **When the user says to close/settle (after a recap):**
-1. Flush only the §5 items the user wants to keep (e.g. a bead, issue, or doc) and drop the rest.
+1. Flush only the §5 items the user wants to keep (e.g. a GitHub issue or doc) and drop the rest.
 2. Unwatch any watched PRs (`unwatch_pull_request`, in T3).
 3. Close any initiative this thread owns, with a handoff that has a separate
    `Open decisions:` line.
