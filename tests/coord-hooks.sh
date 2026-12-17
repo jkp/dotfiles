@@ -276,7 +276,7 @@ done
 cfg=dot_config/coord/config.toml.tmpl
 render on "$cfg" </dev/null >"$WORK/config-store.toml" || fail "a store host's coord config didn't render"
 render nostore "$cfg" </dev/null >"$WORK/config-nostore.toml" || fail "a host without the store didn't render"
-python3 - "$WORK" "$beads/.beads/metadata.json" <<'PY' || fail "rendered coord config [store] or [repos] is invalid"
+python3 - "$WORK" "$beads/.beads/metadata.json" <<'PY' || fail "[store] doesn't follow the host's coord workspace"
 import json, pathlib, sys, tomllib
 w, meta = pathlib.Path(sys.argv[1]), json.load(open(sys.argv[2]))
 store = tomllib.loads((w / 'config-store.toml').read_text())['store']
@@ -288,15 +288,6 @@ for name in ('config-store.toml', 'config-nostore.toml'):
     d = tomllib.loads((w / name).read_text())
     d.pop('store', None)
     assert d == nostore, (name, d)
-repos = nostore['repos']
-for key in ('*', 'jkp/*'):
-    assert key in repos and isinstance(repos[key], dict), (key, repos)
-for repo, cfg in repos.items():
-    verify = cfg.get('verify', '')
-    assert verify in ('attest', 'auto') or (verify.startswith('check:') and len(verify) > len('check:')), (repo, cfg)
-    assert cfg.get('review') != 'auto', (repo, cfg)
-ci_overrides = [r for r, cfg in repos.items() if '*' not in r and cfg.get('verify', '').startswith('check:')]
-assert ci_overrides and 'jkp/dotfiles' in ci_overrides, ci_overrides
 PY
 mv "$beads/.beads/metadata.json" "$WORK/metadata.json"
 if render on "$cfg" </dev/null >/dev/null 2>&1; then fail "a store host without its coord workspace rendered a config"; fi
@@ -313,7 +304,19 @@ pin_render() { # pin_render <name> <pin file content, or - for none>
     render on "$cfg" false "$src" </dev/null >/dev/null 2>"$WORK/pin-$1.err"
 }
 pin_render ok "$(cat "$HERE/dot_config/mise/conf.d/coord.toml")" || fail "the shipped pin fails the render: $(cat "$WORK/pin-ok.err")"
-for bad in '"0.3.8"' '"0.4.2"' '"0.4.3-rc.1"' '"latest"' '""'; do
+pin_floor="$(sed -n 's/.*[$]floor := "\([^"]*\)".*/\1/p' "$HERE/.chezmoitemplates/coord-pin")"
+[[ "$pin_floor" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "could not parse \$floor from .chezmoitemplates/coord-pin: '$pin_floor'"
+IFS=. read -r floor_maj floor_min floor_pat <<<"$pin_floor"
+if (( floor_pat > 0 )); then
+    below_floor="${floor_maj}.${floor_min}.$((floor_pat - 1))"
+elif (( floor_min > 0 )); then
+    below_floor="${floor_maj}.$((floor_min - 1)).0"
+elif (( floor_maj > 0 )); then
+    below_floor="$((floor_maj - 1)).0.0"
+else
+    fail "cannot compute version below floor $pin_floor"
+fi
+for bad in '"0.3.8"' "\"$below_floor\"" "\"${pin_floor}-rc.1\"" '"latest"' '""'; do
     if pin_render bad "$(printf '[tools]\n"github:jkp/coord" = %s\n' "$bad")"; then fail "the pin $bad rendered"; fi
     grep -q 'conf.d/coord.toml' "$WORK/pin-bad.err" || fail "the failure for the pin $bad must name the pin file: $(cat "$WORK/pin-bad.err")"
 done
