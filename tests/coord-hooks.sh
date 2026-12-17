@@ -319,6 +319,8 @@ PY
 if render on "$cfg" false "$HERE" "testhost" "$nostore_home" </dev/null >/dev/null 2>"$WORK/missing-cred.err"; then
     fail "a declared store host without ~/.config/beads/credentials rendered a config"
 fi
+grep -q 'coord:.*credentials' "$WORK/missing-cred.err" \
+    || fail "missing-credentials failure must report the coord credentials check: $(cat "$WORK/missing-cred.err")"
 bad_idx=0
 for bad_cred in \
     $'password=leaked-secret\n' \
@@ -330,6 +332,8 @@ for bad_cred in \
     if render on "$cfg" false "$HERE" "testhost" "$bad_home" </dev/null >/dev/null 2>"$WORK/bad-$bad_idx.err"; then
         fail "malformed credentials case #$bad_idx rendered a config"
     fi
+    grep -q 'coord:.*credentials' "$WORK/bad-$bad_idx.err" \
+        || fail "malformed credentials case #$bad_idx must report the coord credentials check: $(cat "$WORK/bad-$bad_idx.err")"
     if grep -q 'leaked-secret' "$WORK/bad-$bad_idx.err"; then
         fail "malformed credentials case #$bad_idx leaked password into error output"
     fi

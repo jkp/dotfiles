@@ -64,18 +64,22 @@ registered, and stop.
   with `coord status --fleet` verifying zero drift across all `coord.hosts`. For
   a `coord` release, first verify its assets for every host's architecture, then
   bump the pin.
-- **Local services / daemons:** sync the exact commit to every applicable host,
-  restart each host's supervisor (`pitchfork-jobs`, `systemd --user`, etc.), and
-  verify live health endpoints / stream subscriptions and clean logs on every
-  host.
+- **Local services / daemons:** check `jkp/network-config` (and
+  `.chezmoidata.yaml` `coord.hosts` for coord hosts) as the source of truth for
+  host and service inventory; if a service's host inventory or supervisor is
+  unclear or missing, stop and ask Jamie rather than guessing. Sync the exact
+  commit to every applicable host, restart each host's supervisor
+  (`pitchfork-jobs`, `systemd --user`, etc.), and verify live health endpoints /
+  stream subscriptions and clean logs on every host.
 
 If any host is unreachable or a verification check fails, **leave the issue
 open**, record the exact deploy gap, and escalate to Jamie.
 
 ## Step 5: close issues, report, and settle cleanly
 
-1. Close each fixed and fleet-verified issue (or reference `Fixes jkp/coord#<n>`
-   in the PR body when merging directly satisfies verification):
+1. Link PRs with `Refs jkp/coord#<n>` (never `Fixes`, so GitHub does not
+   auto-close the issue on merge before fleet deploy and live verification
+   pass), then close each fixed and fleet-verified issue explicitly:
    ```bash
    gh issue close <n> --repo jkp/coord \
      --comment "Fixed in <PR URL>, deployed <sha>, verified live across fleet (<verification proof>)."

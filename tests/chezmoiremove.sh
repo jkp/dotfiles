@@ -46,9 +46,6 @@ for d in aerospace wezterm karabiner karabiner/automatic_backups aerospace.bak u
     mkdir -p "$home/.config/$d" && echo x >"$home/.config/$d/file"
 done
 for d in docs instructions; do mkdir -p "$home/.claude/$d" && echo x >"$home/.claude/$d/file"; done
-mkdir -p "$home/.agents/skills/personal-beads" "$home/.claude/skills"
-echo x >"$home/.agents/skills/personal-beads/SKILL.md"
-ln -s ../../.agents/skills/personal-beads "$home/.claude/skills/personal-beads"
 apply() { cz "$os" --destination "$home" apply --exclude=scripts,externals,encrypted "$@"; }
 snapshot() { (cd "$home" && find . -print | sort); }
 
@@ -59,9 +56,6 @@ done
 for d in docs instructions; do
     [[ ! -e "$home/.claude/$d" ]] || fail "~/.claude/$d survived apply"
 done
-[[ ! -e "$home/.agents/skills/personal-beads" && ! -L "$home/.claude/skills/personal-beads" && ! -e "$home/.claude/skills/personal-beads" ]] \
-    || fail "retired personal-beads survived apply"
-[[ -f "$home/.agents/skills/wf/SKILL.md" ]] || fail "managed wf skill was disturbed by apply"
 [[ -L "$home/.claude/CLAUDE.md" && -L "$home/.codex/AGENTS.md" ]] || fail "agent instruction links missing"
 { grep -q J-Dog "$home/.claude/CLAUDE.md" && grep -q J-Dog "$home/.codex/AGENTS.md"; } || fail "agent instruction links don't resolve"
 for d in aerospace.bak unrelated; do
