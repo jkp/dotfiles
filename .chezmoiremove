@@ -38,3 +38,6 @@ Library/LaunchAgents/co.kirkconsulting.t3-placement-mcp.plist
 .agents/skills/jamie-merge-gate/verdict_store.py
 .config/jamie-merge-gate
 .config/coord/run-hook
+# 2026-12-17 (Thu): bd and personal-beads retired; /wf and /wf-triage use jkp/coord GitHub Issues.
+.agents/skills/personal-beads
+.claude/skills/personal-beads

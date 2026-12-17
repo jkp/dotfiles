@@ -35,10 +35,8 @@ fi
 lines=$(( $(wc -l <"$skills/personal-coordinator/SKILL.md") ))
 (( lines <= 200 )) || fail "personal-coordinator/SKILL.md is $lines lines, over its 200-line ceiling"
 
-# Portable and publishable: no home paths, no project mappings in the skills.
+# Portable and publishable: no home paths in the skills.
 if grep -rnE '/Users/|/home/' "$skills"; then fail "home path in a skill"; fi
-[[ ! -d "$skills/personal-beads/references" ]] || fail "project mappings belong in tracker workspaces"
-grep -q 'TRACKER.md' "$skills/personal-beads/SKILL.md" || fail "personal-beads must discover TRACKER.md"
 
 # One personal instructions file for both agents. Codex doesn't expand @imports,
 # so it must be self-contained, and any ~/.agents file it points at must exist.
@@ -70,7 +68,7 @@ for s in "${coord_skills[@]}"; do
 done
 chezmoi --source "$HERE" --config "$WORK/none.toml" --persistent-state "$WORK/agy-state.boltdb" \
     --destination "$WORK/agy-home" --no-tty \
-    --override-data '{"chezmoi":{"os":"linux","hostname":"coord-apply-box"},"coord":{"hosts":{"coord-apply-box":""}},"nicely":{"hosts":[]}}' \
+    --override-data '{"chezmoi":{"os":"linux","hostname":"coord-apply-box"},"coord":{"hosts":{"coord-apply-box":false}},"nicely":{"hosts":[]}}' \
     apply "${apply_targets[@]}" </dev/null
 for s in "${coord_skills[@]}"; do
     [[ -L "$WORK/agy-home/$agy_dst/skills/$s" && -r "$WORK/agy-home/$agy_dst/skills/$s/SKILL.md" ]] \

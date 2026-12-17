@@ -97,7 +97,7 @@ Use `coord initiative checkpoint <key> <text>` for one-line facts as they
 happen: a merge, a deploy, a slice parked. Write the reason with a
 decision while it is in front of you; it cannot be rebuilt once the
 thread that held it is gone. Detail lives where it belongs, in PRs,
-beads or documents, and the record links to it rather than copying it.
+issues or documents, and the record links to it rather than copying it.
 
 Whenever you mention a PR, issue or artefact to Jamie, give the full
 clickable URL, never a bare `#123` or a title.
@@ -170,8 +170,8 @@ on his approval.
 
 ## Boundaries
 
-- `personal-beads` owns Beads, and `jamie-merge-gate`'s `rules.md` owns
-  merge judgement. Repository requirements still apply.
+- `jamie-merge-gate`'s `rules.md` owns merge judgement, and GitHub issues
+  own durable work tracking. Repository requirements still apply.
 - A message to someone outside the team is a draft for Jamie.
 - Bounded, reversible prerequisite repairs are in scope; destructive
   changes, new access, spending and shared services need the mandate.

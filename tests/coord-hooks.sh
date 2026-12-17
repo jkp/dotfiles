@@ -29,20 +29,28 @@ else
     echo "SKIP: v1 upgrade and rollback (this clone lacks $V1)"
 fi
 
-# The coord store workspace a coord host names in coord.hosts; its metadata says where the store is.
-beads="$WORK/beads"
-mkdir -p "$beads/.beads"
-printf '{"dolt_database":"coordtest","dolt_server_host":"192.0.2.1","dolt_server_user":"testuser"}' >"$beads/.beads/metadata.json"
-data() { # data <on|off|nostore> [onFailureBlock]
+# Synthetic home directories for credentials-based [store] tests; never touch the real home.
+store_home="$WORK/store-home"
+nostore_home="$WORK/nostore-home"
+mkdir -p "$store_home/.config/beads" "$nostore_home"
+printf '# comment before header\n\n[198.51.100.10:3307]\npassword=super-secret-do-not-leak\n\n[198.51.100.20:3309]\npassword=second-secret-do-not-leak\n' \
+    >"$store_home/.config/beads/credentials"
+chmod 600 "$store_home/.config/beads/credentials"
+override_data() { # override_data <on|off|nostore> [onFailureBlock] [hostname] [homeDir]
     local hosts='{}'
-    [[ "$1" == on ]] && hosts="{\"testhost\":\"$beads\"}"
-    [[ "$1" == nostore ]] && hosts='{"testhost":""}'
-    printf '{"chezmoi":{"hostname":"testhost","os":"darwin"},"coord":{"hosts":%s,"onFailureBlock":%s}}' "$hosts" "${2:-false}"
+    local host="${3:-testhost}"
+    local home_dir="${4:-$store_home}"
+    [[ "$1" == on ]] && hosts="{\"$host\":true}"
+    [[ "$1" == nostore ]] && hosts="{\"$host\":false}"
+    printf '{"chezmoi":{"hostname":"%s","os":"darwin","homeDir":"%s"},"coord":{"hosts":%s,"onFailureBlock":%s}}' \
+        "$host" "$home_dir" "$hosts" "${2:-false}"
 }
-render() { # render <on|off|nostore> <template, relative to the source> [onFailureBlock] [source] < input
+render() { # render <on|off|nostore> <template, relative to the source> [onFailureBlock] [source] [hostname] [homeDir] < input
     local src="${4:-$HERE}"
+    local host="${5:-testhost}"
+    local home_dir="${6:-$store_home}"
     "$chezmoi_bin" --source "$src" --config "$WORK/none.toml" --persistent-state "$WORK/state.boltdb" \
-        --destination "$DEST" --no-tty --override-data "$(data "$1" "${3:-false}")" \
+        --destination "$DEST" --no-tty --override-data "$(override_data "$1" "${3:-false}" "$host" "$home_dir")" \
         execute-template --with-stdin "$(cat "$src/$2")"
 }
 claude=dot_claude/modify_private_settings.json
@@ -275,24 +283,62 @@ for machine in "darwin agatas-mac" "linux some-box"; do
 done
 cfg=dot_config/coord/config.toml.tmpl
 render on "$cfg" </dev/null >"$WORK/config-store.toml" || fail "a store host's coord config didn't render"
-render nostore "$cfg" </dev/null >"$WORK/config-nostore.toml" || fail "a host without the store didn't render"
-python3 - "$WORK" "$beads/.beads/metadata.json" <<'PY' || fail "[store] doesn't follow the host's coord workspace"
-import json, pathlib, sys, tomllib
-w, meta = pathlib.Path(sys.argv[1]), json.load(open(sys.argv[2]))
-store = tomllib.loads((w / 'config-store.toml').read_text())['store']
-assert (store['host'], store['user'], store['database']) == \
-    (meta['dolt_server_host'], meta['dolt_server_user'], meta['dolt_database']), store
+render on "$cfg" false "$HERE" "worker-dev-01" "$store_home" </dev/null >"$WORK/config-hyphen.toml" \
+    || fail "a hyphenated host's coord config didn't render"
+port_home="$WORK/port-home"
+mkdir -p "$port_home/.config/beads"
+printf '[198.51.100.10:3308]\npassword=port-secret-do-not-leak\n' >"$port_home/.config/beads/credentials"
+chmod 600 "$port_home/.config/beads/credentials"
+render on "$cfg" false "$HERE" "worker-dev-01" "$port_home" </dev/null >"$WORK/config-port.toml" \
+    || fail "a custom-port host's coord config didn't render"
+render nostore "$cfg" false "$HERE" "testhost" "$store_home" </dev/null >"$WORK/config-nostore.toml" \
+    || fail "a no-store host with credentials on disk didn't render"
+render nostore "$cfg" false "$HERE" "testhost" "$nostore_home" </dev/null >"$WORK/config-nostore-absent.toml" \
+    || fail "a no-store host without credentials didn't render"
+cmp -s "$WORK/config-nostore.toml" "$WORK/config-nostore-absent.toml" \
+    || fail "no-store host output differed depending on whether credentials existed"
+python3 - "$WORK" <<'PY' || fail "[store] doesn't follow ~/.config/beads/credentials or hostname rules"
+import pathlib, sys, tomllib
+w = pathlib.Path(sys.argv[1])
+for name in ('config-store.toml', 'config-hyphen.toml', 'config-port.toml'):
+    raw = (w / name).read_text()
+    assert 'secret' not in raw and 'password' not in raw, f'credentials leaked into {name}'
+plain = tomllib.loads((w / 'config-store.toml').read_text())['store']
+assert plain['host'] == '198.51.100.10' and plain['user'] == 'testhost', plain
+hyphen = tomllib.loads((w / 'config-hyphen.toml').read_text())['store']
+assert hyphen['host'] == '198.51.100.10' and hyphen['user'] == 'worker_dev_01', hyphen
+custom_port = tomllib.loads((w / 'config-port.toml').read_text())['store']
+assert custom_port['host'] == '198.51.100.10' and custom_port['port'] == 3308 and custom_port['user'] == 'worker_dev_01', custom_port
 nostore = tomllib.loads((w / 'config-nostore.toml').read_text())
 assert 'store' not in nostore, nostore
-for name in ('config-store.toml', 'config-nostore.toml'):
+for name in ('config-store.toml', 'config-hyphen.toml', 'config-port.toml', 'config-nostore.toml'):
     d = tomllib.loads((w / name).read_text())
     d.pop('store', None)
     assert d == nostore, (name, d)
 PY
-mv "$beads/.beads/metadata.json" "$WORK/metadata.json"
-if render on "$cfg" </dev/null >/dev/null 2>&1; then fail "a store host without its coord workspace rendered a config"; fi
-mv "$WORK/metadata.json" "$beads/.beads/metadata.json"
-echo "PASS: every coord host gets coord, others don't, and [store] comes from the host's coord workspace or is left out"
+if render on "$cfg" false "$HERE" "testhost" "$nostore_home" </dev/null >/dev/null 2>"$WORK/missing-cred.err"; then
+    fail "a declared store host without ~/.config/beads/credentials rendered a config"
+fi
+grep -q 'coord:.*credentials' "$WORK/missing-cred.err" \
+    || fail "missing-credentials failure must report the coord credentials check: $(cat "$WORK/missing-cred.err")"
+bad_idx=0
+for bad_cred in \
+    $'password=leaked-secret\n' \
+    $'[198.51.100.10:70000]\npassword=leaked-secret\n'; do
+    bad_idx=$((bad_idx + 1))
+    bad_home="$WORK/bad-home-$bad_idx"
+    mkdir -p "$bad_home/.config/beads"
+    printf '%s' "$bad_cred" >"$bad_home/.config/beads/credentials"
+    if render on "$cfg" false "$HERE" "testhost" "$bad_home" </dev/null >/dev/null 2>"$WORK/bad-$bad_idx.err"; then
+        fail "malformed credentials case #$bad_idx rendered a config"
+    fi
+    grep -q 'coord:.*credentials' "$WORK/bad-$bad_idx.err" \
+        || fail "malformed credentials case #$bad_idx must report the coord credentials check: $(cat "$WORK/bad-$bad_idx.err")"
+    if grep -q 'leaked-secret' "$WORK/bad-$bad_idx.err"; then
+        fail "malformed credentials case #$bad_idx leaked password into error output"
+    fi
+done
+echo "PASS: every coord host gets coord, others don't, and [store] fails closed on store hosts and is omitted on no-store hosts"
 
 # The hooks run the pinned coord, so a pin below the v2 floor, or none, fails the render instead of shipping.
 pin_render() { # pin_render <name> <pin file content, or - for none>
@@ -323,14 +369,14 @@ done
 if pin_render none -; then fail "a missing pin file rendered"; fi
 echo "PASS: only a v2 release pin renders"
 
-# The rendered config loads in a real coord: it reaches for the (unroutable) store, exit 69, instead of
-# rejecting the config, exit 78. Never the real store: the fixture names a TEST-NET address.
+# A valid config makes coord try the unroutable TEST-NET fixture address and exit 69 (store unreachable).
+# Invalid config keys or syntax exit 78 (configuration error) before connecting.
 if [[ -n "${COORD_BIN:-}" ]]; then
-    mkdir -p "$WORK/e2e/.config/beads"
-    printf '[192.0.2.1:3307]\npassword=x\n' >"$WORK/e2e/.config/beads/credentials"
-    chmod 600 "$WORK/e2e/.config/beads/credentials"
-    rc=0
-    HOME="$WORK/e2e" COORD_CONFIG="$WORK/config-store.toml" "$COORD_BIN" store init 2>"$WORK/e2e.err" || rc=$?
-    [[ $rc -eq 69 ]] || fail "coord did not load the rendered config (exit $rc): $(cat "$WORK/e2e.err")"
-    echo "PASS: $("$COORD_BIN" --version) loads the rendered config"
+    for pair in "$store_home config-store.toml" "$port_home config-port.toml"; do
+        read -r home_dir cfg_name <<<"$pair"
+        rc=0
+        HOME="$home_dir" COORD_CONFIG="$WORK/$cfg_name" "$COORD_BIN" store init 2>"$WORK/e2e.err" || rc=$?
+        [[ $rc -eq 69 ]] || fail "coord did not load $cfg_name (exit $rc): $(cat "$WORK/e2e.err")"
+    done
+    echo "PASS: $("$COORD_BIN" --version) loads the rendered configs (default and custom port)"
 fi

@@ -97,7 +97,7 @@ cmp -s "$WORK/home/$agy_skill/SKILL.md" "$WORK/home/.agents/skills/configuring-t
 coord_only_home="$WORK/coord-only-home"
 mkdir -p "$coord_only_home/$agy"
 printf '{}\n' >"$coord_only_home/$agy/hooks.json"
-coord_only_data='{"chezmoi":{"os":"linux","hostname":"coord-only-box"},"coord":{"hosts":{"coord-only-box":""}},"nicely":{"hosts":[]}}'
+coord_only_data='{"chezmoi":{"os":"linux","hostname":"coord-only-box"},"coord":{"hosts":{"coord-only-box":false}},"nicely":{"hosts":[]}}'
 coord_only_managed="$(chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/coord-only-state.boltdb" \
     --destination "$coord_only_home" --no-tty --override-data "$coord_only_data" \
     managed --include dirs,files,symlinks </dev/null)"
