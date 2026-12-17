@@ -2,13 +2,15 @@
 
 ## Default coordination & change pipeline (coord)
 
+When `command -v coord` finds `coord`, apply this personal workflow. This is a personal default, not permission to override team policy; repository `AGENTS.md` and CI requirements take precedence where stricter or different.
+
 **Auto-promote by default:**
 - **Quick question or single bounded fix/PR:** handle directly (no initiative overhead), still following the change pipeline below for any PR.
 - **Multi-part outcome** (2+ slices/PRs, multiple repos, or work that must outlive this thread): automatically check `coord status`, join a matching open initiative or run `coord initiative open <key> "<title>"`, read `~/.agents/skills/personal-coordinator/SKILL.md`, and delegate slices via `delegate_task` + `t3-placement`.
 
-**Global change pipeline** (applies to every repo without per-repo setup; stricter repo `AGENTS.md` rules take precedence):
+**Global change pipeline** (default when `coord` is installed; repository `AGENTS.md` and CI policies take precedence):
 1. Branch from a pushed ref; never commit to the default branch.
-2. If the repo defines a local `mise run verify` task, run `coord attest verify` before pushing.
+2. If the repository defines a branch-verification `mise run verify` task (and its repo `AGENTS.md` does not specify CI checks instead), run `coord attest verify` before pushing.
 3. Open the PR with its `<!-- risk-profile:v1 -->` block, then run `coord attest author --pr <n>` (and again after every push).
 4. Never review or merge your own PR; hand back the PR URL and head SHA, then stop.
 5. An independent thread runs `mise run review` (using the repo's review task or the user-level `mise run review` fallback), then `coord attest review --pr <n>`.

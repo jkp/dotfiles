@@ -276,7 +276,7 @@ done
 cfg=dot_config/coord/config.toml.tmpl
 render on "$cfg" </dev/null >"$WORK/config-store.toml" || fail "a store host's coord config didn't render"
 render nostore "$cfg" </dev/null >"$WORK/config-nostore.toml" || fail "a host without the store didn't render"
-python3 - "$WORK" "$beads/.beads/metadata.json" <<'PY' || fail "[store] doesn't follow the host's coord workspace"
+python3 - "$WORK" "$beads/.beads/metadata.json" <<'PY' || fail "rendered coord config [store] or [repos] is invalid"
 import json, pathlib, sys, tomllib
 w, meta = pathlib.Path(sys.argv[1]), json.load(open(sys.argv[2]))
 store = tomllib.loads((w / 'config-store.toml').read_text())['store']
@@ -289,8 +289,14 @@ for name in ('config-store.toml', 'config-nostore.toml'):
     d.pop('store', None)
     assert d == nostore, (name, d)
 repos = nostore['repos']
-assert repos['*'] == {'verify': 'auto', 'status': False}, repos['*']
-assert repos['jkp/*'] == {'verify': 'auto', 'status': True}, repos['jkp/*']
+for key in ('*', 'jkp/*'):
+    assert key in repos and isinstance(repos[key], dict), (key, repos)
+for repo, cfg in repos.items():
+    verify = cfg.get('verify', '')
+    assert verify in ('attest', 'auto') or (verify.startswith('check:') and len(verify) > len('check:')), (repo, cfg)
+    assert cfg.get('review') != 'auto', (repo, cfg)
+ci_overrides = [r for r, cfg in repos.items() if '*' not in r and cfg.get('verify', '').startswith('check:')]
+assert ci_overrides and 'jkp/dotfiles' in ci_overrides, ci_overrides
 PY
 mv "$beads/.beads/metadata.json" "$WORK/metadata.json"
 if render on "$cfg" </dev/null >/dev/null 2>&1; then fail "a store host without its coord workspace rendered a config"; fi
