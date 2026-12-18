@@ -14,6 +14,14 @@ run = "{{ .chezmoi.homeDir }}/.local/bin/worktree-reap"
 cron = "0 0 4 * * *"
 {{ $onFail }}
 {{- end }}
+{{- if has "worktree-sweep" $jobs }}
+
+# Every other repo T3 knows: archives, then removes, worktrees no T3 thread owns.
+[daemons.worktree-sweep]
+run = "/usr/bin/python3 {{ .chezmoi.homeDir }}/.local/bin/worktree-sweep --execute"
+cron = "0 20 4 * * *"
+{{ $onFail }}
+{{- end }}
 {{- if has "git-maintenance" $jobs }}
 
 # `git maintenance` for the repos in maintenance.repo (add with `git maintenance

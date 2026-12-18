@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Archive, then remove, idle git worktrees that no T3 thread owns.
+
+Covers the repositories T3 knows about (project roots and their tracked
+folders). Each removed worktree's commits, uncommitted and untracked files are
+first saved as refs/archive/worktrees/<name>-<date>-<sha>, so
+`git worktree add <dir> <ref>` brings it back. Ignored files are not kept.
+
+    worktree-sweep [--execute] [--idle-days N]
+"""
+import argparse
+import datetime
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import tempfile
+import time
+
+ACTIVE_RUNS = "('queued', 'preparing', 'starting', 'running', 'waiting')"
+LEGACY_LOCK = 'Unsettled T3 thread '
+
+
+def git(cwd, *args, env=None, check=True):
+    return subprocess.run(['git', '-C', str(cwd), *args], capture_output=True,
+                          text=True, env=env, check=check).stdout.strip()
+
+
+def t3_state(db):
+    """Repository roots T3 knows, and thread worktree paths: path -> settled."""
+    roots = set()
+    for root, tracked in db.execute(
+            'SELECT workspace_root, tracked_folders_json FROM projection_projects WHERE deleted_at IS NULL'):
+        roots.add(root)
+        roots.update(f['path'] for f in json.loads(tracked or '[]') if f.get('path'))
+    threads = {}
+    for path, settled in db.execute(f"""
+        SELECT json_extract(t.payload_json, '$.worktreePath'),
+               (t.archived_at IS NOT NULL OR (
+                   json_extract(t.payload_json, '$.settledAt') IS NOT NULL
+                   AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'unsettled'
+               )) AND NOT EXISTS (
+                   SELECT 1 FROM orchestration_v2_projection_runs r
+                   WHERE r.thread_id = t.thread_id AND r.status IN {ACTIVE_RUNS})
+        FROM orchestration_v2_projection_threads t WHERE t.deleted_at IS NULL"""):
+        if path:
+            key = os.path.realpath(path)
+            threads[key] = threads.get(key, True) and bool(settled)
+    return roots, threads
+
+
+def open_paths():
+    out = subprocess.run(['/usr/sbin/lsof', '-nP', '-a', '-u', str(os.getuid()), '-F0n'],
+                         capture_output=True, timeout=60).stdout
+    return [os.fsdecode(f[1:]) for f in out.replace(b'\0\n', b'\0').split(b'\0') if f.startswith(b'n/')]
+
+
+def inside(path, parent):
+    return path == parent or path.startswith(parent.rstrip('/') + '/')
+
+
+def worktrees(repo):
+    entries = []
+    for block in git(repo, 'worktree', 'list', '--porcelain').split('\n\n')[1:]:
+        fields = dict((line.split(' ', 1) + [''])[:2] for line in block.splitlines())
+        entries.append(fields)
+    return entries
+
+
+def last_used(path):
+    stamps = [0.0]
+    for name in ('index', 'logs/HEAD'):
+        p = Path(git(path, 'rev-parse', '--path-format=absolute', '--git-path', name))
+        if p.exists():
+            stamps.append(p.stat().st_mtime)
+    return max(stamps)
+
+
+def archive(repo, path, branch):
+    """Save HEAD plus every non-ignored file in the worktree under refs/archive/."""
+    head = git(path, 'rev-parse', 'HEAD')
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, GIT_INDEX_FILE=os.path.join(tmp, 'index'))
+        git(path, 'read-tree', 'HEAD', env=env)
+        git(path, 'add', '-A', env=env)
+        tree = git(path, 'write-tree', env=env)
+    commit = git(path, 'commit-tree', tree, '-p', head, '-m',
+                 f'archive: worktree {path}\nbranch: {branch or "(detached)"}')
+    ref = f'refs/archive/worktrees/{Path(path).name}-{datetime.date.today()}-{head[:8]}'
+    git(repo, 'update-ref', ref, commit)
+    if git(repo, 'rev-parse', f'{ref}^{{tree}}') != tree:
+        raise RuntimeError(f'archive of {path} did not record its files')
+    return ref
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--execute', action='store_true', help='remove; without it, only report')
+    ap.add_argument('--idle-days', type=float, default=3)
+    args = ap.parse_args()
+    home = os.path.expanduser('~')
+    db_path = Path(home, '.t3/userdata/statev2.sqlite')
+    if not db_path.exists():
+        print('No T3 state on this machine; nothing to sweep.')
+        return
+    db = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
+    roots, threads = t3_state(db)
+    busy = open_paths()
+    cutoff = time.time() - args.idle_days * 86400
+    removed, kept, failed = 0, 0, []
+
+    repos = set()
+    for root in roots:
+        top = subprocess.run(['git', '-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                             capture_output=True, text=True)
+        if top.returncode == 0:
+            repos.add(os.path.dirname(top.stdout.strip()))
+
+    for repo in sorted(repos):
+        if args.execute:
+            git(repo, 'worktree', 'prune')
+        entries = worktrees(repo)
+        checkouts = {os.path.realpath(repo)} | {os.path.realpath(e['worktree']) for e in entries}
+        open_prs = []
+        if git(repo, 'remote'):  # with no remote there is nowhere a pull request could be
+            prs = subprocess.run(['gh', 'pr', 'list', '--state', 'open', '--limit', '500',
+                                  '--json', 'headRefName,headRefOid'], cwd=repo, capture_output=True, text=True)
+            if prs.returncode:
+                print(f'Skipped {repo}: could not list open pull requests')
+                continue
+            open_prs = json.loads(prs.stdout or '[]')
+        pr_heads = {p['headRefOid'] for p in open_prs}
+        pr_branches = {p['headRefName'] for p in open_prs}
+
+        # Deepest first: removing a worktree deletes any other worktree nested in its folder.
+        for e in sorted(entries, key=lambda e: -len(Path(e['worktree']).parts)):
+            path = e['worktree']
+            real = os.path.realpath(path)
+            def keep(why):
+                nonlocal kept
+                kept += 1
+                print(f'Kept {path}: {why}')
+            if 'prunable' in e or not os.path.isdir(path):
+                continue  # `worktree prune` above
+            lock = e.get('locked')
+            if real in threads:
+                # shortcut: releases locks older T3 builds left (jkp/coord#107); drop once T3 does it.
+                if lock is not None and lock.startswith(LEGACY_LOCK) and threads[real]:
+                    print(f'{"Unlocked" if args.execute else "Would unlock"} {path}: lock left by an older T3 build')
+                    if args.execute:
+                        git(repo, 'worktree', 'unlock', path)
+                continue  # T3 removes its own thread worktrees
+            owner = [t for t in threads if inside(real, t) and t not in checkouts]
+            if any(not threads[t] for t in owner):
+                keep('inside an active T3 thread\'s folder'); continue
+            if lock is not None:
+                keep(f'locked ({lock or "no reason"})'); continue
+            if inside(real, os.path.join(home, '.cache')):
+                continue  # tools keep their checkouts here and expect them to stay
+            branch = e.get('branch', '').removeprefix('refs/heads/')
+            if branch in pr_branches or e.get('HEAD') in pr_heads:
+                keep('open pull request'); continue
+            if last_used(path) > cutoff:
+                continue  # in use: not worth a line every day
+            if any(inside(p, real) for p in busy):
+                keep('a process has it open'); continue
+            if not args.execute:
+                print(f'Would archive and remove {path}')
+                removed += 1
+                continue
+            try:
+                ref = archive(repo, path, branch)
+                git(repo, 'worktree', 'remove', '--force', '--force', path)
+            except (subprocess.CalledProcessError, RuntimeError) as err:
+                failed.append(Path(path).name)
+                print(f'Could not remove {path}: {getattr(err, "stderr", "") or err}')
+                continue
+            removed += 1
+            print(f'Archived {path} as {ref}, removed')
+
+    verb = 'Archived and removed' if args.execute else 'Would archive and remove'
+    print(f'{verb} {removed} worktree(s), kept {kept} for a reason above'
+          + (f'; could not remove: {" ".join(failed)}' if failed else ''))
+    if failed:
+        raise SystemExit(1)
+
+
+if __name__ == '__main__':
+    main()
