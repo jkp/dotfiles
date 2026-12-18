@@ -45,13 +45,6 @@ t3Placement:
     - orchestra
     - supertest-dev-01
 
-# Daily privacy-filtered shipper of dev-machine nicely events (supertest-ai/supertest's
-# ship_nicely_events). Each opted-in host maps to its supertest checkout, relative to $HOME;
-# other hosts get nothing. A Mac runs it as a pitchfork job, Linux as a user systemd timer.
-nicelyShip:
-  tkol: Work/tinyteam/verity
-  orchestra: Development/supertest
-
 # Agent plugins for Claude Code and Codex, from GitHub marketplaces.
 # modify_ templates declare them; run_onchange_after_install-agent-skills installs them.
 agentPlugins:

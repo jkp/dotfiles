@@ -138,15 +138,6 @@ boot_start = true
 retry = true
 {{ $onFail }}
 {{- end }}
-{{- if hasKey .nicelyShip .chezmoi.hostname }}
-
-# Ships yesterday's privacy-filtered nicely events (.chezmoidata.yaml nicelyShip). Append-only
-# and idempotent, so a run missed while asleep and fired on wake is safe.
-[daemons.nicely-ship]
-run = "{{ .chezmoi.homeDir }}/.local/bin/ship-nicely-events"
-cron = "0 15 4 * * *"
-{{ $onFail }}
-{{- end }}
 {{- if hasKey .coord.hosts .chezmoi.hostname }}
 
 # Applies jkp/dotfiles main when it moves, on every coord host (.chezmoidata.yaml coord.hosts).
