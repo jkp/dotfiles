@@ -58,11 +58,17 @@ registered, and stop.
 
 ## Step 4: deploy symmetrically across the fleet and verify live
 
-- **Dotfiles, skills, hooks, and the `coord` pin:** run
-  `mise run fleet-deploy <sha>` from the `jkp/dotfiles` checkout. It applies
-  `<sha>` on every host in `.chezmoidata.yaml` `coord.hosts` through a detached
-  worktree, runs `mise install` and `coord fleet report` there, and finishes
-  with `coord status --fleet` verifying zero drift across all `coord.hosts`. For
+- **Dotfiles, skills, hooks, and the `coord` pin:** every host in
+  `.chezmoidata.yaml` `coord.hosts` applies dotfiles `main` itself within 5
+  minutes of a merge (`dotfiles-apply`: detached-worktree `chezmoi apply`,
+  `mise install`, `coord fleet report`). After the merge, run
+  `mise run fleet-deploy <sha>` from the `jkp/dotfiles` checkout: it applies
+  here, then waits until `coord status --fleet` shows zero drift among the
+  hosts with coord store access (`true` in `coord.hosts`). fleet-deploy lists the hosts
+  without store access; check those by hand. When an apply fails,
+  `dotfiles-apply` exits non-zero once per error (on tkol the pitchfork job
+  then posts a notification) and starts one local T3 repair thread. The host's
+  `~/.local/state/dotfiles-apply/failed` says why. For
   a `coord` release, first verify its assets for every host's architecture, then
   bump the pin.
 - **Local services / daemons:** check `jkp/network-config` (and

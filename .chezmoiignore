@@ -147,6 +147,12 @@ load-pitchfork.sh
 .config/systemd/user/t3-placement-mcp.service
 {{ end }}
 
+# dotfiles-apply's timer on the Linux coord hosts; on macOS the pitchfork job runs it.
+{{ if not (and (eq .chezmoi.os "linux") (hasKey .coord.hosts .chezmoi.hostname)) }}
+.config/systemd/user/dotfiles-apply.service
+.config/systemd/user/dotfiles-apply.timer
+{{ end }}
+
 # nicely only on the hosts listed in .chezmoidata.yaml (nicely.hosts).
 {{ if not (has .chezmoi.hostname .nicely.hosts) }}
 .config/mise/conf.d/nicely.toml
@@ -165,6 +171,7 @@ load-pitchfork.sh
 
 # coord only on the hosts listed in .chezmoidata.yaml (coord.hosts).
 {{ if not (hasKey .coord.hosts .chezmoi.hostname) }}
+.local/bin/dotfiles-apply
 .config/coord
 .config/mise/conf.d/coord.toml
 .config/mise/conf.d/review-workflow.toml

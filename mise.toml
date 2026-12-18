@@ -176,60 +176,49 @@ mise doctor 2>&1 | grep -E "(version|error|warning)" | head -5 || echo "  ✓ He
 # =============================================================================
 
 [tasks.fleet-deploy]
-description = "Apply a pushed dotfiles commit on every coord host, then check they agree"
-usage = 'arg "<sha>" help="The commit to apply, pushed to origin: usually main after a merge"'
+description = "Apply dotfiles main here, then wait until every coord host has applied it and the fleet agrees"
+usage = '''
+arg "<sha>" help="The merged commit to wait for: usually main after a merge"
+flag "--timeout <minutes>" default="20" help="How long to wait for the other hosts"
+'''
 shell = "bash -c"
-# coord v2 design 5.5. On each host in .chezmoidata.yaml coord.hosts (this one locally, the rest over
-# ssh): a detached-worktree `chezmoi apply` of <sha>, `mise install`, then `coord fleet report --json`.
-# The apply runs run_onchange_before_20-install-coord first (see its header); the `mise install` after it
-# updates the remaining tools.
-# Hosts with a store record theirs and `coord status --fleet` compares them; a host without one
-# (its value in coord.hosts is false) is compared here with the first that has one. A coord with no fleet command (a rollback
-# to v1, design 7.6) skips both checks. Raw: chezmoi's templates, not mise's.
+# Pull-based: every host in .chezmoidata.yaml coord.hosts applies main itself with
+# ~/.local/bin/dotfiles-apply on a 5-minute timer, so nothing here reaches another host.
+# This applies <sha> here now, then waits until `coord status --fleet` shows no drift, so every
+# host with a store reports the components this one does. coord records no dotfiles commit
+# per host, so a change that moves no coord component (config, skills, hooks, rules, tools)
+# can't be told apart from a host that hasn't applied it yet. The script is wrapped in raw so
+# mise's own templating leaves the chezmoi template ({{ ... }}) below alone.
 run = '''{% raw %}
 set -euo pipefail
 export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
 sha="$usage_sha"
-here="$(chezmoi execute-template '{{ .chezmoi.hostname }}')"
-hosts="$(chezmoi --source "$PWD" execute-template '{{ range $h, $_ := .coord.hosts }}{{ $h }} {{ end }}')"
-# bash reads main whole before running it, so nothing in it can read the rest of the script from stdin.
-step='main() {
-  set -euo pipefail
-  export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
-  src="$HOME/.local/share/chezmoi"
-  tmpdir="$(mktemp -d)"
-  tmp="$tmpdir/src"
-  wt_added=0
-  local exclude=""
-  cleanup() {
-    if [ "$wt_added" = 1 ]; then git -C "$src" worktree remove --force "$tmp" >/dev/null 2>&1 || true; fi
-    rm -rf "$tmpdir"
-  }
-  trap cleanup EXIT
-  git -C "$src" fetch -q origin
-  git -C "$src" worktree add -q --detach "$tmp" "$1"
-  wt_added=1
-  [ "$(uname)" = Darwin ] || exclude=--exclude=encrypted
-  chezmoi apply --source "$tmp" $exclude >&2
-  git -C "$src" worktree remove --force "$tmp"
-  wt_added=0
-  cd ~ && mise install -q >&2
-  if mise x -- coord fleet report --help >/dev/null 2>&1; then mise x -- coord fleet report --json; fi
-}
-main "$@" </dev/null'
-reports="$(mktemp)"
-trap 'rm -f "$reports"' EXIT
-for h in $hosts; do
-  echo "== $h" >&2
-  if [ "$h" = "$here" ]; then bash -c "$step" step "$sha"; else ssh "$h" bash -s "$sha" <<<"$step"; fi >>"$reports" ||
-    { echo "fleet-deploy: $h failed, so the hosts after it in [ $hosts] were not deployed" >&2; exit 1; }
+state="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles-apply"
+src="$HOME/.local/share/chezmoi"
+command -v dotfiles-apply >/dev/null || { echo "fleet-deploy: no dotfiles-apply on this host; chezmoi apply it first" >&2; exit 1; }
+dotfiles-apply --wait || { echo "fleet-deploy: the apply here failed" >&2; exit 1; }
+applied="$(cat "$state/applied" 2>/dev/null || true)"
+git -C "$src" merge-base --is-ancestor "$sha" "${applied:-none}" 2>/dev/null ||
+  { echo "fleet-deploy: this host applied ${applied:-nothing}, which doesn't contain $sha (pushed to main? $state/failed says why it failed)" >&2; exit 1; }
+cd ~
+if ! mise x -- coord fleet report --help >/dev/null 2>&1; then
+  echo "fleet-deploy: the pinned coord has no fleet report, so the hosts can't be compared" >&2; exit 0
+fi
+unstored="$(chezmoi execute-template '{{ range $h, $s := .coord.hosts }}{{ if not $s }}{{ $h }} {{ end }}{{ end }}')"
+[ -z "$unstored" ] || echo "fleet-deploy: no store on $unstored, so they can't be checked from here" >&2
+deadline=$(( $(date +%s) + usage_timeout * 60 ))
+while :; do
+  drift="$(mise x -- coord status --fleet --json | jq -r '.fleet.drift[] | "  \(.component): \(.values | to_entries | map("\(.key)=\(.value)") | join(" "))"')"
+  [ -n "$drift" ] || break
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    echo "fleet-deploy: after ${usage_timeout} minutes the hosts still differ:" >&2; echo "$drift" >&2
+    echo "A failing host's own ~/.local/state/dotfiles-apply/failed says why." >&2
+    exit 1
+  fi
+  echo "$(date +%T) waiting for the hosts' timers; they differ on:" >&2; echo "$drift" >&2
+  sleep 30
 done
-[ -s "$reports" ] || { echo "fleet-deploy: the pinned coord has no fleet report, so the hosts were not compared" >&2; exit 0; }
-drift="$(jq -rs '(map(select(.stored))[0]) as $ref | select($ref != null) | .[] | select(.stored | not) as $r | $r.components[] as $c
-  | $ref.components[] | select(.component == $c.component and . != $c)
-  | "\($r.host) \($c.component) \($c.version) differs from \($ref.host) \(.version)"' "$reports")"
-[ -z "$drift" ] || { echo "fleet-deploy: a host without a store differs from the fleet:" >&2; echo "$drift" >&2; exit 1; }
-cd ~ && mise x -- coord status --fleet
+mise x -- coord status --fleet
 {% endraw %}'''
 
 # =============================================================================

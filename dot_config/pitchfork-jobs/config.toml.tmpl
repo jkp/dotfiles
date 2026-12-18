@@ -138,6 +138,15 @@ boot_start = true
 retry = true
 {{ $onFail }}
 {{- end }}
+{{- if hasKey .coord.hosts .chezmoi.hostname }}
+
+# Applies jkp/dotfiles main when it moves, on every coord host (.chezmoidata.yaml coord.hosts).
+# It fails once per new error, so this notifies once, then retries quietly.
+[daemons.dotfiles-apply]
+run = "{{ .chezmoi.homeDir }}/.local/bin/dotfiles-apply"
+cron = "0 */5 * * * *"
+{{ $onFail }}
+{{- end }}
 {{- if has "coord-reconciler" $jobs }}
 
 # coord's one long-running process (coord v2 design 2.6): every 5 minutes it closes the

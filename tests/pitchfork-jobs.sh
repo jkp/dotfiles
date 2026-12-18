@@ -51,7 +51,11 @@ if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ]; then
   want+="network-config-drift 0 0 5 * * *"$'\n'"nicely-ensure 0 * * * * *"$'\n'
   want+="git-maintenance-hourly 0 28 1-23 * * *"$'\n'"git-maintenance-daily 0 28 0 * * Mon-Sat"$'\n'"git-maintenance-weekly 0 28 0 * * Sun"
 fi
-[ "$(schedules | sort)" = "$(printf '%s' "$want" | sort)" ] || fail "schedules differ: got $(schedules | sort) want $(printf '%s\n' "$want" | sort)"
+# dotfiles-apply runs on every coord host, so it's checked against coord.hosts below, not listed here.
+[ "$(schedules | grep -v '^dotfiles-apply ' | sort)" = "$(printf '%s' "$want" | sort)" ] || fail "schedules differ: got $(schedules | sort) want $(printf '%s\n' "$want" | sort)"
+if [ -n "$(chezmoi execute-template --source "$HERE" '{{ if hasKey .coord.hosts .chezmoi.hostname }}coord{{ end }}')" ]; then
+  schedules | grep -q '^dotfiles-apply ' || fail "a coord host has no scheduled dotfiles-apply"
+fi
 for job in $(schedules | cut -d' ' -f1); do
   grep -q "\"global/$job\"" <<<"$daemons" || fail "$job is not a daemon pitchfork sees: $daemons"
 done

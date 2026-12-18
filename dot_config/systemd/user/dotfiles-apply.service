@@ -1,0 +1,9 @@
+# From the dotfiles (.chezmoidata.yaml coord.hosts): apply jkp/dotfiles main when it moves.
+# Run by dotfiles-apply.timer; see ~/.local/bin/dotfiles-apply.
+[Unit]
+Description=Apply jkp/dotfiles main (dotfiles-apply)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/dotfiles-apply
+TimeoutStartSec=30min

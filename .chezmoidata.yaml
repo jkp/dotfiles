@@ -84,15 +84,18 @@ claudeDeniedMcpServers:
   - plugin:engineering:notion
   - plugin:engineering:slack
 
-# coord (jkp/coord): the hosts that run it, mapped to whether they have store access
-# (true = declared store host reading [store] from ~/.config/beads/credentials, failing
-# loudly if missing; false = no-store host omitting [store] and running in GitHub-status
-# fallback mode). `mise run fleet-deploy <sha>` applies a commit on all of them (coord
-# v2 design 5.5). A host listed here gets the binary (mise), ~/.config/coord/config.toml,
-# and the Claude, Codex, and Antigravity hook entries; an apply on any other host removes
-# those entries. Kill switch, no apply or restart: `coord disable` / `coord enable`
-# (manages ~/.config/coord/hooks-off); COORD_HOOKS_OFF=1 in the environment T3 starts
-# with does the same.
+# coord (jkp/coord): the hosts that run it, each mapped to whether it has store access.
+# true: a declared store host. It reads [store] from ~/.config/beads/credentials and fails
+# loudly if that is missing.
+# false: a host without a store. It has no [store] and runs in GitHub-status fallback mode.
+# Every host listed here gets the coord binary through mise, ~/.config/coord/config.toml,
+# and coord's hook entries for Claude, Codex and Antigravity. An apply on any other host
+# removes those hook entries.
+# Each listed host applies dotfiles main itself every 5 minutes with ~/.local/bin/dotfiles-apply.
+# `mise run fleet-deploy <sha>` applies it on this host, then waits until `coord status --fleet`
+# shows no host differing from it.
+# Kill switch, with no apply or restart: `coord disable` / `coord enable` (they manage
+# ~/.config/coord/hooks-off). COORD_HOOKS_OFF=1 in the environment T3 starts with does the same.
 coord:
   hosts:
     orchestra: true
