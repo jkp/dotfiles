@@ -92,11 +92,10 @@ def archive(repo, path, branch):
     base = f'refs/archive/worktrees/{Path(path).name}-{datetime.date.today()}-{head[:8]}'
     ref, n = base, 1
     # Same folder name, day and commit in two places: number the later ones, never overwrite.
-    while subprocess.run(['git', '-C', repo, 'update-ref', ref, commit, ''], capture_output=True).returncode:
+    while subprocess.run(['git', '-C', repo, 'rev-parse', '-q', '--verify', ref], capture_output=True).returncode == 0:
         n += 1
         ref = f'{base}-{n}'
-        if n > 100:
-            raise RuntimeError(f'could not name an archive ref for {path}')
+    git(repo, 'update-ref', ref, commit, '')  # '' as old value: fails rather than overwrite
     if git(repo, 'rev-parse', f'{ref}^{{tree}}') != tree:
         raise RuntimeError(f'archive of {path} did not record its files')
     return ref
@@ -158,8 +157,9 @@ def main():
             continue  # `worktree prune` above
         lock = e.get('locked')
         if real in threads:
-            # shortcut: older T3 builds locked each worktree "Unsettled T3 thread <id>" and
-            # the current one never unlocks them, so T3 can't remove them; drop once it can.
+            # shortcut: older T3 builds locked each worktree "Unsettled T3 thread <id>" and the
+            # current build never unlocks it, so T3's cleanup fails on it. Delete this unlock
+            # once T3 releases those locks itself.
             if lock is not None and lock.startswith(LEGACY_LOCK) and threads[real]:
                 print(f'{"Unlocked" if args.execute else "Would unlock"} {path}: lock left by an older T3 build')
                 if args.execute:
@@ -176,7 +176,7 @@ def main():
         if branch in pr_branches or e.get('HEAD') in pr_heads:
             keep('open pull request'); continue
         if last_used(path) > cutoff:
-            continue  # in use: not worth a line every day
+            continue  # used recently; skipped without a log line, since most worktrees are
         if any(inside(p, real) for p in busy):
             keep('a process has it open'); continue
         if any(inside(p, real) and p != real for p in alive):
