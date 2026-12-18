@@ -6,13 +6,24 @@ set -euo pipefail
 export DO_NOT_TRACK=1
 
 if command -v mise >/dev/null 2>&1; then
-    skills() { # skills <repo> <skill>
-        mise exec node@lts -- npx -y skills@1.8.1 add "$1" -g -a claude-code -a codex -s "$2" -y
+    skills() { # skills <repo> <skill>...
+        local repo="$1" s args=()
+        shift
+        for s in "$@"; do args+=(-s "$s"); done
+        mise exec node@lts -- npx -y skills@1.8.1 add "$repo" -g -a claude-code -a codex "${args[@]}" -y
     }
     skills vercel-labs/skills find-skills
     skills mwunsch/termscope termscope
     skills mattpocock/skills prototype
-    skills t3dotgg/tstack '*'
+    # Not full-send (personal, defers to the coord pipeline) or sol-loop (retired): jkp/coord#92.
+    skills t3dotgg/tstack babysit-pr catch-up council file-pr full-stop leaving-pr-comments modernize takeover
+    # Drop their old lock entries so `skills update` can't reinstall them over the personal full-send.
+    mise exec node@lts -- node -e '
+        const fs = require("fs"), f = require("os").homedir() + "/.agents/.skill-lock.json";
+        if (!fs.existsSync(f)) process.exit(0);
+        const l = JSON.parse(fs.readFileSync(f, "utf8"));
+        for (const n of ["full-send", "sol-loop"]) if (l.skills?.[n]?.source === "t3dotgg/tstack") delete l.skills[n];
+        fs.writeFileSync(f, JSON.stringify(l, null, 2));'
     skills supertest-ai/nicely configuring-tasks
 else
     echo "agent skills: mise not installed, skipping third-party skills" >&2

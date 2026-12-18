@@ -46,3 +46,8 @@ Library/LaunchAgents/co.kirkconsulting.t3-placement-mcp.plist
 .local/bin/ship-nicely-events
 .config/systemd/user/nicely-ship.service
 .config/systemd/user/nicely-ship.timer
+# 2026-12-18 (Fri): full-send is a personal skill that defers to the coord pipeline (jkp/coord#92);
+# tstack's sol-loop is no longer installed, and its full-send left an agents/ dir saying "merge it".
+.agents/skills/sol-loop
+.claude/skills/sol-loop
+.agents/skills/full-send/agents
