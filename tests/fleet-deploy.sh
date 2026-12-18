@@ -3,7 +3,7 @@
 # host didn't apply the commit, then waits until every host with a store reports the commit or a
 # descendant applied in `coord status --fleet`. It fails at once on a host's failure from this deploy
 # or for the commit. It names a host already failing before the deploy in every wait line, and fails on
-# it a while later unless it moves past that failure. It fails when a host still lags at the deadline,
+# it 10 minutes (two timer cycles) in unless it moves past that failure. It fails when a host still lags at the deadline,
 # telling failing hosts from ones that just haven't reported. It skips the wait under a coord
 # too old to record applied commits (a pin rolled back below 0.4.11). dotfiles-apply, chezmoi, mise,
 # coord, sleep and date +%s (30 seconds later per sleep) are stubs; git is real.
@@ -93,7 +93,7 @@ grep -m1 waiting -A2 "$WORK/out" | grep -q "b: .*FAILING dotfiles=${OLD:0:12}-0b
     fail "a host already failing before the deploy wasn't named, with its key and time, in the first wait line"
 [[ $status -ne 0 && "$(grep -c '^poll' "$WORK/log")" -gt 1 ]] && grep -q "haven't applied" "$WORK/out" && ! grep -q "after 20 minutes" "$WORK/out" &&
     grep -A1 "failing since before" "$WORK/out" | grep -q "b: .*${OLD:0:12}-0bad" ||
-    fail "a host still failing a timer cycle into the deploy wasn't waited on, then failed on by name"
+    fail "a host still failing two timer cycles into the deploy wasn't waited on, then failed on by name"
 
 # At the deadline, a failing host and one that just hasn't reported are told apart.
 TIMEOUT=0 deploy APPLIED_FLAG=1 HOSTS="a b d" LAG_POLLS=99 FAILURES="$(failure b "${OLD:0:12}-0bad" "$past")"

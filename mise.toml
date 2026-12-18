@@ -187,10 +187,11 @@ shell = "bash -c"
 # This applies <sha> here now, then waits until every host with a store (true in coord.hosts)
 # reports <sha> or a descendant of it as its applied dotfiles commit in `coord status --fleet`.
 # It fails at once when such a host records a dotfiles failure after the deploy started or for
-# <sha> itself. A host already failing before the deploy is named in every wait line at once, but
-# its failure may be for an older commit that applying main clears, so it gets two timer cycles
-# (10 minutes: its next run may start 5 minutes in, and an apply that downloads a new tool pin takes
-# minutes more) to report <sha> or a new failure before the deploy fails naming it. The script is
+# <sha> itself. A host already failing before the deploy is named in every wait line at once.
+# Its failure may be for an older commit that applying main clears, so the deploy waits up to
+# 10 minutes for it to report <sha> or a new failure, then fails naming it. That is two timer cycles:
+# the host's next run may start 5 minutes in, and an apply that downloads a new tool pin takes
+# minutes more. The script is
 # wrapped in raw so mise's own templating leaves the chezmoi templates ({{ ... }}) below alone.
 run = '''{% raw %}
 set -euo pipefail
