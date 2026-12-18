@@ -102,7 +102,9 @@ claudeDeniedMcpServers:
 # Each listed host applies dotfiles main itself every 5 minutes with ~/.local/bin/dotfiles-apply.
 # `mise run fleet-deploy <sha>` applies it on this host, then waits until every host with a store reports
 # <sha> or a descendant applied in `coord status --fleet`. It fails at once when one of those hosts records a
-# dotfiles apply failure after the deploy starts, or one for <sha> itself.
+# dotfiles apply failure after the deploy starts, or one for <sha> itself; a host already failing before it
+# is named at once and fails the deploy if it hasn't moved past that failure 10 minutes in.
+# `mise run fleet-status` (a global task, from any directory) shows a row per host.
 # Kill switch, with no apply or restart: `coord disable` / `coord enable` (they manage
 # ~/.config/coord/hooks-off). COORD_HOOKS_OFF=1 in the environment T3 starts with does the same.
 coord:

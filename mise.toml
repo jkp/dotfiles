@@ -187,7 +187,11 @@ shell = "bash -c"
 # This applies <sha> here now, then waits until every host with a store (true in coord.hosts)
 # reports <sha> or a descendant of it as its applied dotfiles commit in `coord status --fleet`.
 # It fails at once when such a host records a dotfiles failure after the deploy started or for
-# <sha> itself; an older failure may still clear when its timer applies main. The script is
+# <sha> itself. A host already failing before the deploy is named in every wait line at once.
+# Its failure may be for an older commit that applying main clears, so the deploy waits up to
+# 10 minutes for it to report <sha> or a new failure, then fails naming it. That is two timer cycles:
+# the host's next run may start 5 minutes in, and an apply that downloads a new tool pin takes
+# minutes more. The script is
 # wrapped in raw so mise's own templating leaves the chezmoi templates ({{ ... }}) below alone.
 run = '''{% raw %}
 set -euo pipefail
@@ -211,11 +215,12 @@ hosts="$(chezmoi execute-template '{{ range $h, $s := .coord.hosts }}{{ if $s }}
 unstored="$(chezmoi execute-template '{{ range $h, $s := .coord.hosts }}{{ if not $s }}{{ $h }} {{ end }}{{ end }}')"
 [ -z "$unstored" ] || echo "fleet-deploy: no store on $unstored, so they can't be checked from here" >&2
 deadline=$(( $(date +%s) + usage_timeout * 60 ))
+prior_deadline=$(( $(date +%s) + 10 * 60 ))
 while :; do
   # Exit 1 means the hosts differ or one failed, which is what this waits out.
   rc=0; fleet="$(mise x -- coord status --fleet --json)" || rc=$?
   [ "$rc" -le 1 ] || { echo "fleet-deploy: coord status --fleet failed (exit $rc)" >&2; exit 1; }
-  lagging=""
+  lagging="" prior_failing=""
   for host in $hosts; do
     on="$(jq -r --arg h "$host" '.fleet.applied[] | select(.host == $h and .name == "dotfiles") | .sha' <<<"$fleet")"
     # A host may have applied a main pushed after this host fetched.
@@ -225,79 +230,26 @@ while :; do
       | select(.host == $h and .name == "dotfiles" and (.since >= $started or (.key | startswith($sha)))) | .key' <<<"$fleet")"
     [ -z "$failed" ] ||
       { echo "fleet-deploy: $host failed to apply: dotfiles=$failed. Its ~/.local/state/dotfiles-apply/failed says why." >&2; exit 1; }
-    lagging+="  $host: ${on:-nothing reported}"$'\n'
+    prior_failures="$(jq -r --arg h "$host" '[.fleet.failures[] | select(.host == $h and .name == "dotfiles")
+      | "dotfiles=\(.key) since \(.since)"] | join("; ")' <<<"$fleet")"
+    if [ -n "$prior_failures" ]; then prior_failing+="  $host: ${on:-nothing reported}, FAILING $prior_failures"$'\n'
+    else lagging+="  $host: ${on:-nothing reported}"$'\n'; fi
   done
-  [ -n "$lagging" ] || break
-  if [ "$(date +%s)" -ge "$deadline" ]; then
-    echo "fleet-deploy: after ${usage_timeout} minutes these hosts still haven't applied $sha (applied dotfiles shown):" >&2
-    printf '%s' "$lagging" >&2
+  [ -n "$lagging$prior_failing" ] || break
+  now=$(date +%s)
+  if [ "$now" -ge "$deadline" ] || { [ -n "$prior_failing" ] && [ "$now" -ge "$prior_deadline" ]; }; then
+    if [ "$now" -ge "$deadline" ]; then why="after ${usage_timeout} minutes"; else why="10 minutes in, two timer cycles later"; fi
+    echo "fleet-deploy: $why these hosts still haven't applied $sha (applied dotfiles shown):" >&2
+    [ -z "$prior_failing" ] || { echo " failing since before this deploy (~/.local/state/dotfiles-apply/failed there says why):" >&2; printf '%s' "$prior_failing" >&2; }
+    [ -z "$lagging" ] || { echo " not reported yet:" >&2; printf '%s' "$lagging" >&2; }
     exit 1
   fi
-  echo "$(date +%T) waiting for the hosts' timers to apply ${sha:0:12}; applied dotfiles:" >&2; printf '%s' "$lagging" >&2
+  echo "$(date +%T) waiting for the hosts' timers to apply ${sha:0:12}; applied dotfiles:" >&2; printf '%s%s' "$prior_failing" "$lagging" >&2
   sleep 30
 done
 # coord exits 1 when any component differs between hosts. Hosts that applied different descendants of
 # <sha> differ, so that exit isn't a failure here.
 mise x -- coord status --fleet || true
-{% endraw %}'''
-
-[tasks.fleet-status]
-description = "Show a row per coord host: applied dotfiles, apply failures, coord version and drift"
-shell = "bash -c"
-# Reads `coord status --fleet --json` and resolves each host's applied dotfiles commit in this checkout
-# after a quiet fetch. Hosts in .chezmoidata.yaml coord.hosts that never reported still get a row.
-# Exits 0 unless coord can't be read: its exit 1 only means hosts differ or one failed, which this shows.
-# Wrapped in raw so mise's own templating leaves the chezmoi templates ({{ ... }}) below alone.
-run = '''{% raw %}
-set -euo pipefail
-export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
-rc=0; fleet="$(mise x -- coord status --fleet --json)" || rc=$?
-case "$rc" in
-  0|1) ;;
-  69) echo "fleet-status: coord's store is unreachable (exit 69)" >&2; exit 69 ;;
-  78) echo "fleet-status: coord has no [store] configured on this host (exit 78)" >&2; exit 78 ;;
-  *) echo "fleet-status: coord status --fleet failed (exit $rc)" >&2; exit "$rc" ;;
-esac
-jq -e .fleet <<<"$fleet" >/dev/null 2>&1 || { echo "fleet-status: coord status --fleet printed no fleet JSON (exit $rc)" >&2; exit 1; }
-stored="$(chezmoi --source "$PWD" execute-template '{{ range $h, $s := .coord.hosts }}{{ if $s }}{{ $h }} {{ end }}{{ end }}')"
-unstored="$(chezmoi --source "$PWD" execute-template '{{ range $h, $s := .coord.hosts }}{{ if not $s }}{{ $h }} {{ end }}{{ end }}')"
-git fetch -q origin 2>/dev/null || true
-# One tab-separated row per host: host, applied sha, its age, apply status, coord version, drifted components.
-rows="$(jq -r --arg stored "$stored" --arg unstored "$unstored" '
-  def words: split(" ") | map(select(. != ""));
-  def ago: (now - (sub("\\.[0-9]+"; "") | fromdateiso8601) | floor) as $s
-    | if $s < 3600 then "\($s / 60 | floor)m" elif $s < 172800 then "\($s / 3600 | floor)h" else "\($s / 86400 | floor)d" end + " ago";
-  # A component drifts on a host when its value is not the one most hosts share, or when no single value is the most common.
-  def drifts($h): .values as $v | ([$v[]] | group_by(.) | map(length)) as $c | ($c | max) as $m
-    | $v | has($h) and (([.[] | select(. == $v[$h])] | length) < $m or ([$c[] | select(. == $m)] | length) > 1);
-  .fleet as $f | ($unstored | words) as $u
-  | (($stored | words) + [$f.applied[].host, $f.failures[].host, ($f.drift[].values | keys[])] | unique) - $u
-  | (.[] | . as $h
-      | ([$f.applied[] | select(.host == $h and .name == "dotfiles")] | first) as $a
-      | [$f.failures[] | select(.host == $h) | "FAILING \(.name)=\(.key) since \(.since | ago)"] as $fail
-      | ([$f.drift[] | select(.component == "coord")] | first) as $cv
-      | [$h, ($a.sha // "-"), (if $a == null then "-" else $a.since | ago end),
-         (if $fail == [] then "OK" else $fail | join("; ") end),
-         (if $cv == null then "same on all" else $cv.values[$h] // "-" end),
-         ([$f.drift[] | select(drifts($h)) | .component] | if . == [] then "-" else join(", ") end)]),
-    ($u[] | [., "no store", "-", "-", "-", "-"])
-  | @tsv' <<<"$fleet")"
-{
-  printf 'HOST\tDOTFILES APPLIED\tAPPLY\tCOORD\tDRIFTS\n'
-  while IFS=$'\t' read -r host sha age apply version drift; do
-    case "$sha" in
-      -) dotfiles="no report" ;;
-      "no store") dotfiles="no store" ;;
-      *) if git cat-file -e "$sha^{commit}" 2>/dev/null; then
-           behind="$(git rev-list --count "$sha..origin/main" 2>/dev/null || echo "?")"
-           dotfiles="${sha:0:12} $(git log -1 --format=%s "$sha" | cut -c1-50) ($age, $behind behind main)"
-         else
-           dotfiles="${sha:0:12} unknown commit ($age)"
-         fi ;;
-    esac
-    printf '%s\t%s\t%s\t%s\t%s\n' "$host" "$dotfiles" "$apply" "$version" "$drift"
-  done <<<"$rows"
-} | column -t -s $'\t'
 {% endraw %}'''
 
 # =============================================================================
