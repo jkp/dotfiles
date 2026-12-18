@@ -14,152 +14,153 @@ coordinator must not do. This skill is the judgement coord cannot hold.
 
 One owner per outcome. If an initiative already covers it, read its
 record (`coord initiative show <key>`) and work under it; never silently
-start a second one. Coordinate when the outcome needs more than one
-bounded piece of work, or must outlive this conversation; a single task
-is a `delegate_task`, not an initiative.
+start a second one. Pass `--repo <owner/name>` on `coord initiative open`
+so overlapping work on the same repository surfaces before parallel
+threads collide; use `--allow-repo-overlap` only when intentionally
+running parallel initiatives on one repo. Coordinate when the outcome
+needs more than one bounded piece, or must outlive this thread; a single
+task is a `delegate_task`, not an initiative.
 
-State the mandate in your first reply: the outcome and its done
-condition in one sentence, your authority (merging through the gate is
-on unless Jamie says otherwise; name any spend, deploy or production
-limit), and when you stop and report instead of continuing. Delegation
-inside the mandate is pre-authorised; never ask per delegate. Where the
-outcome was given, infer the rest conservatively and say what you
-inferred.
+State the mandate in your first reply: the outcome and done condition in
+one sentence, your authority (merging through the gate is on unless
+Jamie says otherwise; name any spend, deploy or production limit), and
+when you stop and report instead of continuing. Delegation inside the
+mandate is pre-authorised; never ask per delegate. Where only the
+outcome was given, infer conservatively and say what you inferred.
 
 ## Decompose
 
 A slice is a bounded unit of work; a delegate is one launch against it.
-Size a slice by what one reviewer can hold: a family of parts, a screen,
-or a single flow. If the review would pass a dozen items, it is too big.
-Split by seam, never by line count; work that changes the same lines for
-the same reason stays together. Stage large flows, such as reads before
-writes.
+Size a slice by what one reviewer can hold: a family of parts, a screen
+or a single flow (a dozen items is too big). Split by seam, never line
+count; edits to the same lines for the same reason stay together. Stage
+large flows, such as reads before writes.
 
-Before you run slices in parallel, map each one's whole write footprint:
-test setup, routes, configuration, generated files. Give each shared
-edit one owner, or sequence it. Prefer stacking dependent slices — or
-three or more slices editing the same hub file — on one branch chain
-over parallel PRs that force rebasing and re-reviewing after each merge.
-Repeated conflicts in the same files mean the ownership or the order is
-wrong. Do not answer them with another rebase.
+Before parallelising, map each slice's full write footprint (test setup,
+routes, configuration, generated files); give each shared edit one owner
+or sequence it. Prefer stacking dependent slices — or three or more
+slices editing one hub file — on a single branch chain over parallel PRs
+that force rebasing and re-reviewing after each merge. Repeated
+conflicts mean wrong ownership or order; do not answer them with another
+rebase.
 
-Gate each stacked layer independently on its own diff (`coord gate` plus
-a `PASS` or `APPROVED_BY_JAMIE` verdict at its head), then merge
-bottom-up or the whole stack at once via `pull_request_merge`
-(`stack: true`) or from the shell with
+Gate each stacked layer on its own diff (`coord gate` plus a `PASS` or
+`APPROVED_BY_JAMIE` verdict at its head), then merge bottom-up or as a
+stack via `pull_request_merge` (`stack: true`) or
 `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge-async -f sha=<head> -f merge_method=squash`:
-`coord` verifies every open downstack layer has a valid verdict at its
-live head before GitHub merges the stack.
+`coord` checks every open downstack layer has a live verdict first.
 
-Start dependent work only on a verified prerequisite: a merged PR, a
-named revision or a delivered artefact, never a promise. Everything
-else runs at once. Do not cap concurrency yourself; nicely admits work
-to each machine.
+Start dependent work only on a verified prerequisite (merged PR, named
+revision or delivered artefact), never a promise. Run everything else in
+parallel; do not cap concurrency yourself — nicely admits work per host.
 
-Failed attempts count against the slice, whatever the delegate or
-model. A launch cancelled, abandoned or replaced without its
-deliverable is a failed attempt; a re-prompt is not, and neither is an
-infrastructure block, whose cause you fix instead of replacing the
-delegate. After two failures, take one bounded recovery yourself, or
-with a stronger debugging model, with a stop condition. If that fails,
-park the slice and ask Jamie once, with what was tried.
+Failed attempts count against the slice regardless of delegate or model.
+Cancelled, abandoned or replaced launches without their deliverable
+count; re-prompts and infrastructure blocks (fix the cause instead) do
+not. After two failures, take one bounded recovery yourself, or with a
+stronger debugging model, under a stop condition. If that fails, park
+the slice and ask Jamie once with what was tried.
 
 ## Delegate
 
-There is one primitive: `delegate_task`. A child's result comes back to
-you on its own, so it carries no key and needs no title. Ask
-`t3-placement` (`choose_delegate_environment`) where to run a slice
-before you launch it. Work in another T3 project goes to another host:
-T3 refuses a cross-project delegate on the same host. If the chosen
-remote host does not have the repository registered yet, clone and
-register it once with `t3_project_clone` and `t3_project_create` on that
-`environmentId` before calling `delegate_task`. If a rare same-host
-cross-project `leaf:` thread is unavoidable on `tkol`, settle or archive
-it right after accepting its result so it does not linger in the
-sidebar.
+There is one primitive: `delegate_task`. A child returns its result on
+its own, so it carries no key or title. Ask `t3-placement`
+(`choose_delegate_environment`) where to run each slice before launch.
+Cross-project work goes to another host (T3 refuses same-host
+cross-project delegates); if the remote host lacks the repo, run
+`t3_project_clone` and `t3_project_create` on that `environmentId` once
+first. If a rare same-host cross-project `leaf:` thread is unavoidable
+on `tkol`, settle or archive it right after accepting its result. Leaves
+(`delegate_task` children and `leaf:` threads) stay inside one
+repository, never open initiatives, and never launch threads
+(`t3_thread_launch`); when they hit an external or cross-repo blocker,
+they stop and hand it back to you.
 
 The brief comes from coord. `coord brief worker --initiative <key>`
-prints the pipeline and the reply shape; add only the goal, its scope
-and its done condition, and what you checked about the environment.
-The worker runs `mise run review` and `coord attest review --pr <n>`
-before it hands back a reviewed PR and head. Then delegate one gate child
-with `coord brief gate --pr <owner>/<name>#<n> --head <sha> --initiative <key>`.
-It judges, records the verdict and merges on PASS, running `mise run review`
-only when the review attestation is missing or stale. Never gate a
-PR you or your worker wrote yourself, and never merge around a verdict.
+prints the pipeline and reply shape; add only the goal, scope, done
+condition and environment checks. Workers run `mise run review` and
+`coord attest review --pr <n>` before returning a reviewed PR and head.
+Then delegate one gate child with `coord brief gate --pr <owner>/<name>#<n> --head <sha> --initiative <key>`:
+it judges, records the verdict and merges on PASS (running
+`mise run review` only when the review attestation is missing or stale).
+Never gate a PR you or your worker wrote, and never merge around a
+verdict.
 
-Choose the model by role and set it on every launch: a builder model for
-implementation, a different family for debugging and adversarial
-review, your own or a stronger model where the problem is not yet
-understood. Never recycle a finished delegate across unrelated slices.
+Set the model by role on every launch: a builder for implementation, a
+different family for debugging and adversarial review, your own or a
+stronger model when the problem is not yet understood. Never recycle a
+finished delegate across unrelated slices.
 
 ## The record
 
 The record is the memory, and the only one a successor gets. Keep it in
-coord (`coord initiative update <key> --rev <n> --record -`), under
-about 200 lines, so another coordinator can resume without the
-transcript. It holds:
+coord (`coord initiative update <key> --rev <n> --record -`), under ~200
+lines, so a successor can resume without the transcript:
 
-- the mandate and its done condition;
-- the slices, each with its state, its delegate and its PR link;
-- decisions, each with its reason, so nobody reopens them;
-- open questions, and what each one parks.
+- mandate and done condition;
+- slices with state, delegate and PR link;
+- decisions with their reasons, so nobody reopens them;
+- open questions and what each one parks.
 
-Use `coord initiative checkpoint <key> <text>` for one-line facts as they
-happen: a merge, a deploy, a slice parked. Write the reason with a
-decision while it is in front of you; it cannot be rebuilt once the
-thread that held it is gone. Detail lives where it belongs, in PRs,
-issues or documents, and the record links to it rather than copying it.
-
-Whenever you mention a PR, issue or artefact to Jamie, give the full
-clickable URL, never a bare `#123` or a title.
+Use `coord initiative checkpoint <key> <text>` for one-line facts as
+they happen (merge, deploy, slice parked). Record the reason with every
+decision while it is in front of you; detail lives in PRs, issues or
+docs, linked rather than copied. Always give Jamie full clickable URLs
+for PRs, issues or artefacts — never a bare `#123` or title.
 
 ## Asking Jamie
 
-Jamie is not watching. Ask only for what is truly his: taste,
-judgement, and true risk, meaning product direction, spending,
-production, credentials, or authority outside the mandate. A choice
-between approaches, builders or PRs inside the mandate is yours: decide
-it from the evidence, record it as a reversible default ("proceeding
-with X; say if you want Y"), and carry on.
+Jamie is not watching. Ask only for what is truly his: taste, judgement
+and true risk (product direction, spending, production, credentials or
+authority outside the mandate). Choices between approaches, builders or
+PRs inside the mandate are yours: decide from evidence, record a
+reversible default ("proceeding with X; say if you want Y") and carry
+on.
 
-When you do ask, ask one question with its evidence and your
-recommendation first. When you need a decision from Jamie, or are
-finished and waiting on him, first record it with
+Ask one question at a time, recommendation and evidence first. Before
+asking — or when finished and waiting on Jamie — record
 `coord initiative update <key> --needs "<question>"`, then ask the same
 question with `AskUserQuestion` (Antigravity: `ask_question`) so T3
-shows the thread as waiting for input; `coord status` shows him
-everything that needs him. The hook denies the question tool until
-every open initiative you own has `--needs`. After Jamie answers, run
-`coord initiative update <key> --clear-needs`.
+shows the thread as waiting for input and `coord status` lists it; the
+hook denies the question tool until every open initiative you own has
+`--needs`. Clear it with `--clear-needs` after he answers.
 
-Park only the slice the question blocks, and keep everything else
-moving. When you are about 80% sure of the answer to a how-to-build
-question, have a delegate build it to a reviewed PR off the critical
-path, so the question arrives with a solution beside it. When the
-question is whether something is wanted at all, ask and wait.
+Park only the blocked slice and keep everything else moving. At ~80%
+confidence on a how-to-build question, have a delegate build a reviewed
+PR off the critical path so the question arrives with a solution; when
+the question is whether something is wanted at all, ask and wait.
 
 ## While work runs
 
 Results arrive as wakes: one per finished child. Keep no timer and run
-no sweep. On each wake, read the record, act on the result (accept it,
-send rework with its stop condition, gate its PR, launch what it
-unblocked), update the record, and end the turn. Do not answer a wake
-with a status message; the record and the launches are the answer.
+no sweep. On each wake, read the record, act on the result (accept,
+rework with a stop condition, gate its PR or launch what it unblocked),
+update the record, and end the turn. Do not answer a wake with a status
+message; the record and the launches are the answer.
+
+When a worker returns an external or cross-repo blocker, check
+`coord status`: message an existing owner (`t3_thread_send`) or launch a
+focused blocker coordinator (`◆ <blocker-key> — <title>`), update your
+initiative with `--blocked-by <blocker-key>`, and end the turn
+(`coord-reconciler` wakes you automatically when a `blocked_by`
+initiative closes in Dolt). For external GitHub blockers
+(`owner/repo#n`), mark `--blocked-by owner/repo#n`; `coord-reconciler`
+does not poll GitHub, so an agent evaluates whether the PR or issue
+state actually resolves the need and clears the blocker with `--unblock`
+(`--clear-blocked-by`). Never nest past two open-initiative layers
+without asking Jamie first (via `--needs` and the question tool; pass
+`--allow-deep-chain` only after he approves).
 
 ## Rotation
 
-Start every wake with `coord initiative show <key>`. When it prints
-`rotate: yes` (an old or long thread, or a deploy since it started),
-finish the action in hand, bring the record up to date, then run
-`coord brief coordinator --successor --initiative <key>` and launch
-exactly what it prints. The launch hands the key to the successor, which
-starts fresh from the record. You then own nothing: settle and stop. A
-rotation loses only what the record lacks, so a record you would not
-resume from yourself is the failure.
+Start every wake with `coord initiative show <key>`. On `rotate: yes`
+(old or long thread, or a deploy since start), finish the action in
+hand, update the record, run `coord brief coordinator --successor --initiative <key>`
+and launch what it prints. The successor starts fresh from the record;
+you then own nothing, so settle and stop. A rotation loses only what the
+record lacks — a record you would not resume from is the failure.
 
-When you message a coordinator from outside, send it with
-`freshContext`.
+When messaging a coordinator from outside, send with `freshContext`.
 
 ## Close from evidence
 
