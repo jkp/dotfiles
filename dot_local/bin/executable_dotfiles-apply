@@ -23,11 +23,14 @@ fetch_grace=3600
 # separately approved rollouts would go here.
 target() { git -C "$src" rev-parse --verify -q 'origin/main^{commit}'; }
 
-# fleet_report --applied|--failed dotfiles=<value>: record it in coord's store with `coord fleet report`. A coord
-# older than 0.4.11 gets the plain report on --applied and nothing on --failed; one without fleet report, nothing.
-# Capped at a minute, so an unreachable store can't hold the lock.
+# fleet_report --applied|--failed dotfiles=<value>: record it in coord's store with `coord fleet report`.
+# Fails when coord can't run. A coord older than 0.4.11 gets the plain report on --applied and nothing on
+# --failed, and a coord with no fleet report command gets nothing (both succeed). Capped at a minute, so an
+# unreachable store can't hold the lock.
+# shortcut: the older-coord fallbacks only cover a pin rolled back below 0.4.11; drop them once that's ruled out.
 fleet_report() (
     cd ~ || exit
+    mise x -- coord --version >/dev/null || exit
     help="$(mise x -- coord fleet report --help 2>/dev/null)" || exit 0
     [[ "$help" == *--applied* ]] || { [ "$1" = --applied ] || exit 0; set --; }
     perl -e 'alarm shift; exec @ARGV or die' 60 mise x -- coord fleet report "$@" >/dev/null
@@ -77,7 +80,8 @@ the remote or the repository in $src) and report what the host needs to the dotf
     host="$(hostname -s)"
     cp "$3" "$state/failed.log"
     printf 'what %s\nkey %s\nexit %s\nat %s\n' "$what" "$key" "$4" "$(date -u +%FT%TZ)" >"$state/failed"
-    # Best effort: an unreachable store mustn't stop the alert. coord keeps a key's first time.
+    # Best effort: an unreachable store mustn't stop the alert. Reporting a key again keeps the time
+    # coord first recorded it, so fleet-deploy can tell an old failure from a new one.
     fleet_report --failed "dotfiles=$key" 2>"$state/coord.err" 9>&- || true
     mkdir -p "$state/keys"
     first_alert=0

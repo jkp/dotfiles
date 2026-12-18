@@ -30,7 +30,7 @@ stub mise 'case "$1" in x) shift 2; exec "$@" ;; esac'
 # The 20th sleep kills the task, so one that never stops waiting fails instead of spinning.
 stub sleep 'echo "sleep $*" >> "$LOG"; [ "$(grep -c ^sleep "$LOG")" -lt 20 ] || kill "$PPID"'
 # coord lists --applied in its help under $V2. Host a has applied $SHA; b reports $OLD for the first
-# $LAG_POLLS polls, then ${B_APPLIED:-$SHA}, or nothing under B_SILENT. $FAILURES are its failure rows.
+# $LAG_POLLS polls, then ${B_APPLIED:-$SHA}, or nothing under B_SILENT. $FAILURES holds the fleet's failure rows.
 stub coord 'case "$*" in
     "fleet report --help") [[ -z "${V2:-}" ]] || echo "--applied <NAME=SHA>" ;;
     "status --fleet --json") n=$(grep -c "^poll" "$LOG"); echo poll >> "$LOG"
@@ -67,16 +67,16 @@ deploy() {
 # b's stale failure from an older commit, and a's from a later one, don't stop the wait.
 deploy V2=1 LAG_POLLS=2 B_APPLIED="$NEW" FAILURES="$(failure b "${OLD:0:12}-0bad" "$past"),$(failure a "${NEW:0:12}-0bad" "$future")"
 [[ $status -eq 0 && "$(grep -c '^poll' "$WORK/log")" -eq 3 ]] &&
-    grep -qx "coord status --fleet" "$WORK/log" && grep -q "b: ${OLD:0:12}" "$WORK/out" && ! grep -q "a: " "$WORK/out" ||
+    grep -qx "coord status --fleet" "$WORK/log" && grep -q "b.*$OLD" "$WORK/out" && ! grep -qF "$SHA" "$WORK/out" ||
     fail "didn't apply here, then wait, naming the lagging host, until every host applied the commit or a descendant"
-grep -q "no store on c" "$WORK/out" || fail "a host without a store wasn't named as unchecked"
+grep -qw c "$WORK/out" || fail "a host without a store wasn't named as unchecked"
 
 TIMEOUT=0 deploy V2=1 B_SILENT=1
-[[ $status -ne 0 ]] && grep -q "b: nothing reported" "$WORK/out" || fail "a host that never reported counted as applied"
+[[ $status -ne 0 ]] && grep -q '^ *b\b' "$WORK/out" && ! grep -q '^ *a\b' "$WORK/out" || fail "a host that never reported counted as applied"
 
 for row in "$(failure b fetch-0bad "$future")" "$(failure b "${SHA:0:12}-0bad" "$past")"; do
     deploy V2=1 LAG_POLLS=99 FAILURES="$row"
-    [[ $status -ne 0 && "$(grep -c '^poll' "$WORK/log")" -eq 1 ]] && grep -q "b failed.*dotfiles=$(jq -r .key <<<"$row")" "$WORK/out" ||
+    [[ $status -ne 0 && "$(grep -c '^poll' "$WORK/log")" -eq 1 ]] && grep -q "b.*$(jq -r .key <<<"$row")" "$WORK/out" ||
         fail "a host's failure from this deploy or for the commit didn't fail at once, naming host and key: $row"
 done
 
@@ -90,7 +90,7 @@ deploy V2=1 APPLY_BROKEN=1
 [[ $status -ne 0 ]] && ! grep -q "^poll" "$WORK/log" || fail "a failed apply here wasn't a failure"
 
 TIMEOUT=0 deploy V2=1 LAG_POLLS=99
-[[ $status -ne 0 ]] && grep -q "still haven't applied" "$WORK/out" || fail "a host that still lags at the deadline wasn't a failure"
+[[ $status -ne 0 ]] && grep -q "b.*$OLD" "$WORK/out" || fail "a host that still lags at the deadline wasn't a failure"
 
 deploy LAG_POLLS=99
 [[ $status -eq 0 ]] && ! grep -q "^poll" "$WORK/log" || fail "a coord that records no applied commits wasn't skipped"

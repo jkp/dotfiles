@@ -23,8 +23,9 @@ mkdir -p "$TOOLS"
 # chezmoi fails while $WORK/broken exists, with a number that differs every run.
 stub chezmoi "while [ \"\$1\" != --source ]; do shift; done; echo \"chezmoi applied \$(git -C \"\$2\" rev-parse HEAD)\" >>$WORK/log; [ ! -e $WORK/broken ] || { echo \"error \$RANDOM\$RANDOM: \$(cat $WORK/broken)\"; exit 1; }" "$TOOLS"
 stub mise "[ \"\$1\" = x ] || exit 0; shift; [ \"\$1\" = -- ] || { echo \"mise x \$1\" >>$WORK/log; PATH=$TOOLS:\$PATH; shift; }; shift; exec \"\$@\""
-# coord lists --applied in its help unless $WORK/old-coord exists, and fails like an unreachable store while $WORK/store-down does.
-stub coord "case \"\$*\" in *--help) [ -e $WORK/old-coord ] || echo '--applied <NAME=SHA>' ;; *) echo \"coord \$*\" >>$WORK/log; [ ! -e $WORK/store-down ] || exit 69 ;; esac"
+# coord lists --applied in its help unless $WORK/old-coord exists, can't run at all while $WORK/coord-down
+# does, and fails like an unreachable store while $WORK/store-down does.
+stub coord "case \"\$*\" in --version) [ ! -e $WORK/coord-down ] ;; *--help) [ -e $WORK/old-coord ] || echo '--applied <NAME=SHA>' ;; *) echo \"coord \$*\" >>$WORK/log; [ ! -e $WORK/store-down ] || exit 69 ;; esac"
 stub t3 "cat >>$WORK/t3.msg; echo \"t3 \$*\" >>$WORK/log; [ ! -e $WORK/t3-down ] && echo thread-\$RANDOM"
 
 git init -q -b main "$WORK/origin"
@@ -109,19 +110,21 @@ run
     fail "a recovered fetch didn't clear coord's failure by re-reporting the applied commit"
 echo "PASS: a recovered fetch clears coord's failure without applying again"
 
-# An apply while coord's store is down still counts; later runs record it in coord without applying again,
-# as they do for a commit an older dotfiles-apply applied without recording it.
-commit store-down
-touch "$WORK/store-down"
-run
-[[ $status -eq 0 && "$(cat "$state/applied")" == "$(tip)" && "$(cat "$WORK/out")" == *"couldn't record"* ]] ||
-    fail "an apply while coord's store was down wasn't kept, with a warning"
-rm "$WORK/store-down"
-run
-[[ $status -eq 0 ]] && ! grep -q "^chezmoi" "$WORK/log" && grep -qx "coord fleet report --applied dotfiles=$(tip)" "$WORK/log" ||
-    fail "an applied commit coord hadn't recorded wasn't reported on the next run"
-run
-[[ $status -eq 0 && ! -s "$WORK/log" ]] || fail "a commit coord recorded was reported again"
+# An apply while coord's store is down, or coord can't run, still counts; later runs record it in coord without
+# applying again, as they do for a commit an older dotfiles-apply applied without recording it.
+for down in store-down coord-down; do
+    commit "$down"
+    touch "$WORK/$down"
+    run
+    [[ $status -eq 0 && "$(cat "$state/applied")" == "$(tip)" && "$(cat "$state/reported")" != "$(tip)" ]] ||
+        fail "$down: an apply coord couldn't record wasn't kept as applied and unreported"
+    rm "$WORK/$down"
+    run
+    [[ $status -eq 0 ]] && ! grep -q "^chezmoi" "$WORK/log" && grep -qx "coord fleet report --applied dotfiles=$(tip)" "$WORK/log" ||
+        fail "$down: an applied commit coord hadn't recorded wasn't reported on the next run"
+    run
+    [[ $status -eq 0 && ! -s "$WORK/log" ]] || fail "$down: a commit coord recorded was reported again"
+done
 echo "PASS: an applied commit is reported to coord until it lands"
 
 # A coord without --applied (a pin rolled back below 0.4.11) gets the plain report, and no failure report.

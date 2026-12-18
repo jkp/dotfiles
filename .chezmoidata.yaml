@@ -93,8 +93,8 @@ claudeDeniedMcpServers:
 # and coord's hook entries for Claude, Codex and Antigravity. An apply on any other host
 # removes those hook entries.
 # Each listed host applies dotfiles main itself every 5 minutes with ~/.local/bin/dotfiles-apply.
-# `mise run fleet-deploy <sha>` applies it on this host, then waits until `coord status --fleet`
-# shows no host differing from it.
+# `mise run fleet-deploy <sha>` applies it on this host, then waits until every host with a store reports
+# <sha> or a descendant applied in `coord status --fleet`, and fails at once on a failure recorded meanwhile.
 # Kill switch, with no apply or restart: `coord disable` / `coord enable` (they manage
 # ~/.config/coord/hooks-off). COORD_HOOKS_OFF=1 in the environment T3 starts with does the same.
 coord:

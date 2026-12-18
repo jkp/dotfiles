@@ -70,7 +70,7 @@ registered, and stop.
   hand. `coord status --fleet` shows every host's applied dotfiles commit and
   its outstanding apply failures (`failed.dotfiles` and its dedupe key) until a
   later apply succeeds. When an apply fails, `dotfiles-apply` also exits
-  non-zero once per error (on tkol the pitchfork job then posts a
+  non-zero once per error (on tkol, the macOS host, the pitchfork job then posts a
   notification) and starts one local T3 repair thread. The host's
   `~/.local/state/dotfiles-apply/failed` says why. For
   a `coord` release, first verify its assets for every host's architecture, then

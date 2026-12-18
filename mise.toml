@@ -220,7 +220,7 @@ while :; do
     on="$(jq -r --arg h "$host" '.fleet.applied[] | select(.host == $h and .name == "dotfiles") | .sha' <<<"$fleet")"
     # A host may have applied a main pushed after this host fetched.
     [ -z "$on" ] || git -C "$src" cat-file -e "$on^{commit}" 2>/dev/null || git -C "$src" fetch -q origin || true
-    [ -n "$on" ] && git -C "$src" merge-base --is-ancestor "$sha" "$on" 2>/dev/null && continue
+    git -C "$src" merge-base --is-ancestor "$sha" "$on" 2>/dev/null && continue
     failed="$(jq -r --arg h "$host" --arg started "$started" --arg sha "${sha:0:12}-" '.fleet.failures[]
       | select(.host == $h and .name == "dotfiles" and (.since >= $started or (.key | startswith($sha)))) | .key' <<<"$fleet")"
     [ -z "$failed" ] ||
@@ -236,7 +236,8 @@ while :; do
   echo "$(date +%T) waiting for the hosts' timers to apply ${sha:0:12}; applied dotfiles:" >&2; printf '%s' "$lagging" >&2
   sleep 30
 done
-# Exits 1 while the hosts' components differ, which applied commits on different descendants do.
+# coord exits 1 when any component differs between hosts. Hosts that applied different descendants of
+# <sha> differ, so that exit isn't a failure here.
 mise x -- coord status --fleet || true
 {% endraw %}'''
 
