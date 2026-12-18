@@ -1,0 +1,70 @@
+#!/bin/bash
+# dotfiles-apply: does nothing when main hasn't moved, retries a fetch it can't make quietly,
+# and alerts and starts a repair thread once per (commit, error), at most one thread per 6 hours.
+# Real git and perl; chezmoi, mise, coord and t3 are stubs.
+#
+#   ./tests/dotfiles-apply.sh
+# shellcheck disable=SC2015,SC2016 # stubs are single-quoted scripts; fail exits
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+fail() { echo "FAIL: $*"; echo "--- output"; cat "$WORK/out"; echo "--- log"; cat "$WORK/log" 2>/dev/null; exit 1; }
+
+export HOME="$WORK/home" XDG_STATE_HOME="$WORK/home/.local/state" GIT_CONFIG_GLOBAL=/dev/null
+state="$XDG_STATE_HOME/dotfiles-apply"
+BIN="$HOME/.local/bin"
+mkdir -p "$BIN"
+stub() { printf '#!/bin/bash\n%s\n' "$2" >"$BIN/$1"; chmod +x "$BIN/$1"; }
+# chezmoi fails while $WORK/broken exists, with a number that differs every run.
+stub chezmoi "echo \"chezmoi \$*\" >>$WORK/log; [ ! -e $WORK/broken ] || { echo \"error \$RANDOM\$RANDOM: \$(cat $WORK/broken)\"; exit 1; }"
+stub mise 'case "$1" in x) shift 2; exec "$@" ;; esac'
+stub coord "echo \"coord \$*\" >>$WORK/log"
+stub t3 "cat >>$WORK/t3.msg; echo \"t3 \$*\" >>$WORK/log; [ ! -e $WORK/t3-down ] && echo thread-\$RANDOM"
+
+git init -q -b main "$WORK/origin"
+commit() { git -C "$WORK/origin" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$1"; }
+commit one
+git clone -q "$WORK/origin" "$HOME/.local/share/chezmoi"
+run() { status=0; : >"$WORK/log"; "$HERE/dot_local/bin/executable_dotfiles-apply" >"$WORK/out" 2>&1 || status=$?; }
+tip() { git -C "$WORK/origin" rev-parse HEAD; }
+
+run
+[[ $status -eq 0 && "$(cat "$state/applied")" == "$(tip)" ]] && grep -q "^chezmoi apply --no-tty --source " "$WORK/log" &&
+    grep -q "^coord fleet report" "$WORK/log" || fail "main wasn't applied and recorded"
+run
+[[ $status -eq 0 && ! -s "$WORK/log" ]] || fail "an unchanged main was applied again"
+echo "PASS: applies main once, then does nothing until it moves"
+
+commit two
+echo "a file changed since chezmoi wrote it" >"$WORK/broken"
+run
+[[ $status -eq 1 ]] && grep -q "^t3 thread start" "$WORK/log" && grep -q "a file changed since" "$WORK/t3.msg" &&
+    grep -q "$(tip)" "$WORK/t3.msg" || fail "a new failure didn't alert and start a repair thread with its error and commit"
+run
+[[ $status -eq 0 ]] && grep -q "^chezmoi apply" "$WORK/log" && ! grep -q "^t3" "$WORK/log" ||
+    fail "the same failure alerted or started a thread again, or wasn't retried"
+[[ "$(cat "$state/applied")" != "$(tip)" ]] || fail "a failed commit was recorded as applied"
+echo "PASS: one alert and one repair thread per failure, which is retried quietly"
+
+commit three
+run
+[[ $status -eq 1 ]] && ! grep -q "^t3" "$WORK/log" || fail "a second failure within 6 hours didn't alert, or started a thread"
+echo 0 >"$state/last-repair"
+touch "$WORK/t3-down"
+run
+[[ $status -eq 0 && "$(tail -n 1 "$WORK/out")" == *"couldn't start a repair thread"* ]] || fail "T3 being down wasn't reported"
+rm "$WORK/t3-down"
+run
+grep -q "^t3 thread start" "$WORK/log" || fail "the repair thread wasn't started once T3 was back"
+echo "PASS: at most one repair thread per host per 6 hours, retried while T3 is down"
+
+rm "$WORK/broken"
+mv "$WORK/origin" "$WORK/gone"
+run
+[[ $status -eq 0 && ! -s "$WORK/log" ]] || fail "an unreachable origin wasn't a quiet retry"
+mv "$WORK/gone" "$WORK/origin"
+run
+[[ $status -eq 0 && "$(cat "$state/applied")" == "$(tip)" && ! -e "$state/failed" ]] || fail "the fixed commit wasn't applied, or the failure kept"
+echo "PASS: an unreachable origin is retried quietly, and a fix clears the failure"

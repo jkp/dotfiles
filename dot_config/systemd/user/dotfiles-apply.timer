@@ -1,0 +1,10 @@
+# From the dotfiles (.chezmoidata.yaml coord.hosts). A run still going delays the next.
+[Unit]
+Description=Apply jkp/dotfiles main every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+Persistent=true
+
+[Install]
+WantedBy=timers.target

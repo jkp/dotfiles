@@ -1,0 +1,10 @@
+{{- if and (eq .chezmoi.os "linux") (hasKey .coord.hosts .chezmoi.hostname) -}}
+#!/bin/bash
+# Starts the dotfiles-apply timer under user systemd, again when its units change:
+# {{ include "dot_config/systemd/user/dotfiles-apply.service" | sha256sum }}
+# {{ include "dot_config/systemd/user/dotfiles-apply.timer" | sha256sum }}
+# Linger keeps it running after logout.
+set -euo pipefail
+systemctl --user daemon-reload
+systemctl --user enable --now dotfiles-apply.timer
+{{ end -}}
