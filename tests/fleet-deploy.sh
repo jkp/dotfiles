@@ -1,8 +1,10 @@
 #!/bin/bash
 # mise run fleet-deploy (real mise, this repo's mise.toml): it applies main here, fails when this
-# host didn't apply the commit, then waits until `coord status --fleet` shows no drift, and fails
-# when the hosts still differ at the deadline. It skips the wait under a coord too old to have
-# `coord fleet report` (after a rollback to coord v1). dotfiles-apply, chezmoi, mise, coord and sleep are stubs; git is real.
+# host didn't apply the commit, then waits until every host with a store reports the commit or a
+# descendant applied in `coord status --fleet`, fails at once on a host's failure from this deploy
+# or for the commit, and fails when a host still lags at the deadline. It skips the wait under a coord
+# too old to record applied commits (a pin rolled back below 0.4.11). dotfiles-apply, chezmoi, mise,
+# coord and sleep are stubs; git is real.
 #
 #   ./tests/fleet-deploy.sh
 # shellcheck disable=SC2015,SC2016 # stubs are single-quoted scripts; fail exits
@@ -22,16 +24,23 @@ stub() { printf '#!/bin/bash\n%s\n' "$2" > "$BIN/$1"; chmod +x "$BIN/$1"; }
 # dotfiles-apply records $APPLIED (default: the commit) unless APPLY_BROKEN.
 stub dotfiles-apply 'echo "dotfiles-apply $*" >> "$LOG"; [ -z "${APPLY_BROKEN:-}" ] || exit 1
     mkdir -p "$HOME/.local/state/dotfiles-apply"; echo "${APPLIED:-$SHA}" > "$HOME/.local/state/dotfiles-apply/applied"'
-stub chezmoi 'echo "b "'
+# Hosts a and b have a store, c doesn't.
+stub chezmoi 'case "$*" in *"not \$s"*) echo "c " ;; *) echo "a b " ;; esac'
 stub mise 'case "$1" in x) shift 2; exec "$@" ;; esac'
-stub sleep 'echo "sleep $*" >> "$LOG"'
-# coord status reports drift for the first $DRIFT_POLLS polls.
+# The 20th sleep kills the task, so one that never stops waiting fails instead of spinning.
+stub sleep 'echo "sleep $*" >> "$LOG"; [ "$(grep -c ^sleep "$LOG")" -lt 20 ] || kill "$PPID"'
+# coord lists --applied in its help under $V2. Host a has applied $SHA; b reports $OLD for the first
+# $LAG_POLLS polls, then ${B_APPLIED:-$SHA}, or nothing under B_SILENT. $FAILURES are its failure rows.
 stub coord 'case "$*" in
-    "fleet report --help") [[ -n "${V2:-}" ]] ;;
+    "fleet report --help") [[ -z "${V2:-}" ]] || echo "--applied <NAME=SHA>" ;;
     "status --fleet --json") n=$(grep -c "^poll" "$LOG"); echo poll >> "$LOG"
-        if [ "$n" -lt "${DRIFT_POLLS:-0}" ]; then echo "{\"fleet\":{\"drift\":[{\"component\":\"skills\",\"values\":{\"a\":\"1111\",\"b\":\"9999\"}}]}}"
-        else echo "{\"fleet\":{\"drift\":[]}}"; fi ;;
-    "status --fleet") echo "coord status --fleet" >> "$LOG" ;;
+        [ -z "${STORE_DOWN:-}" ] || exit 69
+        b="${B_APPLIED:-$SHA}"; [ "$n" -ge "${LAG_POLLS:-0}" ] || b="$OLD"
+        applied="{\"host\":\"a\",\"name\":\"dotfiles\",\"sha\":\"$SHA\"},{\"host\":\"b\",\"name\":\"other\",\"sha\":\"$SHA\"}"
+        [ -n "${B_SILENT:-}" ] || applied="$applied,{\"host\":\"b\",\"name\":\"dotfiles\",\"sha\":\"$b\"}"
+        echo "{\"schema\":\"coord.status/1\",\"fleet\":{\"drift\":[],\"applied\":[$applied],\"failures\":[${FAILURES:-}]}}"
+        [ "$b" = "$SHA" ] && [ -z "${B_SILENT:-}${FAILURES:-}" ] || exit 1 ;;
+    "status --fleet") echo "coord status --fleet" >> "$LOG"; exit 1 ;;
 esac'
 
 src="$WORK/home/.local/share/chezmoi"
@@ -40,21 +49,39 @@ git -C "$src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
 OLD="$(git -C "$src" rev-parse HEAD)"
 git -C "$src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
 SHA="$(git -C "$src" rev-parse HEAD)"
+git -C "$src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m three
+NEW="$(git -C "$src" rev-parse HEAD)"
+# failure <host> <key> <since>: a failure row.
+failure() { echo "{\"host\":\"$1\",\"name\":\"dotfiles\",\"key\":\"$2\",\"since\":\"$3\"}"; }
+past=2000-01-01T00:00:00.000000Z future=2999-01-01T00:00:00.000000Z
 
 # deploy [env...]: the task for $SHA. Exit status in $status.
 deploy() {
     status=0
     : > "$WORK/log"
-    (cd "$HERE" && env "$@" HOME="$WORK/home" XDG_STATE_HOME="$WORK/home/.local/state" LOG="$WORK/log" SHA="$SHA" \
+    (cd "$HERE" && env "$@" HOME="$WORK/home" XDG_STATE_HOME="$WORK/home/.local/state" LOG="$WORK/log" SHA="$SHA" OLD="$OLD" \
         MISE_TRUSTED_CONFIG_PATHS="$HERE" MISE_TASK_RUN_AUTO_INSTALL=false MISE_YES=1 \
         "$MISE" run -q fleet-deploy "$SHA" --timeout "${TIMEOUT:-20}" </dev/null >"$WORK/out" 2>&1) || status=$?
 }
 
-deploy V2=1 DRIFT_POLLS=2
+# b's stale failure from an older commit, and a's from a later one, don't stop the wait.
+deploy V2=1 LAG_POLLS=2 B_APPLIED="$NEW" FAILURES="$(failure b "${OLD:0:12}-0bad" "$past"),$(failure a "${NEW:0:12}-0bad" "$future")"
 [[ $status -eq 0 && "$(grep -c '^poll' "$WORK/log")" -eq 3 ]] &&
-    grep -qx "coord status --fleet" "$WORK/log" && grep -q "skills: a=1111 b=9999" "$WORK/out" ||
-    fail "didn't apply here, then wait, showing the drift, until the fleet agreed"
-grep -q "no store on b" "$WORK/out" || fail "a host without a store wasn't named as unchecked"
+    grep -qx "coord status --fleet" "$WORK/log" && grep -q "b: ${OLD:0:12}" "$WORK/out" && ! grep -q "a: " "$WORK/out" ||
+    fail "didn't apply here, then wait, naming the lagging host, until every host applied the commit or a descendant"
+grep -q "no store on c" "$WORK/out" || fail "a host without a store wasn't named as unchecked"
+
+TIMEOUT=0 deploy V2=1 B_SILENT=1
+[[ $status -ne 0 ]] && grep -q "b: nothing reported" "$WORK/out" || fail "a host that never reported counted as applied"
+
+for row in "$(failure b fetch-0bad "$future")" "$(failure b "${SHA:0:12}-0bad" "$past")"; do
+    deploy V2=1 LAG_POLLS=99 FAILURES="$row"
+    [[ $status -ne 0 && "$(grep -c '^poll' "$WORK/log")" -eq 1 ]] && grep -q "b failed.*dotfiles=$(jq -r .key <<<"$row")" "$WORK/out" ||
+        fail "a host's failure from this deploy or for the commit didn't fail at once, naming host and key: $row"
+done
+
+deploy V2=1 STORE_DOWN=1
+[[ $status -ne 0 && "$(grep -c '^poll' "$WORK/log")" -eq 1 ]] || fail "an unreachable store was waited out"
 
 deploy V2=1 APPLIED="$OLD"
 [[ $status -ne 0 ]] && ! grep -q "^poll" "$WORK/log" || fail "a host that didn't apply the commit wasn't a failure"
@@ -62,9 +89,9 @@ deploy V2=1 APPLIED="$OLD"
 deploy V2=1 APPLY_BROKEN=1
 [[ $status -ne 0 ]] && ! grep -q "^poll" "$WORK/log" || fail "a failed apply here wasn't a failure"
 
-TIMEOUT=0 deploy V2=1 DRIFT_POLLS=99
-[[ $status -ne 0 ]] && grep -q "still differ" "$WORK/out" || fail "hosts that still differ at the deadline weren't a failure"
+TIMEOUT=0 deploy V2=1 LAG_POLLS=99
+[[ $status -ne 0 ]] && grep -q "still haven't applied" "$WORK/out" || fail "a host that still lags at the deadline wasn't a failure"
 
-deploy DRIFT_POLLS=99
-[[ $status -eq 0 ]] && ! grep -q "^poll" "$WORK/log" || fail "a coord with no fleet report wasn't skipped"
-echo "PASS: fleet-deploy applies here, waits for the fleet to agree, and fails on a host that didn't apply or still differs"
+deploy LAG_POLLS=99
+[[ $status -eq 0 ]] && ! grep -q "^poll" "$WORK/log" || fail "a coord that records no applied commits wasn't skipped"
+echo "PASS: fleet-deploy applies here, waits for every host to apply the commit, and fails on a host that didn't apply, failed or still lags"
