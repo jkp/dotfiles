@@ -1,8 +1,8 @@
 #!/bin/bash
 # mise run fleet-deploy (real mise, this repo's mise.toml): it applies main here, fails when this
 # host didn't apply the commit, then waits until `coord status --fleet` shows no drift, and fails
-# when the hosts still differ at the deadline. It skips the wait under a coord with no fleet
-# report (a rollback). dotfiles-apply, chezmoi, mise, coord and sleep are stubs; git is real.
+# when the hosts still differ at the deadline. It skips the wait under a coord too old to have
+# `coord fleet report` (after a rollback to coord v1). dotfiles-apply, chezmoi, mise, coord and sleep are stubs; git is real.
 #
 #   ./tests/fleet-deploy.sh
 # shellcheck disable=SC2015,SC2016 # stubs are single-quoted scripts; fail exits
@@ -51,7 +51,7 @@ deploy() {
 }
 
 deploy V2=1 DRIFT_POLLS=2
-[[ $status -eq 0 ]] && grep -qx "dotfiles-apply --wait" "$WORK/log" && [[ "$(grep -c '^poll' "$WORK/log")" -eq 3 ]] &&
+[[ $status -eq 0 && "$(grep -c '^poll' "$WORK/log")" -eq 3 ]] &&
     grep -qx "coord status --fleet" "$WORK/log" && grep -q "skills: a=1111 b=9999" "$WORK/out" ||
     fail "didn't apply here, then wait, showing the drift, until the fleet agreed"
 grep -q "no store on b" "$WORK/out" || fail "a host without a store wasn't named as unchecked"

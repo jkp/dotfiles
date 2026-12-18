@@ -182,12 +182,13 @@ arg "<sha>" help="The merged commit to wait for: usually main after a merge"
 flag "--timeout <minutes>" default="20" help="How long to wait for the other hosts"
 '''
 shell = "bash -c"
-# Pull-based (jkp/coord#90): every host in .chezmoidata.yaml coord.hosts applies main itself
-# with ~/.local/bin/dotfiles-apply on a 5-minute timer, so nothing here reaches another host.
+# Pull-based: every host in .chezmoidata.yaml coord.hosts applies main itself with
+# ~/.local/bin/dotfiles-apply on a 5-minute timer, so nothing here reaches another host.
 # This applies <sha> here now, then waits until `coord status --fleet` shows no drift, so every
 # host with a store reports the components this one does. coord records no dotfiles commit
 # per host, so a change that moves no coord component (config, skills, hooks, rules, tools)
-# can't be told apart from a host that hasn't applied it yet. Raw: chezmoi's templates, not mise's.
+# can't be told apart from a host that hasn't applied it yet. The script is wrapped in raw so
+# mise's own templating leaves the chezmoi template ({{ ... }}) below alone.
 run = '''{% raw %}
 set -euo pipefail
 export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"

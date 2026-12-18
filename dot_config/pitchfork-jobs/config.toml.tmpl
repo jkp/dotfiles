@@ -139,7 +139,7 @@ retry = true
 {{- end }}
 {{- if hasKey .coord.hosts .chezmoi.hostname }}
 
-# Applies jkp/dotfiles main when it moves (pull-based fleet deploy, jkp/coord#90).
+# Applies jkp/dotfiles main when it moves, on every coord host (.chezmoidata.yaml coord.hosts).
 # It fails once per new error, so this notifies once, then retries quietly.
 [daemons.dotfiles-apply]
 run = "{{ .chezmoi.homeDir }}/.local/bin/dotfiles-apply"
