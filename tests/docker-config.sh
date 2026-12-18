@@ -4,8 +4,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 printf '[data]\nfixture = true\n' > "$WORK/none.toml"
-source_file="$HERE/dot_docker/config.json.tmpl"
-[[ -f "$source_file" ]] || source_file="$HERE/dot_docker/config.json"
+source_file="$HERE/private_dot_docker/config.json.tmpl"
+[[ -f "$source_file" ]] || source_file="$HERE/private_dot_docker/config.json"
 for platform in darwin linux; do
     chezmoi --source "$HERE" --config "$WORK/none.toml" execute-template \
         --override-data "{\"chezmoi\":{\"os\":\"$platform\"}}" < "$source_file" > "$WORK/$platform.json"
