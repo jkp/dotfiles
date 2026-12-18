@@ -1,0 +1,12 @@
+{{- if and (eq .chezmoi.os "darwin") (eq .chezmoi.hostname "tkol") -}}
+#!/bin/bash
+# Claude Code and Codex come only from their official installers into ~/.local/bin, then update
+# themselves (never pinned). Ansible does this on the servers (the T3 roles in jkp/network-config and
+# supertest-ai/network-config); tkol, the laptop, is outside Ansible, so this script does it there.
+# It runs before remove-stale-agent-shims (scripts run in name order), which then removes any
+# package-manager copy the native install replaces.
+set -euo pipefail
+export PATH="$HOME/.local/bin:$PATH"
+[ -x "$HOME/.local/bin/claude" ] || curl -fsSL https://claude.ai/install.sh | bash
+[ -x "$HOME/.local/bin/codex" ] || curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh
+{{ end -}}
