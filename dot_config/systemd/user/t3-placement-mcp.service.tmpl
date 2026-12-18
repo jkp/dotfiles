@@ -1,11 +1,11 @@
-# From the dotfiles (.chezmoidata.yaml t3Placement). Loopback only: this host's T3
+# From the dotfiles (.chezmoidata.yaml t3Placement); run_onchange_after_install-t3-placement installs it. Loopback only: this host's T3
 # reaches it at http://127.0.0.1:9449/mcp.
 [Unit]
 Description=T3 placement MCP (loopback Streamable HTTP)
 
 [Service]
 Type=simple
-WorkingDirectory=%h/{{ index .t3Placement .chezmoi.hostname }}
+WorkingDirectory=%h/.local/share/t3-placement-mcp
 ExecStart=%h/.local/bin/mise x -- node src/http-server.mjs
 Restart=always
 RestartSec=5

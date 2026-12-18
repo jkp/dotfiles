@@ -126,13 +126,14 @@ dir = "{{ .chezmoi.homeDir }}/Development/network-config"
 cron = "0 0 5 * * *"
 {{ $onFail }}
 {{- end }}
-{{- if and (has "t3-placement-mcp" $jobs) (stat (joinPath (toString .chezmoi.homeDir) "Work/personal/t3-placement-mcp/src/http-server.mjs")) }}
+{{- if has .chezmoi.hostname .t3Placement.hosts }}
 
 # Shared loopback Streamable HTTP MCP server for cross-host T3 placement
 # (fronted tailnet-only via tailscale serve; allowedHosts live in config.json).
+# run_onchange_after_install-t3-placement installs the pinned commit and restarts this job.
 [daemons.t3-placement-mcp]
 run = "{{ .chezmoi.homeDir }}/.local/bin/mise x -- node src/http-server.mjs"
-dir = "{{ .chezmoi.homeDir }}/Work/personal/t3-placement-mcp"
+dir = "{{ .chezmoi.homeDir }}/.local/share/t3-placement-mcp"
 boot_start = true
 retry = true
 {{ $onFail }}
