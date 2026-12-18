@@ -1,0 +1,17 @@
+#!/bin/bash
+# T3 Code's Antigravity probe and some session starts run the mise shim for agy with a throwaway HOME,
+# and mise fails there ("agy is not a valid shim"). Pin providerInstances.antigravity.config.binaryPath
+# to the real binary mise resolves for this host (its pinned version, not necessarily `latest`).
+# shortcut: the path is fixed at apply time, so it goes stale if mise prunes that version, until the next apply.
+# Merges into the existing settings; any case that can't be done safely re-emits the input untouched.
+export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+in=$(cat; echo x)
+in=${in%x}
+keep() { printf '%s' "$in"; exit 0; }
+agy=$(cd "$HOME" && mise which agy 2>/dev/null) && [ -x "$agy" ] || keep
+out=$(printf '%s' "$in" | jq --arg p "$agy" '
+  if (.providerInstances.antigravity.driver? == "antigravity")
+  then .providerInstances.antigravity.config.binaryPath = $p else error("no antigravity instance") end
+  ' --indent 2 2>/dev/null) || keep
+[ "$out" = "$(printf '%s' "$in" | jq --indent 2 .)" ] && keep
+printf '%s\n' "$out"
