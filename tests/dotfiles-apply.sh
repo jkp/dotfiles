@@ -24,8 +24,9 @@ stub() { printf '#!/bin/bash\n%s\n' "$2" >"${3:-$BIN}/$1"; chmod +x "${3:-$BIN}/
 TOOLS="$WORK/tools"
 mkdir -p "$TOOLS"
 # chezmoi fails while $WORK/broken exists, with a number that differs every run. While $WORK/restart exists it
-# leaves a supervisor restart, as the pitchfork loader does, that logs what had been applied and recorded by then.
-stub chezmoi "[ ! -e $WORK/restart ] || echo 'echo \"restart applied \$(cat $state/applied) reported \$(cat $state/reported)\" >>$WORK/restart.log' >\"\$DOTFILES_APPLY_RESTART_PITCHFORK\"; while [ \"\$1\" != --source ]; do shift; done; echo \"chezmoi applied \$(git -C \"\$2\" rev-parse HEAD)\" >>$WORK/log; [ ! -e $WORK/broken ] || { echo \"error \$RANDOM\$RANDOM: \$(cat $WORK/broken)\"; exit 1; }" "$TOOLS"
+# leaves a supervisor restart, as the pitchfork loader does, that logs what had been applied and recorded by then,
+# and fails while $WORK/restart-broken exists.
+stub chezmoi "[ ! -e $WORK/restart ] || echo '[ ! -e $WORK/restart-broken ] || { echo launchctl bootstrap failed; exit 5; }; echo \"restart applied \$(cat $state/applied) reported \$(cat $state/reported)\" >>$WORK/restart.log' >\"\$DOTFILES_APPLY_RESTART_PITCHFORK\"; while [ \"\$1\" != --source ]; do shift; done; echo \"chezmoi applied \$(git -C \"\$2\" rev-parse HEAD)\" >>$WORK/log; [ ! -e $WORK/broken ] || { echo \"error \$RANDOM\$RANDOM: \$(cat $WORK/broken)\"; exit 1; }" "$TOOLS"
 stub mise "[ \"\$1\" = x ] || exit 0; shift; [ \"\$1\" = -- ] || { echo \"mise x \$1\" >>$WORK/log; PATH=$TOOLS:\$PATH; shift; }; shift; exec \"\$@\""
 # coord lists --applied in its help unless $WORK/old-coord exists, can't run at all while $WORK/coord-down
 # does, and fails like an unreachable store while $WORK/store-down does.
@@ -93,16 +94,37 @@ run
 [[ $status -eq 0 && "$(cat "$state/applied")" == "$(tip)" && ! -e "$state/failed" ]] || fail "the fixed commit wasn't applied, or the failure kept"
 echo "PASS: an unreachable origin is retried quietly for an hour, then alerts once, and a fix clears the failure"
 
-# A supervisor restart the apply asks for runs once the run has applied and recorded the commit, since it stops
-# the job doing the run, and outlives it.
+# The supervisor restart an apply asks for stops the job doing the run, so it runs on its own, after the run
+# has applied and recorded the commit. One that fails alerts on the next run and is retried, and once it
+# succeeds the failure is cleared, in coord too.
+restarted() { for _ in $(seq 50); do [ -e "$state/restart-pitchfork" ] && [ ! -e "$state/restart-pitchfork.failed" ] || break; sleep 0.1; done; }
 commit restart
 touch "$WORK/restart"
 run
 rm "$WORK/restart"
-for _ in $(seq 50); do [ -e "$state/restart-pitchfork" ] || break; sleep 0.1; done
+restarted
 [[ $status -eq 0 && "$(cat "$WORK/restart.log" 2>/dev/null)" == "restart applied $(tip) reported $(tip)" && ! -e "$state/restart-pitchfork" ]] ||
     fail "the supervisor restart didn't run once, after the commit was applied and recorded: $(cat "$WORK/restart.log" "$state/restart-pitchfork.log" 2>&1)"
-echo "PASS: a supervisor restart waits until the run is done"
+commit restart-broken
+touch "$WORK/restart" "$WORK/restart-broken"
+run
+rm "$WORK/restart"
+restarted
+run
+[[ $status -eq 1 ]] && grep -q "bootstrap failed" "$state/failed.log" && grep -q "^coord fleet report --failed dotfiles=pitchfork-" "$WORK/log" ||
+    fail "a failed supervisor restart didn't alert and record the failure in coord"
+run
+restarted
+run
+[[ $status -eq 0 ]] && ! grep -q "^t3" "$WORK/log" || fail "a supervisor restart that keeps failing alerted again"
+rm "$WORK/restart-broken"
+restarted
+run
+restarted
+run
+[[ $status -eq 0 && ! -e "$state/restart-pitchfork" && ! -e "$state/failed" ]] && grep -qx "coord fleet report --applied dotfiles=$(tip)" "$WORK/log" ||
+    fail "a supervisor restart that succeeded on retry didn't clear its failure, in coord too"
+echo "PASS: a supervisor restart runs once the run is done, and one that fails alerts once and is retried"
 
 # A run while another holds the lock leaves it alone; --wait applies once it's free.
 commit four

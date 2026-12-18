@@ -54,16 +54,21 @@ apply_commit() {
     cd ~ && mise install -q
 }
 
-# Runs the supervisor restart the apply left, in its own session so stopping this job doesn't stop it,
-# and only once this run lets go of the lock. It keeps the lock while it runs, so no run starts mid-restart,
-# and the script stays for the next run to retry if it fails.
+# Runs the supervisor restart the apply left in $state/restart-pitchfork: in its own session, so stopping this
+# job doesn't stop it, and only once this run lets go of the lock, which it then keeps so no run starts
+# mid-restart. A restart that fails stays for the next run, which alerts and retries it; one that then
+# succeeds clears the failure, and has the next run report the applied commit to coord again to clear it there.
 restart_pitchfork() {
-    perl -MFcntl=:flock -MPOSIX=setsid -e '
-        setsid; my ($lock, $script) = @ARGV;
-        open(my $fh, ">>", $lock) or die; flock($fh, LOCK_EX) or die;
-        -s $script or exit 0;
-        system("bash", $script) == 0 or die "pitchfork restart failed\n";
-        unlink $script' "$state/lock" "$state/restart-pitchfork" </dev/null >>"$state/restart-pitchfork.log" 2>&1 9>&- &
+    perl -MFcntl=:flock -MPOSIX=setsid -e 'setsid; open(my $fh, ">>", shift) or die; flock($fh, LOCK_EX) or die; exit(system(@ARGV) >> 8)' \
+        "$state/lock" bash -c '
+        s="$1"
+        [ -s "$s/restart-pitchfork" ] || exit 0
+        if bash "$s/restart-pitchfork" >"$s/restart-pitchfork.log" 2>&1; then
+            rm -f "$s/restart-pitchfork"
+            ! grep -q "^what restarting" "$s/failed" 2>/dev/null || rm -rf "$s/failed" "$s/failed.log" "$s/keys" "$s/reported"
+        else
+            touch "$s/restart-pitchfork.failed"
+        fi' _ "$state" </dev/null >/dev/null 2>&1 9>&- &
 }
 
 repair_message() {
@@ -161,6 +166,10 @@ main() {
         printf '%s\n' "$sha" >"$state/applied"
         rm -rf "$state/failed" "$state/failed.log" "$state/keys"
         echo "dotfiles-apply: applied ${sha:0:12}"
+    fi
+    if [ -e "$state/restart-pitchfork.failed" ]; then
+        rm -f "$state/restart-pitchfork.failed"
+        report_failure pitchfork "restarting the pitchfork supervisor after an apply" "$state/restart-pitchfork.log" 1
     fi
     [ ! -s "$state/restart-pitchfork" ] || restart_pitchfork
 
