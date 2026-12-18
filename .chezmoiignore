@@ -142,8 +142,8 @@ load-pitchfork.sh
 .local/bin/tart-runners
 {{ end }}
 
-# t3-placement only on the Linux workers listed in .chezmoidata.yaml (t3Placement).
-{{ if not (and (eq .chezmoi.os "linux") (hasKey .t3Placement .chezmoi.hostname)) }}
+# t3-placement's unit only on the Linux hosts listed in .chezmoidata.yaml (t3Placement.hosts).
+{{ if not (and (eq .chezmoi.os "linux") (has .chezmoi.hostname .t3Placement.hosts)) }}
 .config/systemd/user/t3-placement-mcp.service
 {{ end }}
 
