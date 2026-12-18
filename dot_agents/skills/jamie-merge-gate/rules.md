@@ -116,10 +116,12 @@ Regardless of tier or rule answers, these always ESCALATE:
 - **Fail signal:** A change to review routing, convergence, decline or
   skip logic (or the tests that pin them) whose PR text doesn't say
   what now gets less review, or that no verified approval record
-  covers. A record is verified when `coord approval list <owner/repo#n>`
-  lists it and its source thread, read on its source host through
-  T3's linked environment, shows Jamie writing the quote. A quote in
-  the PR text alone never counts.
+  covers. To verify a record, find it in
+  `coord approval list <owner/repo#n>`. Then read its source thread
+  with `t3_thread_read`, passing the environment id of the record's
+  source host when that is another machine. The record is verified
+  only if Jamie wrote the quote in that thread. A quote in the PR text
+  alone never counts.
 - **Pre-submit bar:** State in the PR exactly what gets less review
   and for which changes. In the thread where Jamie gave his
   authorising decision, record it with
