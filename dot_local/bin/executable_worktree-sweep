@@ -176,7 +176,7 @@ def main():
         if branch in pr_branches or e.get('HEAD') in pr_heads:
             keep('open pull request'); continue
         if last_used(path) > cutoff:
-            continue  # used recently; skipped without a log line, since most worktrees are
+            continue  # used recently: skip without logging, as most worktrees are in use on any given day
         if any(inside(p, real) for p in busy):
             keep('a process has it open'); continue
         if any(inside(p, real) and p != real for p in alive):
