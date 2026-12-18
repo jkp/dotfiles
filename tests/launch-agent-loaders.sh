@@ -45,3 +45,13 @@ for loader in run_onchange_after_load-colima.sh.tmpl run_onchange_after_load-pit
   [ -e "$state/loaded" ] && grep -q bootstrapped "$state/log" || fail "$loader didn't reload the agent: $(cat "$WORK/out")"
 done
 echo "PASS: loaders wait for the old job to exit before reloading (colima, pitchfork)"
+
+# Under dotfiles-apply the pitchfork loader leaves itself for dotfiles-apply to run, rather than stop its job.
+state="$WORK/state-deferred"; mkdir "$state"; touch "$state/loaded"
+chezmoi execute-template --source "$HERE" < "$HERE/run_onchange_after_load-pitchfork.sh.tmpl" > "$WORK/loader.sh"
+HOME="$WORK/home" LAUNCHD_STATE="$state" DOTFILES_APPLY_RESTART_PITCHFORK="$WORK/restart" PATH="$WORK/bin:/usr/bin:/bin" \
+  bash "$WORK/loader.sh" > "$WORK/out" 2>&1 || fail "the deferred pitchfork loader failed: $(cat "$WORK/out")"
+[ ! -e "$state/log" ] || fail "the pitchfork loader reloaded the supervisor under dotfiles-apply"
+HOME="$WORK/home" LAUNCHD_STATE="$state" PATH="$WORK/bin:/usr/bin:/bin" bash "$WORK/restart" > "$WORK/out" 2>&1 &&
+  grep -q bootstrapped "$state/log" || fail "the restart the pitchfork loader left didn't reload the supervisor: $(cat "$WORK/out")"
+echo "PASS: under dotfiles-apply the pitchfork loader leaves the reload for afterwards"

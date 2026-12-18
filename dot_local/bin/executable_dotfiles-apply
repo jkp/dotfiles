@@ -10,6 +10,8 @@
 # notifies) and asks T3 Code, the local agent server, to start a thread that fixes it through
 # a dotfiles PR. Each host starts at most one such thread per 6 hours. Later runs with the
 # same error retry quietly. A fetch that fails is retried quietly for an hour, then alerts the same way.
+# An apply that changes the pitchfork supervisor leaves its restart to run once the run is done: the
+# restart stops every pitchfork job, this one included.
 # State: ~/.local/state/dotfiles-apply (applied: the last commit applied; reported: the last one coord
 # recorded; failed: why the last run failed).
 set -uo pipefail
@@ -48,8 +50,20 @@ apply_commit() {
     local chezmoi
     chezmoi="$(sed -nE 's/^chezmoi = "([^"]+)".*/\1/p' "$tmp/dot_config/mise/config.toml")"
     # shellcheck disable=SC2086 # exclude is empty or one flag
-    DOTFILES_APPLY=1 mise x "chezmoi@${chezmoi:?no chezmoi pin in dot_config/mise/config.toml}" -- chezmoi apply --no-tty --source "$tmp" $exclude
+    DOTFILES_APPLY=1 DOTFILES_APPLY_RESTART_PITCHFORK="$state/restart-pitchfork" mise x "chezmoi@${chezmoi:?no chezmoi pin in dot_config/mise/config.toml}" -- chezmoi apply --no-tty --source "$tmp" $exclude
     cd ~ && mise install -q
+}
+
+# Runs the supervisor restart the apply left, in its own session so stopping this job doesn't stop it,
+# and only once this run lets go of the lock. It keeps the lock while it runs, so no run starts mid-restart,
+# and the script stays for the next run to retry if it fails.
+restart_pitchfork() {
+    perl -MFcntl=:flock -MPOSIX=setsid -e '
+        setsid; my ($lock, $script) = @ARGV;
+        open(my $fh, ">>", $lock) or die; flock($fh, LOCK_EX) or die;
+        -s $script or exit 0;
+        system("bash", $script) == 0 or die "pitchfork restart failed\n";
+        unlink $script' "$state/lock" "$state/restart-pitchfork" </dev/null >>"$state/restart-pitchfork.log" 2>&1 9>&- &
 }
 
 repair_message() {
@@ -148,6 +162,7 @@ main() {
         rm -rf "$state/failed" "$state/failed.log" "$state/keys"
         echo "dotfiles-apply: applied ${sha:0:12}"
     fi
+    [ ! -s "$state/restart-pitchfork" ] || restart_pitchfork
 
     # Until coord has the applied commit: it may have been applied by an older dotfiles-apply, or while the
     # store was down, which isn't an apply failure.

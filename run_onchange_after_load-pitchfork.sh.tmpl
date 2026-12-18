@@ -5,6 +5,12 @@
 # jobs, rendered so the templates they include (the coord pin) count:
 # {{ includeTemplate "dot_config/pitchfork-jobs/config.toml.tmpl" . | sha256sum }}
 set -euo pipefail
+# Under dotfiles-apply, itself a pitchfork job, the restart would stop that job mid-apply: leave this
+# script where dotfiles-apply runs it once the apply is done and recorded.
+if [ -n "${DOTFILES_APPLY_RESTART_PITCHFORK:-}" ]; then
+    cp "$0" "$DOTFILES_APPLY_RESTART_PITCHFORK"
+    exit 0
+fi
 "$HOME/.local/bin/mise" install pitchfork
 # Agents whose jobs moved into the jobs config, or were dropped.
 for old in accounts-backup-run accounts-backup-stale accounts-backup-verify backup-exclusions network-config-drift safari-tabs-export t3-placement-mcp; do
