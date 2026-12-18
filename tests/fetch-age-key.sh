@@ -67,3 +67,10 @@ echo "PASS: a failed refresh keeps the existing key"
 reset; run without-op CHEZMOI_ARGS="chezmoi init --apply jkp --exclude=encrypted"
 [[ $rc -eq 0 ]] || fail "--exclude=encrypted needs no key, but the script failed: $(cat "$WORK/err")"
 echo "PASS: --exclude=encrypted skips the fetch"
+
+reset; mkdir -p "$(dirname "$KEY")"; echo old-identity > "$KEY"; touch -t 202001010000 "$KEY"
+run with-op OP_KEY=new-identity DOTFILES_APPLY=1
+[[ $rc -eq 0 && "$(cat "$KEY")" == old-identity ]] || fail "an unattended apply asked 1Password for a key it already has"
+reset; run with-op OP_KEY=new-identity DOTFILES_APPLY=1
+[[ $rc -ne 0 && ! -e "$KEY" ]] || fail "an unattended apply with no key asked 1Password instead of failing"
+echo "PASS: an unattended apply uses the key it has and never asks 1Password"

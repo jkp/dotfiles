@@ -8,6 +8,12 @@ export OP_ACCOUNT={{ .onePasswordAccount | quote }}
 
 KEY_FILE="$HOME/.config/chezmoi/key.txt"
 [ -s "$KEY_FILE" ] && [ -z "$(find "$KEY_FILE" -mmin +60)" ] && exit 0
+# An unattended apply (dotfiles-apply) never asks 1Password: it would put up a prompt nobody answers.
+if [ -n "${DOTFILES_APPLY:-}" ]; then
+    [ -s "$KEY_FILE" ] && exit 0
+    echo "error: no age key at $KEY_FILE; run chezmoi apply by hand once to fetch it" >&2
+    exit 1
+fi
 mkdir -p "$(dirname "$KEY_FILE")"
 
 if command -v op >/dev/null 2>&1 &&
