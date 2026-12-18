@@ -13,7 +13,8 @@ Jamie's personal automation, not team approval or team policy.
    and follow it step by step. coord checks the head, the evidence and the
    verdict's shape; never route around a coord denial.
 2. Judge only what [rules.md](rules.md) asks: its never-auto classes and each
-   rule, from the PR text, file list, risk profile and review report. You may
+   rule, from the PR text, file list, risk profile, review report and the
+   approval records `coord approval list <owner>/<name>#<n>` shows. You may
    raise a tier or escalate; you never lower a tier or waive a finding.
 3. When Jamie catches an escape this gate missed, follow the escape capture in
    [rules.md](rules.md).
