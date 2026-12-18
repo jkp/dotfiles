@@ -1,11 +1,9 @@
 {{- if hasKey .coord.hosts .chezmoi.hostname -}}
 #!/bin/bash
 # Install the pinned coord before chezmoi writes coord's config or reloads the pitchfork-managed
-# coord-reconciler daemon. coord refuses unknown config keys, and the hooks, gh shim, and daemon run this
-# exact install. On declared store hosts (coord.hosts.<hostname> = true), run `coord store init` with the
-# newly installed pin to migrate the shared Dolt store before chezmoi activates coord.toml, updates
-# config.toml, or restarts the daemon. Because `set -euo pipefail` is active, a failed migration aborts the
-# apply. Reruns whenever the pin changes (coord {{ includeTemplate "coord-pin" . }}).
+# coord-reconciler daemon: coord refuses unknown config keys, and the hooks, gh shim, and daemon run this
+# exact install. On store hosts (coord.hosts.<hostname> = true), also run `coord store init` with the new
+# pin to migrate the shared Dolt store. Reruns whenever the pin changes (coord {{ includeTemplate "coord-pin" . }}).
 set -euo pipefail
 # A fresh host runs no coord yet and may not have the GitHub token the private release needs; bootstrap's
 # mise install fetches it after the apply.
