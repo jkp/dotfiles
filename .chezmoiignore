@@ -117,6 +117,15 @@ load-pitchfork.sh
 {{ if or (ne .chezmoi.os "darwin") (not (has "worktree-reap" $jobs)) }}
 .local/bin/worktree-reap
 {{ end }}
+# worktree-sweep on every coord host: scheduled by pitchfork on a Mac that lists it
+# in jobs, by a user systemd timer on Linux.
+{{ if not (hasKey .coord.hosts .chezmoi.hostname) }}
+.local/bin/worktree-sweep
+{{ end }}
+{{ if not (and (eq .chezmoi.os "linux") (hasKey .coord.hosts .chezmoi.hostname)) }}
+.config/systemd/user/worktree-sweep.service
+.config/systemd/user/worktree-sweep.timer
+{{ end }}
 {{ if or (ne .chezmoi.os "darwin") (not (has "cargo-scratch-clean" $jobs)) }}
 .local/bin/cargo-scratch-clean
 {{ end }}

@@ -14,6 +14,16 @@ run = "{{ .chezmoi.homeDir }}/.local/bin/worktree-reap"
 cron = "0 0 4 * * *"
 {{ $onFail }}
 {{- end }}
+{{- if has "worktree-sweep" $jobs }}
+
+# Archives, then removes, idle git worktrees that no T3 Code (agent app) thread
+# owns, in every repo T3 Code knows, including verity (the Supertest monorepo).
+# Runs 20 minutes after worktree-reap, so it only sees what that one leaves.
+[daemons.worktree-sweep]
+run = "/usr/bin/python3 {{ .chezmoi.homeDir }}/.local/bin/worktree-sweep --execute"
+cron = "0 20 4 * * *"
+{{ $onFail }}
+{{- end }}
 {{- if has "git-maintenance" $jobs }}
 
 # `git maintenance` for the repos in maintenance.repo (add with `git maintenance
