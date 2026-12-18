@@ -16,15 +16,21 @@ export HOME="$WORK/home" XDG_STATE_HOME="$WORK/home/.local/state" GIT_CONFIG_GLO
 state="$XDG_STATE_HOME/dotfiles-apply"
 BIN="$HOME/.local/bin"
 mkdir -p "$BIN"
-stub() { printf '#!/bin/bash\n%s\n' "$2" >"$BIN/$1"; chmod +x "$BIN/$1"; }
+stub() { printf '#!/bin/bash\n%s\n' "$2" >"${3:-$BIN}/$1"; chmod +x "${3:-$BIN}/$1"; }
+# chezmoi is only reachable through `mise x chezmoi@<pin>`, as on a host where it isn't pinned globally.
+TOOLS="$WORK/tools"
+mkdir -p "$TOOLS"
 # chezmoi fails while $WORK/broken exists, with a number that differs every run.
-stub chezmoi "while [ \"\$1\" != --source ]; do shift; done; echo \"chezmoi applied \$(git -C \"\$2\" rev-parse HEAD)\" >>$WORK/log; [ ! -e $WORK/broken ] || { echo \"error \$RANDOM\$RANDOM: \$(cat $WORK/broken)\"; exit 1; }"
-stub mise 'case "$1" in x) shift 2; exec "$@" ;; esac'
+stub chezmoi "while [ \"\$1\" != --source ]; do shift; done; echo \"chezmoi applied \$(git -C \"\$2\" rev-parse HEAD)\" >>$WORK/log; [ ! -e $WORK/broken ] || { echo \"error \$RANDOM\$RANDOM: \$(cat $WORK/broken)\"; exit 1; }" "$TOOLS"
+stub mise "[ \"\$1\" = x ] || exit 0; shift; [ \"\$1\" = -- ] || { echo \"mise x \$1\" >>$WORK/log; PATH=$TOOLS:\$PATH; shift; }; shift; exec \"\$@\""
 stub coord "echo \"coord \$*\" >>$WORK/log"
 stub t3 "cat >>$WORK/t3.msg; echo \"t3 \$*\" >>$WORK/log; [ ! -e $WORK/t3-down ] && echo thread-\$RANDOM"
 
 git init -q -b main "$WORK/origin"
 commit() { git -C "$WORK/origin" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$1"; }
+mkdir -p "$WORK/origin/dot_config/mise"
+cp "$HERE/dot_config/mise/config.toml" "$WORK/origin/dot_config/mise/"
+git -C "$WORK/origin" add .
 commit one
 git clone -q "$WORK/origin" "$HOME/.local/share/chezmoi"
 run() { status=0; : >"$WORK/log"; "$HERE/dot_local/bin/executable_dotfiles-apply" "$@" >"$WORK/out" 2>&1 || status=$?; }
@@ -33,6 +39,8 @@ tip() { git -C "$WORK/origin" rev-parse HEAD; }
 run
 [[ $status -eq 0 && "$(cat "$state/applied")" == "$(tip)" ]] && grep -qx "chezmoi applied $(tip)" "$WORK/log" &&
     grep -q "^coord fleet report" "$WORK/log" || fail "main wasn't applied and recorded"
+grep -qx "mise x chezmoi@$(sed -nE 's/^chezmoi = "([^"]+)".*/\1/p' "$HERE/dot_config/mise/config.toml")" "$WORK/log" ||
+    fail "chezmoi didn't run at the pin in dot_config/mise/config.toml"
 run
 [[ $status -eq 0 && ! -s "$WORK/log" ]] || fail "an unchanged main was applied again"
 echo "PASS: applies main once, then does nothing until it moves"
