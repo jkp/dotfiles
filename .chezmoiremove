@@ -41,3 +41,8 @@ Library/LaunchAgents/co.kirkconsulting.t3-placement-mcp.plist
 # 2026-12-17 (Thu): bd and personal-beads retired; /wf and /wf-triage use jkp/coord GitHub Issues.
 .agents/skills/personal-beads
 .claude/skills/personal-beads
+# 2026-12-18 (Fri): nicely-ship retired; supertest-ai/supertest's gate runner uploads telemetry instead.
+# run_onchange_before_30-retire-nicely-ship disables the Linux timer before its units go.
+.local/bin/ship-nicely-events
+.config/systemd/user/nicely-ship.service
+.config/systemd/user/nicely-ship.timer

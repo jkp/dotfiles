@@ -1,0 +1,6 @@
+{{- if eq .chezmoi.os "linux" -}}
+#!/bin/bash
+# The nicely-ship timer is retired (.chezmoiremove deletes its units). Disable it while its unit
+# files still exist, so no dangling timers.target.wants link is left behind.
+systemctl --user disable --now nicely-ship.timer 2>/dev/null || true
+{{ end -}}

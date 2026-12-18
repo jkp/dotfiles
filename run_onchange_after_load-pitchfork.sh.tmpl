@@ -18,7 +18,7 @@ for old in accounts-backup-run accounts-backup-stale accounts-backup-verify back
 done
 # Daemons dropped from the jobs config run in their own process group, so they outlive the
 # supervisor's restart: stop them while the old supervisor still knows them.
-for old in t3-snooze-keeper; do
+for old in t3-snooze-keeper nicely-ship; do
     "$HOME/.local/bin/mise" exec pitchfork -- pitchfork stop "global/$old" >/dev/null 2>&1 || true
 done
 label=co.kirkconsulting.pitchfork

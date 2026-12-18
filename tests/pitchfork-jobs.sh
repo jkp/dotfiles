@@ -52,15 +52,10 @@ if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ]; then
   want+="t3-placement-register 0 0 9 * * *"$'\n'
   want+="git-maintenance-hourly 0 28 1-23 * * *"$'\n'"git-maintenance-daily 0 28 0 * * Mon-Sat"$'\n'"git-maintenance-weekly 0 28 0 * * Sun"
 fi
-# dotfiles-apply runs on every coord host and nicely-ship on every nicelyShip host, so they're checked against those lists below, not listed here.
-[ "$(schedules | grep -Ev '^(dotfiles-apply|nicely-ship) ' | sort)" = "$(printf '%s' "$want" | sort)" ] || fail "schedules differ: got $(schedules | sort) want $(printf '%s\n' "$want" | sort)"
+# dotfiles-apply runs on every coord host, so it's checked against coord.hosts below, not listed here.
+[ "$(schedules | grep -v '^dotfiles-apply ' | sort)" = "$(printf '%s' "$want" | sort)" ] || fail "schedules differ: got $(schedules | sort) want $(printf '%s\n' "$want" | sort)"
 if [ -n "$(chezmoi execute-template --source "$HERE" '{{ if hasKey .coord.hosts .chezmoi.hostname }}coord{{ end }}')" ]; then
   schedules | grep -q '^dotfiles-apply ' || fail "a coord host has no scheduled dotfiles-apply"
-fi
-if [ -n "$(chezmoi execute-template --source "$HERE" '{{ if hasKey .nicelyShip .chezmoi.hostname }}ship{{ end }}')" ]; then
-  schedules | grep -q '^nicely-ship ' || fail "a nicelyShip host has no scheduled nicely-ship"
-else
-  ! schedules | grep -q '^nicely-ship ' || fail "a host outside nicelyShip schedules nicely-ship"
 fi
 for job in $(schedules | cut -d' ' -f1); do
   grep -q "\"global/$job\"" <<<"$daemons" || fail "$job is not a daemon pitchfork sees: $daemons"
