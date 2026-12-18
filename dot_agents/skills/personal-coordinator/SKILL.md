@@ -67,12 +67,10 @@ There is one primitive: `delegate_task`. A child returns its result on
 its own, so it carries no key or title. Ask `t3-placement`
 (`choose_delegate_environment`) where to run each slice before launch.
 Cross-project work goes to another host (T3 refuses same-host
-cross-project delegates); if the remote host lacks the repo, run
-`t3_project_clone` and `t3_project_create` on that `environmentId` once
-first. If a rare same-host cross-project `leaf:` thread is unavoidable
-on `tkol`, settle or archive it right after accepting its result. Leaves
-(`delegate_task` children and `leaf:` threads) stay inside one
-repository, never open initiatives, and never launch threads
+cross-project delegates). If a rare same-host cross-project `leaf:`
+thread is unavoidable on `tkol`, settle or archive it right after
+accepting its result. Leaves (`delegate_task` children and `leaf:`
+threads) stay inside one repository, never open initiatives, and never launch threads
 (`t3_thread_launch`); when they hit an external or cross-repo blocker,
 they stop and hand it back to you.
 
@@ -91,7 +89,9 @@ one model), always with `excludeFamilies: ["codex"]` (Jamie's rule). A
 reviewer, always a separate thread from the author, also excludes the
 builder's family, retrying without it only on `unavailable`. Launch exactly
 the returned `environmentId`, `providerInstanceId`, `model` and `effort`; on
-`unavailable`, defer, never substitute. Never recycle a delegate across unrelated slices.
+`unavailable`, defer, never substitute. On `needsClone: true`, set the host
+up as `needs-clone.md` beside this skill says. Never recycle a delegate
+across unrelated slices.
 
 A launch can park on a spent usage limit, so check it once three minutes
 after launch (`schedule_task`, once, bound to this thread). Still
