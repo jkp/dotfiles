@@ -158,16 +158,20 @@ rendered() {
     chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
         --destination "$WORK/home" --no-tty \
         --override-data "{\"chezmoi\":{\"os\":\"$1\",\"hostname\":\"$2\"}}" \
-        cat "$WORK/home/$nconf" </dev/null
+        cat "$WORK/home/${3:-$nconf}" </dev/null
 }
 supervised="$(sed -n '/^nicely:/,/^[^ ]/{/^  supervised:/,/^  [a-z]/s/^ *- *\([A-Za-z0-9.-]*\).*/\1/p;}' "$HERE/.chezmoidata.yaml")"
 [ -n "$supervised" ] || fail "no nicely.supervised in .chezmoidata.yaml"
 for h in $hosts; do
     flag="$(rendered linux "$h" | python3 -c 'import sys,tomllib;print(tomllib.loads(sys.stdin.read()).get("supervised", False))')"
+    # The restart script assumes a per-user nicely.service; a host with a system service stays out.
+    restart="$(rendered linux "$h" restart-supervised-nicely.sh)"
     if grep -qx "$h" <<<"$supervised"; then
         [ "$flag" = True ] || fail "$h is supervised but its $nconf doesn't say so"
+        [ -n "$restart" ] || fail "$h is supervised but gets no restart script"
     else
         [ "$flag" = False ] || fail "$h isn't supervised but its $nconf says it is"
+        [ -z "$restart" ] || fail "$h isn't supervised but gets the restart script"
     fi
 done
 
