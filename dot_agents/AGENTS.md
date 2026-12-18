@@ -22,8 +22,9 @@ or "step 3 of the plan" meant, and I am not a database. Bringing the context is 
 When `command -v coord` finds `coord`, apply this personal workflow. This is a personal default, not permission to override team policy; repository `AGENTS.md` and CI requirements take precedence where stricter or different.
 
 **Auto-promote by default:**
+- **Delegated child (`delegate_task`) or `leaf:` thread:** never auto-promote, never cross repositories, never run `coord initiative open`, and never call `t3_thread_launch`; stop and return external or cross-repo blockers to your coordinator.
 - **Quick question or single bounded fix/PR:** handle directly (no initiative overhead), still following the change pipeline below for any PR.
-- **Multi-part outcome** (2+ slices/PRs, multiple repos, or work that must outlive this thread): automatically check `coord status`, join a matching open initiative or run `coord initiative open <key> "<title>"`, read `~/.agents/skills/personal-coordinator/SKILL.md`, and delegate slices via `delegate_task` + `t3-placement`.
+- **Multi-part outcome** (top-level thread with 2+ slices/PRs, multiple repos, or work that must outlive this thread): automatically check `coord status`, join a matching open initiative or run `coord initiative open <key> --title "<title>" --repo <owner/name>`, read `~/.agents/skills/personal-coordinator/SKILL.md`, and delegate slices via `delegate_task` + `t3-placement`.
 
 **Global change pipeline** (default when `coord` is installed; repository `AGENTS.md` and CI policies take precedence):
 - Run `coord brief worker` before you start a change (add `--pr <owner>/<repo>#<n> --head <sha>` once the PR exists) and follow it. It is the only list of pipeline steps. When it says a repo owns its review and merge, follow that repo's `AGENTS.md` and run no coord attest, gate or verdict step.

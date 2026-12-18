@@ -25,10 +25,11 @@ Every skill, hook, CLI release, MCP server, or daemon change must be deployed to
 2. Load `~/.agents/skills/personal-coordinator/SKILL.md` and
    `~/.agents/skills/jamie-merge-gate/SKILL.md`.
 3. Open a bounded dated initiative with
-   `coord initiative open workflow-triage-MMDD --title "Drain workflow-triage queue (Month/Day)"`.
-   State the one-sentence mandate (items in this batch, `jamie-merge-gate` merge
-   authority, symmetric fleet deploy included, external posts require Jamie's
-   explicit approval).
+   `coord initiative open workflow-triage-MMDD --title "Drain workflow-triage queue (Month/Day)" --repo jkp/coord`
+   (repeat `--repo <owner/name>` for any other repos in the batch, such as `jkp/dotfiles`).
+   State the one-sentence mandate: which queued issues are in this batch,
+   that merges follow `jamie-merge-gate`, that every change deploys across the
+   fleet, and that external posts require Jamie's explicit approval.
 
 If the `workflow-triage` queue is empty, say so in one line, close the key if
 registered, and stop.
