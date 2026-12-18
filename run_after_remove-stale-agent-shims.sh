@@ -10,9 +10,11 @@ export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$HOME/.bun/bin:/opt/
 # Only this user's copies: under $HOME or Homebrew. A system path (e.g. /usr/local/bin/claude linking
 # another account's install) belongs to Ansible or that account, not to these dotfiles.
 stray() {
-  local p
+  local p seen=" "
   for p in $(type -ap "$1"); do
     [ "$p" = "$HOME/.local/bin/$1" ] && continue
+    # PATH may list a directory twice (the shims, prepended above and already on the caller's PATH).
+    case "$seen" in *" $p "*) continue ;; esac; seen+="$p "
     case "$p:$(readlink -f "$p" 2>/dev/null)" in "$HOME"/*|*:"$HOME"/*|*/homebrew/*|*Caskroom*|*Cellar*) echo "$p" ;; esac
   done
 }
@@ -28,11 +30,12 @@ for pair in claude:@anthropic-ai/claude-code codex:@openai/codex; do
     echo "remove-stale-agent-shims: removing $bin at $p ($real)" >&2
     case "$p:$real" in
       */mise/shims/*)
-        # mise shims every install's bins, active or not, so remove each install that provides $bin.
-        # A version symlink (installs/node/22 -> 22.14.0) is gone by the time its target comes up.
-        for b in "${p%/shims/*}"/installs/*/*/bin/"$bin"; do
+        # mise shims every install's bins, active or not, so remove each install that provides $bin: a
+        # node's bin/, or an npm-backend tool's node_modules/.bin/. A version symlink
+        # (installs/node/22 -> 22.14.0) no longer provides it once its target has been removed.
+        for inst in "${p%/shims/*}"/installs/*/*; do
+          b="$inst/bin/$bin"; [ -e "$b" ] || b="$inst/node_modules/.bin/$bin"
           [ -e "$b" ] || continue
-          inst="${b%/bin/*}"
           if [[ "${inst%/*}" == */installs/npm-* ]]; then
             mise uninstall --all "npm:$pkg"
           elif [ -x "$inst/bin/npm" ] && [[ "$(readlink -f "$b")" == */node_modules/"$pkg"/* ]]; then
