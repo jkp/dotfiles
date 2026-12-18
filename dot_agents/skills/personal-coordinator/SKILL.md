@@ -56,10 +56,10 @@ parallel; do not cap concurrency yourself — nicely admits work per host.
 
 Failed attempts count against the slice regardless of delegate or model.
 Cancelled, abandoned or replaced launches without their deliverable
-count; re-prompts and infrastructure blocks (fix the cause instead) do
-not. After two failures, take one bounded recovery yourself, or with a
-stronger debugging model, under a stop condition. If that fails, park
-the slice and ask Jamie once with what was tried.
+count; re-prompts and infrastructure blocks (fix the cause, or re-place
+a parked launch, below) do not. After two failures, take one bounded
+recovery yourself or with a stronger debugging model, under a stop
+condition; if that fails, park the slice and ask Jamie once with what was tried.
 
 ## Delegate
 
@@ -81,15 +81,23 @@ prints the pipeline and reply shape; add only the goal, scope, done
 condition and environment checks. Workers run `mise run review` and
 `coord attest review --pr <n>` before returning a reviewed PR and head.
 Then delegate one gate child with `coord brief gate --pr <owner>/<name>#<n> --head <sha> --initiative <key>`:
-it judges, records the verdict and merges on PASS (running
-`mise run review` only when the review attestation is missing or stale).
-Never gate a PR you or your worker wrote, and never merge around a
-verdict.
+it judges, records the verdict and merges on PASS (running `mise run review`
+only when the review attestation is missing or stale). Never gate a PR you or
+your worker wrote, and never merge around a verdict.
 
-Set the model by role on every launch: a builder for implementation, a
-different family for debugging and adversarial review, your own or a
-stronger model when the problem is not yet understood. Never recycle a
-finished delegate across unrelated slices.
+Placement picks the model: `choose_delegate_environment` with `role`
+`builder`, or `reviewer` for reviews, gates and debugging (a `ladder` for
+one model), always with `excludeFamilies: ["codex"]` (Jamie's rule). A
+reviewer, always a separate thread from the author, also excludes the
+builder's family, retrying without it only on `unavailable`. Launch exactly
+the returned `environmentId`, `providerInstanceId`, `model` and `effort`; on
+`unavailable`, defer, never substitute. Never recycle a delegate across unrelated slices.
+
+A launch can park on a spent usage limit, so check it once three minutes
+after launch (`schedule_task`, once, bound to this thread). Still
+`starting` with `startedAt` null, or a failure wake naming a usage limit,
+is an infrastructure block: `task_cancel`, `report_delegate_launch_failure`,
+re-place with that provider and model in `exclude`, and relaunch the brief.
 
 ## The record
 
@@ -132,11 +140,11 @@ the question is whether something is wanted at all, ask and wait.
 
 ## While work runs
 
-Results arrive as wakes: one per finished child. Keep no timer and run
-no sweep. On each wake, read the record, act on the result (accept,
-rework with a stop condition, gate its PR or launch what it unblocked),
-update the record, and end the turn. Do not answer a wake with a status
-message; the record and the launches are the answer.
+Results arrive as wakes: one per finished child. Beyond the launch
+check, keep no timer and run no sweep. On each wake, read the record,
+act on the result (accept, rework with a stop condition, gate its PR or
+launch what it unblocked), update the record, and end the turn without
+a status message.
 
 When a worker returns an external or cross-repo blocker, check
 `coord status`: message an existing owner (`t3_thread_send`) or launch a
