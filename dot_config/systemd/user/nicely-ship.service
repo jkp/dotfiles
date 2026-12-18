@@ -1,0 +1,9 @@
+# From the dotfiles (.chezmoidata.yaml nicelyShip): ship the day's privacy-filtered nicely events.
+# Run by nicely-ship.timer; see ~/.local/bin/ship-nicely-events.
+[Unit]
+Description=Ship privacy-filtered nicely events (nicely-ship)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/ship-nicely-events
+TimeoutStartSec=30min
