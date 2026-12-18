@@ -27,8 +27,11 @@ apply_commit() {
     local exclude=""
     [ "$(uname)" = Darwin ] || exclude=--exclude=encrypted
     # --no-tty and no stdin: a prompt (a file changed since chezmoi wrote it) fails the run, never waits.
+    # The commit's own chezmoi pin, so a host needs no chezmoi on PATH or pinned before its first apply.
+    local chezmoi
+    chezmoi="$(sed -nE 's/^chezmoi = "([^"]+)".*/\1/p' "$tmp/dot_config/mise/config.toml")"
     # shellcheck disable=SC2086 # exclude is empty or one flag
-    DOTFILES_APPLY=1 chezmoi apply --no-tty --source "$tmp" $exclude
+    DOTFILES_APPLY=1 mise x "chezmoi@${chezmoi:?no chezmoi pin in dot_config/mise/config.toml}" -- chezmoi apply --no-tty --source "$tmp" $exclude
     cd ~ && mise install -q
     if mise x -- coord fleet report --help >/dev/null 2>&1; then mise x -- coord fleet report >/dev/null; fi
 }

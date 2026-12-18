@@ -10,6 +10,7 @@
 #   - Machine-specific tools go in config.local.toml automatically
 [tools]
 bat = "0.26.0"
+chezmoi = "2.74.2"  # dotfiles-apply runs the pin from the commit it applies
 fd = "10.3.0"
 jj = "0.47.1"  # aqua:jj-vcs/jj (prebuilt); Homebrew's builds llvm on old macOS
 jq = "1.8.1"
