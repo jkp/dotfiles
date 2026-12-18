@@ -6,6 +6,9 @@
 #   ./tests/dotfiles-apply.sh
 # shellcheck disable=SC2015,SC2016 # stubs are single-quoted scripts; fail exits
 set -euo pipefail
+# Under a git hook GIT_DIR and GIT_INDEX_FILE point at this repository: git here must not touch it.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$(mktemp -d)"
