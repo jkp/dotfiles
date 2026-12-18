@@ -27,7 +27,8 @@ target() { git -C "$src" rev-parse --verify -q 'origin/main^{commit}'; }
 # Fails when coord can't run. A coord older than 0.4.11 gets the plain report on --applied and nothing on
 # --failed, and a coord with no fleet report command gets nothing (both succeed). Capped at a minute, so an
 # unreachable store can't hold the lock.
-# shortcut: the older-coord fallbacks only cover a pin rolled back below 0.4.11; drop them once that's ruled out.
+# shortcut: the older-coord fallbacks exist only for a coord pin rolled back below 0.4.11; delete them once no
+# rollback that far is possible (for example, after a coord release removes the pre-0.4.11 store schema).
 fleet_report() (
     cd ~ || exit
     mise x -- coord --version >/dev/null || exit

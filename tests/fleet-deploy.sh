@@ -29,10 +29,10 @@ stub chezmoi 'case "$*" in *"not \$s"*) echo "c " ;; *) echo "a b " ;; esac'
 stub mise 'case "$1" in x) shift 2; exec "$@" ;; esac'
 # The 20th sleep kills the task, so one that never stops waiting fails instead of spinning.
 stub sleep 'echo "sleep $*" >> "$LOG"; [ "$(grep -c ^sleep "$LOG")" -lt 20 ] || kill "$PPID"'
-# coord lists --applied in its help under $V2. Host a has applied $SHA; b reports $OLD for the first
+# coord lists --applied in its help when APPLIED_FLAG is set. Host a has applied $SHA; b reports $OLD for the first
 # $LAG_POLLS polls, then ${B_APPLIED:-$SHA}, or nothing under B_SILENT. $FAILURES holds the fleet's failure rows.
 stub coord 'case "$*" in
-    "fleet report --help") [[ -z "${V2:-}" ]] || echo "--applied <NAME=SHA>" ;;
+    "fleet report --help") [[ -z "${APPLIED_FLAG:-}" ]] || echo "--applied <NAME=SHA>" ;;
     "status --fleet --json") n=$(grep -c "^poll" "$LOG"); echo poll >> "$LOG"
         [ -z "${STORE_DOWN:-}" ] || exit 69
         b="${B_APPLIED:-$SHA}"; [ "$n" -ge "${LAG_POLLS:-0}" ] || b="$OLD"
@@ -65,31 +65,31 @@ deploy() {
 }
 
 # b's stale failure from an older commit, and a's from a later one, don't stop the wait.
-deploy V2=1 LAG_POLLS=2 B_APPLIED="$NEW" FAILURES="$(failure b "${OLD:0:12}-0bad" "$past"),$(failure a "${NEW:0:12}-0bad" "$future")"
+deploy APPLIED_FLAG=1 LAG_POLLS=2 B_APPLIED="$NEW" FAILURES="$(failure b "${OLD:0:12}-0bad" "$past"),$(failure a "${NEW:0:12}-0bad" "$future")"
 [[ $status -eq 0 && "$(grep -c '^poll' "$WORK/log")" -eq 3 ]] &&
     grep -qx "coord status --fleet" "$WORK/log" && grep -q "b.*$OLD" "$WORK/out" && ! grep -qF "$SHA" "$WORK/out" ||
     fail "didn't apply here, then wait, naming the lagging host, until every host applied the commit or a descendant"
 grep -qw c "$WORK/out" || fail "a host without a store wasn't named as unchecked"
 
-TIMEOUT=0 deploy V2=1 B_SILENT=1
+TIMEOUT=0 deploy APPLIED_FLAG=1 B_SILENT=1
 [[ $status -ne 0 ]] && grep -q '^ *b\b' "$WORK/out" && ! grep -q '^ *a\b' "$WORK/out" || fail "a host that never reported counted as applied"
 
 for row in "$(failure b fetch-0bad "$future")" "$(failure b "${SHA:0:12}-0bad" "$past")"; do
-    deploy V2=1 LAG_POLLS=99 FAILURES="$row"
+    deploy APPLIED_FLAG=1 LAG_POLLS=99 FAILURES="$row"
     [[ $status -ne 0 && "$(grep -c '^poll' "$WORK/log")" -eq 1 ]] && grep -q "b.*$(jq -r .key <<<"$row")" "$WORK/out" ||
         fail "a host's failure from this deploy or for the commit didn't fail at once, naming host and key: $row"
 done
 
-deploy V2=1 STORE_DOWN=1
+deploy APPLIED_FLAG=1 STORE_DOWN=1
 [[ $status -ne 0 && "$(grep -c '^poll' "$WORK/log")" -eq 1 ]] || fail "an unreachable store was waited out"
 
-deploy V2=1 APPLIED="$OLD"
+deploy APPLIED_FLAG=1 APPLIED="$OLD"
 [[ $status -ne 0 ]] && ! grep -q "^poll" "$WORK/log" || fail "a host that didn't apply the commit wasn't a failure"
 
-deploy V2=1 APPLY_BROKEN=1
+deploy APPLIED_FLAG=1 APPLY_BROKEN=1
 [[ $status -ne 0 ]] && ! grep -q "^poll" "$WORK/log" || fail "a failed apply here wasn't a failure"
 
-TIMEOUT=0 deploy V2=1 LAG_POLLS=99
+TIMEOUT=0 deploy APPLIED_FLAG=1 LAG_POLLS=99
 [[ $status -ne 0 ]] && grep -q "b.*$OLD" "$WORK/out" || fail "a host that still lags at the deadline wasn't a failure"
 
 deploy LAG_POLLS=99
