@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+#MISE description="Show a row per coord host: applied dotfiles, apply failures, coord version and drift"
+# A global task (coord hosts only), so `mise run fleet-status` works from any directory. It reads
+# `coord status --fleet --json` and resolves each host's applied dotfiles commit in the chezmoi source,
+# whose origin/main dotfiles-apply fetches every 5 minutes; this never fetches or writes there. Hosts in
+# .chezmoidata.yaml coord.hosts that never reported still get a row. Exits 0 unless coord can't be read:
+# its exit 1 only means hosts differ or one failed, which this shows.
+# shellcheck disable=SC2016 # the single-quoted {{ ... }} are chezmoi templates and jq programs
+set -euo pipefail
+export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+src="$HOME/.local/share/chezmoi"
+rc=0; fleet="$(mise x -- coord status --fleet --json)" || rc=$?
+case "$rc" in
+  0|1) ;;
+  69) echo "fleet-status: coord's store is unreachable (exit 69)" >&2; exit 69 ;;
+  78) echo "fleet-status: coord has no [store] configured on this host (exit 78)" >&2; exit 78 ;;
+  *) echo "fleet-status: coord status --fleet failed (exit $rc)" >&2; exit "$rc" ;;
+esac
+jq -e .fleet <<<"$fleet" >/dev/null 2>&1 || { echo "fleet-status: coord status --fleet printed no fleet JSON (exit $rc)" >&2; exit 1; }
+stored="$(chezmoi --source "$src" execute-template '{{ range $h, $s := .coord.hosts }}{{ if $s }}{{ $h }} {{ end }}{{ end }}')"
+unstored="$(chezmoi --source "$src" execute-template '{{ range $h, $s := .coord.hosts }}{{ if not $s }}{{ $h }} {{ end }}{{ end }}')"
+# One tab-separated row per host: host, applied sha, its age, apply status, coord version, drifted components.
+rows="$(jq -r --arg stored "$stored" --arg unstored "$unstored" '
+  def words: split(" ") | map(select(. != ""));
+  def ago: (now - (sub("\\.[0-9]+"; "") | fromdateiso8601) | floor) as $s
+    | if $s < 3600 then "\($s / 60 | floor)m" elif $s < 172800 then "\($s / 3600 | floor)h" else "\($s / 86400 | floor)d" end + " ago";
+  # A component drifts on a host when its value is not the one most hosts share, or when no single value is the most common.
+  def drifts($h): .values as $v | ([$v[]] | group_by(.) | map(length)) as $c | ($c | max) as $m
+    | $v | has($h) and (([.[] | select(. == $v[$h])] | length) < $m or ([$c[] | select(. == $m)] | length) > 1);
+  .fleet as $f | ($unstored | words) as $u
+  | (($stored | words) + [$f.applied[].host, $f.failures[].host, ($f.drift[].values | keys[])] | unique) - $u
+  | (.[] | . as $h
+      | ([$f.applied[] | select(.host == $h and .name == "dotfiles")] | first) as $a
+      | [$f.failures[] | select(.host == $h) | "FAILING \(.name)=\(.key) since \(.since | ago)"] as $fail
+      | ([$f.drift[] | select(.component == "coord")] | first) as $cv
+      | [$h, ($a.sha // "-"), (if $a == null then "-" else $a.since | ago end),
+         (if $fail == [] then "OK" else $fail | join("; ") end),
+         (if $cv == null then "same on all" else $cv.values[$h] // "-" end),
+         ([$f.drift[] | select(drifts($h)) | .component] | if . == [] then "-" else join(", ") end)]),
+    ($u[] | [., "no store", "-", "-", "-", "-"])
+  | @tsv' <<<"$fleet")"
+{
+  printf 'HOST\tDOTFILES APPLIED\tAPPLY\tCOORD\tDRIFTS\n'
+  while IFS=$'\t' read -r host sha age apply version drift; do
+    case "$sha" in
+      -) dotfiles="no report" ;;
+      "no store") dotfiles="no store" ;;
+      *) if git -C "$src" cat-file -e "$sha^{commit}" 2>/dev/null; then
+           behind="$(git -C "$src" rev-list --count "$sha..origin/main" 2>/dev/null || echo "?")"
+           dotfiles="${sha:0:12} $(git -C "$src" log -1 --format=%s "$sha" | cut -c1-50) ($age, $behind behind main)"
+         else
+           dotfiles="${sha:0:12} unknown commit ($age)"
+         fi ;;
+    esac
+    printf '%s\t%s\t%s\t%s\t%s\n' "$host" "$dotfiles" "$apply" "$version" "$drift"
+  done <<<"$rows"
+} | column -t -s $'\t'

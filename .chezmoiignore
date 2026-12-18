@@ -183,6 +183,7 @@ load-pitchfork.sh
 .local/bin/dotfiles-apply
 .config/coord
 .config/mise/conf.d/coord.toml
+.config/mise/tasks/fleet-status
 .config/mise/conf.d/review-workflow.toml
 .local/share/coord
 .t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/skills/personal-coordinator

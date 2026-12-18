@@ -273,7 +273,7 @@ hosts="$(sed -n '/^coord:/,/^[^ ]/{/^  hosts:/,/^  [^ ]/s/^    \([A-Za-z0-9.-]*\
 for host in $hosts; do
     for os in darwin linux; do
         m="$(managed "$os" "$host")"
-        for f in .config/coord/config.toml .config/mise/conf.d/coord.toml .config/mise/conf.d/review-workflow.toml \
+        for f in .config/coord/config.toml .config/mise/conf.d/coord.toml .config/mise/conf.d/review-workflow.toml .config/mise/tasks/fleet-status \
             .local/share/coord/shims/gh; do
             grep -qx "$f" <<<"$m" || fail "$os $host doesn't get $f"
         done
@@ -281,7 +281,7 @@ for host in $hosts; do
 done
 for machine in "darwin agatas-mac" "linux some-box"; do
     # shellcheck disable=SC2086 # two words: os hostname
-    if managed $machine | grep -E '^(\.config/(coord/|mise/conf\.d/(coord|review-workflow))|\.local/share/coord|\.t3/)'; then fail "$machine gets coord"; fi
+    if managed $machine | grep -E '^(\.config/(coord/|mise/(conf\.d/(coord|review-workflow)|tasks/fleet-status))|\.local/share/coord|\.t3/)'; then fail "$machine gets coord"; fi
 done
 cfg=dot_config/coord/config.toml.tmpl
 render on "$cfg" </dev/null >"$WORK/config-store.toml" || fail "a store host's coord config didn't render"
