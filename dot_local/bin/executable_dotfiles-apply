@@ -2,13 +2,16 @@
 # dotfiles-apply: apply jkp/dotfiles main on this host when it moves, so no host has to reach
 # into another to deploy. Each coord host runs it every 5 minutes (systemd --user timer on
 # Linux, the pitchfork job on macOS); `mise run fleet-deploy` runs it too, then waits for the
-# fleet to agree. An apply is a detached-worktree `chezmoi apply` of the target, `mise install`
-# and `coord fleet report`; nothing happens when the target is the last commit applied here.
+# fleet to agree. An apply is a detached-worktree `chezmoi apply` of the target and `mise install`;
+# nothing happens when the target is the last commit applied here. Then `coord fleet report --applied
+# dotfiles=<commit>` records it in coord's store, retried each run until it lands. A failure is recorded
+# there too (`--failed dotfiles=<key>`, shown by `coord status --fleet`) until an applied report clears it.
 # A failure alerts once per (target, error): that run exits 1 (on macOS pitchfork then
 # notifies) and asks T3 Code, the local agent server, to start a thread that fixes it through
 # a dotfiles PR. Each host starts at most one such thread per 6 hours. Later runs with the
 # same error retry quietly. A fetch that fails is retried quietly for an hour, then alerts the same way.
-# State: ~/.local/state/dotfiles-apply (applied: the last commit applied; failed: why the last run failed).
+# State: ~/.local/state/dotfiles-apply (applied: the last commit applied; reported: the last one coord
+# recorded; failed: why the last run failed).
 set -uo pipefail
 export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 src="$HOME/.local/share/chezmoi"
@@ -19,6 +22,16 @@ fetch_grace=3600
 # The commit this host should run. Keep it the only place that decides: a hold for
 # separately approved rollouts would go here.
 target() { git -C "$src" rev-parse --verify -q 'origin/main^{commit}'; }
+
+# fleet_report --applied|--failed dotfiles=<value>: record it in coord's store with `coord fleet report`. A coord
+# older than 0.4.11 gets the plain report on --applied and nothing on --failed; one without fleet report, nothing.
+# Capped at a minute, so an unreachable store can't hold the lock.
+fleet_report() (
+    cd ~ || exit
+    help="$(mise x -- coord fleet report --help 2>/dev/null)" || exit 0
+    [[ "$help" == *--applied* ]] || { [ "$1" = --applied ] || exit 0; set --; }
+    perl -e 'alarm shift; exec @ARGV or die' 60 mise x -- coord fleet report "$@" >/dev/null
+)
 
 # Runs in a subshell, so set -e holds; fd 9 (the lock) is closed so nothing it starts keeps it.
 apply_commit() {
@@ -33,7 +46,6 @@ apply_commit() {
     # shellcheck disable=SC2086 # exclude is empty or one flag
     DOTFILES_APPLY=1 mise x "chezmoi@${chezmoi:?no chezmoi pin in dot_config/mise/config.toml}" -- chezmoi apply --no-tty --source "$tmp" $exclude
     cd ~ && mise install -q
-    if mise x -- coord fleet report --help >/dev/null 2>&1; then mise x -- coord fleet report >/dev/null; fi
 }
 
 repair_message() {
@@ -65,6 +77,8 @@ the remote or the repository in $src) and report what the host needs to the dotf
     host="$(hostname -s)"
     cp "$3" "$state/failed.log"
     printf 'what %s\nkey %s\nexit %s\nat %s\n' "$what" "$key" "$4" "$(date -u +%FT%TZ)" >"$state/failed"
+    # Best effort: an unreachable store mustn't stop the alert. coord keeps a key's first time.
+    fleet_report --failed "dotfiles=$key" 2>"$state/coord.err" 9>&- || true
     mkdir -p "$state/keys"
     first_alert=0
     [ -e "$state/keys/$key.alerted" ] || { touch "$state/keys/$key.alerted"; first_alert=1; }
@@ -115,23 +129,29 @@ main() {
         exit 0
     fi
     rm -f "$state/fetch-failing-since" "$state/keys"/fetch-*
-    ! grep -q '^what fetching' "$state/failed" 2>/dev/null || rm -f "$state/failed" "$state/failed.log"
+    # coord clears the fetch failure it recorded only on an applied report, so make one below.
+    ! grep -q '^what fetching' "$state/failed" 2>/dev/null || rm -f "$state/failed" "$state/failed.log" "$state/reported"
     sha="$(target)" || { echo "dotfiles-apply: no origin/main in $src" >&2; exit 1; }
-    [ "$sha" != "$(cat "$state/applied" 2>/dev/null)" ] || exit 0
-
-    tmpdir="$(mktemp -d)"
-    tmp="$tmpdir/src"
-    trap 'git -C "$src" worktree remove --force "$tmp" >/dev/null 2>&1; rm -rf "$tmpdir"' EXIT
-    (apply_commit "$sha") </dev/null >"$tmpdir/log" 2>&1 9>&-
-    rc=$?
-    if [ "$rc" -eq 0 ]; then
+    if [ "$sha" != "$(cat "$state/applied" 2>/dev/null)" ]; then
+        tmpdir="$(mktemp -d)"
+        tmp="$tmpdir/src"
+        trap 'git -C "$src" worktree remove --force "$tmp" >/dev/null 2>&1; rm -rf "$tmpdir"' EXIT
+        (apply_commit "$sha") </dev/null >"$tmpdir/log" 2>&1 9>&-
+        rc=$?
+        [ "$rc" -eq 0 ] || report_failure "${sha:0:12}" "applying jkp/dotfiles $sha" "$tmpdir/log" "$rc"
         printf '%s\n' "$sha" >"$state/applied"
         rm -rf "$state/failed" "$state/failed.log" "$state/keys"
         echo "dotfiles-apply: applied ${sha:0:12}"
-        exit 0
     fi
 
-    report_failure "${sha:0:12}" "applying jkp/dotfiles $sha" "$tmpdir/log" "$rc"
+    # Until coord has the applied commit: it may have been applied by an older dotfiles-apply, or while the
+    # store was down, which isn't an apply failure.
+    [ "$(cat "$state/reported" 2>/dev/null)" != "$sha" ] || exit 0
+    if fleet_report --applied "dotfiles=$sha" 2>"$state/coord.err" 9>&-; then
+        printf '%s\n' "$sha" >"$state/reported"
+    else
+        echo "dotfiles-apply: couldn't record ${sha:0:12} in coord, retrying next run: $(tail -n 1 "$state/coord.err")" >&2
+    fi
 }
 
 main "$@"

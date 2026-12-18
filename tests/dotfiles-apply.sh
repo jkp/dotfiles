@@ -23,7 +23,8 @@ mkdir -p "$TOOLS"
 # chezmoi fails while $WORK/broken exists, with a number that differs every run.
 stub chezmoi "while [ \"\$1\" != --source ]; do shift; done; echo \"chezmoi applied \$(git -C \"\$2\" rev-parse HEAD)\" >>$WORK/log; [ ! -e $WORK/broken ] || { echo \"error \$RANDOM\$RANDOM: \$(cat $WORK/broken)\"; exit 1; }" "$TOOLS"
 stub mise "[ \"\$1\" = x ] || exit 0; shift; [ \"\$1\" = -- ] || { echo \"mise x \$1\" >>$WORK/log; PATH=$TOOLS:\$PATH; shift; }; shift; exec \"\$@\""
-stub coord "echo \"coord \$*\" >>$WORK/log"
+# coord lists --applied in its help unless $WORK/old-coord exists, and fails like an unreachable store while $WORK/store-down does.
+stub coord "case \"\$*\" in *--help) [ -e $WORK/old-coord ] || echo '--applied <NAME=SHA>' ;; *) echo \"coord \$*\" >>$WORK/log; [ ! -e $WORK/store-down ] || exit 69 ;; esac"
 stub t3 "cat >>$WORK/t3.msg; echo \"t3 \$*\" >>$WORK/log; [ ! -e $WORK/t3-down ] && echo thread-\$RANDOM"
 
 git init -q -b main "$WORK/origin"
@@ -38,7 +39,7 @@ tip() { git -C "$WORK/origin" rev-parse HEAD; }
 
 run
 [[ $status -eq 0 && "$(cat "$state/applied")" == "$(tip)" ]] && grep -qx "chezmoi applied $(tip)" "$WORK/log" &&
-    grep -q "^coord fleet report" "$WORK/log" || fail "main wasn't applied and recorded"
+    grep -qx "coord fleet report --applied dotfiles=$(tip)" "$WORK/log" || fail "main wasn't applied and recorded"
 grep -qx "mise x chezmoi@$(sed -nE 's/^chezmoi = "([^"]+)".*/\1/p' "$HERE/dot_config/mise/config.toml")" "$WORK/log" ||
     fail "chezmoi didn't run at the pin in dot_config/mise/config.toml"
 run
@@ -50,6 +51,7 @@ echo "a file changed since chezmoi wrote it" >"$WORK/broken"
 run
 [[ $status -eq 1 ]] && grep -q "^t3 thread start" "$WORK/log" && grep -q "a file changed since" "$WORK/t3.msg" &&
     grep -q "$(tip)" "$WORK/t3.msg" || fail "a new failure didn't alert and start a repair thread with its error and commit"
+grep -qx "coord fleet report --failed dotfiles=$(sed -n 's/^key //p' "$state/failed")" "$WORK/log" || fail "the failure wasn't recorded in coord with its key"
 run
 [[ $status -eq 0 ]] && grep -q "^chezmoi applied" "$WORK/log" && ! grep -q "^t3" "$WORK/log" ||
     fail "the same failure alerted or started a thread again, or wasn't retried"
@@ -57,8 +59,11 @@ run
 echo "PASS: one alert and one repair thread per failure, which is retried quietly"
 
 commit three
+touch "$WORK/store-down"
 run
 [[ $status -eq 1 ]] && ! grep -q "^t3" "$WORK/log" || fail "a second failure within 6 hours didn't alert, or started a thread"
+grep -q "^coord fleet report --failed" "$WORK/log" || fail "a failure wasn't reported to coord while its store was down"
+rm "$WORK/store-down"
 echo 0 >"$state/last-repair"
 touch "$WORK/t3-down"
 run
@@ -74,7 +79,8 @@ run
 [[ $status -eq 0 && ! -s "$WORK/log" ]] || fail "an unreachable origin wasn't a quiet retry"
 echo $(($(date +%s) - 7200)) >"$state/fetch-failing-since"
 run
-[[ $status -eq 1 ]] && grep -qF "$WORK/origin" "$state/failed.log" || fail "an origin unreachable for hours didn't alert with git's error"
+[[ $status -eq 1 ]] && grep -qF "$WORK/origin" "$state/failed.log" && grep -q "^coord fleet report --failed dotfiles=fetch-" "$WORK/log" ||
+    fail "an origin unreachable for hours didn't alert with git's error and record it in coord"
 run
 [[ $status -eq 0 ]] || fail "an origin that stays unreachable alerted again"
 mv "$WORK/gone" "$WORK/origin"
@@ -92,3 +98,39 @@ run --wait
 wait
 [[ $status -eq 0 && "$(cat "$state/applied")" == "$(tip)" ]] || fail "--wait didn't apply once the lock was free"
 echo "PASS: runs never overlap, and --wait waits its turn"
+
+# A fetch that recovers with nothing new to apply still clears the failure coord recorded.
+mv "$WORK/origin" "$WORK/gone"
+echo $(($(date +%s) - 7200)) >"$state/fetch-failing-since"
+run
+mv "$WORK/gone" "$WORK/origin"
+run
+[[ $status -eq 0 ]] && ! grep -q "^chezmoi" "$WORK/log" && grep -qx "coord fleet report --applied dotfiles=$(tip)" "$WORK/log" ||
+    fail "a recovered fetch didn't clear coord's failure by re-reporting the applied commit"
+echo "PASS: a recovered fetch clears coord's failure without applying again"
+
+# An apply while coord's store is down still counts; later runs record it in coord without applying again,
+# as they do for a commit an older dotfiles-apply applied without recording it.
+commit store-down
+touch "$WORK/store-down"
+run
+[[ $status -eq 0 && "$(cat "$state/applied")" == "$(tip)" && "$(cat "$WORK/out")" == *"couldn't record"* ]] ||
+    fail "an apply while coord's store was down wasn't kept, with a warning"
+rm "$WORK/store-down"
+run
+[[ $status -eq 0 ]] && ! grep -q "^chezmoi" "$WORK/log" && grep -qx "coord fleet report --applied dotfiles=$(tip)" "$WORK/log" ||
+    fail "an applied commit coord hadn't recorded wasn't reported on the next run"
+run
+[[ $status -eq 0 && ! -s "$WORK/log" ]] || fail "a commit coord recorded was reported again"
+echo "PASS: an applied commit is reported to coord until it lands"
+
+# A coord without --applied (a pin rolled back below 0.4.11) gets the plain report, and no failure report.
+commit five
+touch "$WORK/old-coord"
+run
+[[ $status -eq 0 ]] && grep -qx "coord fleet report" "$WORK/log" || fail "an older coord didn't get the plain report"
+echo broken >"$WORK/broken"
+commit six
+run
+! grep -q "^coord" "$WORK/log" || fail "an older coord was sent a failure report"
+echo "PASS: an older coord gets the plain report it understands"
