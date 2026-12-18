@@ -1,0 +1,16 @@
+# From the dotfiles (.chezmoidata.yaml coord.hosts: the Linux hosts with a store); run_onchange_after_coord-reconciler starts it.
+# coord's one long-running process (coord v2 design 2.6), as tkol's coord-reconciler pitchfork job: every 5 minutes
+# it closes the initiative of an archived owner thread on this host and wakes owners whose blocker closed.
+[Unit]
+Description=coord reconciler (wakes and reaps this host's initiatives)
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/mise/installs/github-jkp-coord/{{ includeTemplate "coord-pin" . }}/coord reconcile
+# It runs t3 and gh: the PATH tkol's pitchfork supervisor gives its jobs.
+Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

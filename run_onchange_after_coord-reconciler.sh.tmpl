@@ -1,0 +1,10 @@
+{{- if and (eq .chezmoi.os "linux") (dig .chezmoi.hostname false .coord.hosts) -}}
+#!/bin/bash
+# Starts coord-reconciler under user systemd, and restarts it when its unit (so the coord pin) changes:
+# {{ includeTemplate "dot_config/systemd/user/coord-reconciler.service.tmpl" . | sha256sum }}
+# Linger keeps it running after logout.
+set -euo pipefail
+systemctl --user daemon-reload
+systemctl --user enable coord-reconciler.service
+systemctl --user restart coord-reconciler.service
+{{ end -}}
