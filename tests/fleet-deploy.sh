@@ -1,8 +1,8 @@
 #!/bin/bash
-# mise run fleet-deploy (real mise, this repo's mise.toml): it applies the commit on every coord host,
-# this one locally and the rest over ssh, stops at a host that fails, fails when a host without a store
-# differs from one with a store, and skips the checks under a coord with no fleet report (a rollback).
-# chezmoi, git, ssh, mise and coord are stubs.
+# mise run fleet-deploy (real mise, this repo's mise.toml): it applies main here, fails when this
+# host didn't apply the commit, then waits until `coord status --fleet` shows no drift, and fails
+# when the hosts still differ at the deadline. It skips the wait under a coord with no fleet
+# report (a rollback). dotfiles-apply, chezmoi, mise, coord and sleep are stubs; git is real.
 #
 #   ./tests/fleet-deploy.sh
 # shellcheck disable=SC2015,SC2016 # stubs are single-quoted scripts; fail exits
@@ -18,69 +18,53 @@ command -v jq >/dev/null || { echo "FAIL: jq isn't installed"; exit 1; }
 BIN="$WORK/home/.local/bin"
 mkdir -p "$BIN"
 ln -s "$("$MISE" which jq 2>/dev/null || command -v jq)" "$BIN/jq" # a real jq: under the fake HOME the mise shim for jq runs the stub mise
-stub() { printf '#!/bin/bash\nhost="${FAKEHOST:-$LOCAL}"\n%s\n' "$2" > "$BIN/$1"; chmod +x "$BIN/$1"; }
-stub chezmoi 'case "$*" in
-    *.chezmoi.hostname*) echo "$LOCAL" ;;
-    *.coord.hosts*) echo "$HOSTS" ;;
-    apply*) echo "$host chezmoi $*" >> "$LOG"; [[ "$host" != "${APPLY_BROKEN:-}" ]] ;;
-esac'
-stub git 'echo "$host git $*" >> "$LOG"; [[ "$1 $2 $3" != "-C $HOME/.local/share/chezmoi fetch" || "$host" != "${BROKEN:-}" ]]'
-stub ssh 'h="$1"; shift; FAKEHOST="$h" exec "$@"'
-stub mise 'case "$1" in install) echo "$host mise $*" >> "$LOG" ;; x) shift 2; exec "$@" ;; esac'
+stub() { printf '#!/bin/bash\n%s\n' "$2" > "$BIN/$1"; chmod +x "$BIN/$1"; }
+# dotfiles-apply records $APPLIED (default: the commit) unless APPLY_BROKEN.
+stub dotfiles-apply 'echo "dotfiles-apply $*" >> "$LOG"; [ -z "${APPLY_BROKEN:-}" ] || exit 1
+    mkdir -p "$HOME/.local/state/dotfiles-apply"; echo "${APPLIED:-$SHA}" > "$HOME/.local/state/dotfiles-apply/applied"'
+stub chezmoi 'echo "b "'
+stub mise 'case "$1" in x) shift 2; exec "$@" ;; esac'
+stub sleep 'echo "sleep $*" >> "$LOG"'
+# coord status reports drift for the first $DRIFT_POLLS polls.
 stub coord 'case "$*" in
     "fleet report --help") [[ -n "${V2:-}" ]] ;;
-    "fleet report --json") cat "$REPORTS/$host.json" ;;
-    "status --fleet") echo "$host coord status --fleet" >> "$LOG" ;;
+    "status --fleet --json") n=$(grep -c "^poll" "$LOG"); echo poll >> "$LOG"
+        if [ "$n" -lt "${DRIFT_POLLS:-0}" ]; then echo "{\"fleet\":{\"drift\":[{\"component\":\"skills\",\"values\":{\"a\":\"1111\",\"b\":\"9999\"}}]}}"
+        else echo "{\"fleet\":{\"drift\":[]}}"; fi ;;
+    "status --fleet") echo "coord status --fleet" >> "$LOG" ;;
 esac'
-mkdir -p "$WORK/reports"
-report() { # report <host> <stored> <component=version...>
-    local host="$1" stored="$2"; shift 2
-    printf '%s\n' "$@" | jq -Rn --arg h "$host" --argjson s "$stored" \
-        '{schema: "coord.fleet.report/1", host: $h, stored: $s, components: [inputs | split("=") | {component: .[0], version: .[1], digest: null}]}' \
-        > "$WORK/reports/$host.json"
-}
 
-# deploy [env...]: the task for commit abc123 on hosts a (this one), b and c. Exit status in $status.
+src="$WORK/home/.local/share/chezmoi"
+git init -q "$src"
+git -C "$src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+OLD="$(git -C "$src" rev-parse HEAD)"
+git -C "$src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
+SHA="$(git -C "$src" rev-parse HEAD)"
+
+# deploy [env...]: the task for $SHA. Exit status in $status.
 deploy() {
     status=0
     : > "$WORK/log"
-    (cd "$HERE" && env "$@" HOME="$WORK/home" LOG="$WORK/log" REPORTS="$WORK/reports" LOCAL=a HOSTS="a b c" \
+    (cd "$HERE" && env "$@" HOME="$WORK/home" XDG_STATE_HOME="$WORK/home/.local/state" LOG="$WORK/log" SHA="$SHA" \
         MISE_TRUSTED_CONFIG_PATHS="$HERE" MISE_TASK_RUN_AUTO_INSTALL=false MISE_YES=1 \
-        "$MISE" run -q fleet-deploy abc123 </dev/null >"$WORK/out" 2>&1) || status=$?
+        "$MISE" run -q fleet-deploy "$SHA" --timeout "${TIMEOUT:-20}" </dev/null >"$WORK/out" 2>&1) || status=$?
 }
 
-report a true coord=0.4.0 skills=1111 hooks.antigravity=2222
-report b true coord=0.4.0 skills=1111
-report c false coord=0.4.0 skills=1111 t3=0.0.9
-deploy V2=1
-[[ $status -eq 0 ]] || fail "a fleet that agrees didn't deploy"
-for h in a b c; do
-    grep -q "^$h git -C $WORK/home/.local/share/chezmoi worktree add -q --detach .* abc123$" "$WORK/log" &&
-        grep -q "^$h chezmoi apply --source " "$WORK/log" && grep -q "^$h mise install" "$WORK/log" ||
-        fail "host $h didn't get a detached-worktree apply of the commit and a mise install"
-done
-grep -qx "a coord status --fleet" "$WORK/log" || fail "the fleet wasn't checked with coord status --fleet"
+deploy V2=1 DRIFT_POLLS=2
+[[ $status -eq 0 ]] && grep -qx "dotfiles-apply --wait" "$WORK/log" && [[ "$(grep -c '^poll' "$WORK/log")" -eq 3 ]] &&
+    grep -qx "coord status --fleet" "$WORK/log" && grep -q "skills: a=1111 b=9999" "$WORK/out" ||
+    fail "didn't apply here, then wait, showing the drift, until the fleet agreed"
+grep -q "no store on b" "$WORK/out" || fail "a host without a store wasn't named as unchecked"
 
-report c false coord=0.4.0 skills=9999
-deploy V2=1
-[[ $status -ne 0 ]] && grep -q "c skills 9999" "$WORK/out" || fail "a host without a store that differs didn't fail the deploy"
-! grep -q "status --fleet" "$WORK/log" || fail "the deploy went on after a host differed"
+deploy V2=1 APPLIED="$OLD"
+[[ $status -ne 0 ]] && ! grep -q "^poll" "$WORK/log" || fail "a host that didn't apply the commit wasn't a failure"
 
-deploy
-[[ $status -eq 0 ]] && ! grep -q "status --fleet" "$WORK/log" || fail "a coord with no fleet report wasn't skipped"
+deploy V2=1 APPLY_BROKEN=1
+[[ $status -ne 0 ]] && ! grep -q "^poll" "$WORK/log" || fail "a failed apply here wasn't a failure"
 
-deploy V2=1 BROKEN=b
-[[ $status -ne 0 ]] && ! grep -q "^c " "$WORK/log" || fail "the deploy didn't stop at a host that failed"
+TIMEOUT=0 deploy V2=1 DRIFT_POLLS=99
+[[ $status -ne 0 ]] && grep -q "still differ" "$WORK/out" || fail "hosts that still differ at the deadline weren't a failure"
 
-# A failed chezmoi apply still cleans up its detached worktree via trap.
-deploy V2=1 APPLY_BROKEN=b
-[[ $status -ne 0 ]] && grep -q "^b git -C $WORK/home/.local/share/chezmoi worktree remove --force " "$WORK/log" &&
-    ! grep -q "^c " "$WORK/log" || fail "a failed chezmoi apply didn't clean up its worktree"
-
-# If no host reports stored: true, the jq comparison skips cleanly instead of crashing on null.
-report a false coord=0.4.0 skills=1111
-report b false coord=0.4.0 skills=1111
-report c false coord=0.4.0 skills=1111
-deploy V2=1
-[[ $status -eq 0 ]] || fail "all-unstored reports caused jq to fail"
-echo "PASS: fleet-deploy applies on every host, stops at a failure, cleans up on apply error, and compares unstored hosts safely"
+deploy DRIFT_POLLS=99
+[[ $status -eq 0 ]] && ! grep -q "^poll" "$WORK/log" || fail "a coord with no fleet report wasn't skipped"
+echo "PASS: fleet-deploy applies here, waits for the fleet to agree, and fails on a host that didn't apply or still differs"

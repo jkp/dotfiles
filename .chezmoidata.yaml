@@ -83,8 +83,8 @@ claudeDeniedMcpServers:
 # coord (jkp/coord): the hosts that run it, mapped to whether they have store access
 # (true = declared store host reading [store] from ~/.config/beads/credentials, failing
 # loudly if missing; false = no-store host omitting [store] and running in GitHub-status
-# fallback mode). `mise run fleet-deploy <sha>` applies a commit on all of them (coord
-# v2 design 5.5). A host listed here gets the binary (mise), ~/.config/coord/config.toml,
+# fallback mode). Each applies dotfiles main itself every 5 minutes (~/.local/bin/dotfiles-apply);
+# `mise run fleet-deploy <sha>` applies it here and waits until they all agree. A host listed here gets the binary (mise), ~/.config/coord/config.toml,
 # and the Claude, Codex, and Antigravity hook entries; an apply on any other host removes
 # those entries. Kill switch, no apply or restart: `coord disable` / `coord enable`
 # (manages ~/.config/coord/hooks-off); COORD_HOOKS_OFF=1 in the environment T3 starts
