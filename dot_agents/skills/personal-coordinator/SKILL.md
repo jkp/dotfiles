@@ -81,17 +81,17 @@ prints the pipeline and reply shape; add only the goal, scope, done
 condition and environment checks. Workers run `mise run review` and
 `coord attest review --pr <n>` before returning a reviewed PR and head.
 Then delegate one gate child with `coord brief gate --pr <owner>/<name>#<n> --head <sha> --initiative <key>`:
-it judges, records the verdict and merges on PASS (running
-`mise run review` only when the review attestation is missing or stale).
-Never gate a PR you or your worker wrote, and never merge around a
-verdict.
+it judges, records the verdict and merges on PASS (running `mise run review`
+only when the review attestation is missing or stale). Never gate a PR you or
+your worker wrote, and never merge around a verdict.
 
 Placement picks the model: `choose_delegate_environment` with `role`
-`builder` or `reviewer` (gates, debugging) and `excludeFamilies: ["codex"]`
-(Jamie's rule), or a `ladder` for one model; independence is a separate
-thread, not another provider. Launch exactly the returned `environmentId`,
-`providerInstanceId`, `model` and `effort`; on `unavailable`, defer, never
-substitute. Never recycle a delegate across unrelated slices.
+`builder`, or `reviewer` for reviews, gates and debugging (a `ladder` for
+one model), always with `excludeFamilies: ["codex"]` (Jamie's rule). A
+reviewer, always a separate thread from the author, also excludes the
+builder's family, retrying without it only on `unavailable`. Launch exactly
+the returned `environmentId`, `providerInstanceId`, `model` and `effort`; on
+`unavailable`, defer, never substitute. Never recycle a delegate across unrelated slices.
 
 A launch can park on a spent usage limit, so check it once three minutes
 after launch (`schedule_task`, once, bound to this thread). Still
