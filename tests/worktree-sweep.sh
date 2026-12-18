@@ -62,6 +62,9 @@ add_wt deleted "$old"; thread deleted "$WORK/wt-deleted" 1 1
 # Inside an active thread's scratch folder: kept. Inside a settled one's: removed.
 add_wt scratch-live "$old" "$WORK/scratch-live/wt"; thread live "$WORK/scratch-live" 0 0
 add_wt scratch-done "$old" "$WORK/scratch-done/wt"; thread done "$WORK/scratch-done" 1 0
+# T3's folder for a settled thread spanning several repos, with this repo checked out inside:
+# T3 removes that folder itself, so kept.
+add_wt mirror "$old" "$HOME/.t3/worktrees/proj/t3-mirror/repo"; thread mirror "$HOME/.t3/worktrees/proj/t3-mirror" 1 0
 # Locked for another reason: kept.
 # Locked by an older T3 build, whose thread has since settled: the lock is released, and
 # the worktree is left for T3 to remove, since its thread owns it.
@@ -107,7 +110,7 @@ inner_ref="$(g -C "$repo" for-each-ref --format='%(refname)' 'refs/archive/workt
 [ ! -e "$WORK/a/twin" ] && [ ! -e "$WORK/b/twin" ] || fail "twins not removed: $(cat "$WORK/out")"
 [ "$(for r in $(g -C "$repo" for-each-ref --format='%(refname)' 'refs/archive/worktrees/twin-*'); do g -C "$repo" show "$r:which"; done | sort | tr '\n' ' ')" = "from-a from-b " ] ||
   fail "an archive overwrote another: $(g -C "$repo" for-each-ref refs/archive)"
-for p in "$WORK/wt-shell" "$WORK/wt-shell/held" "$WORK/wt-recent" "$WORK/wt-owned" "$WORK/scratch-live/wt" "$WORK/wt-locked" "$WORK/wt-legacy" "$WORK/wt-pr" "$WORK/wt-busy" "$HOME/.cache/tool/checkout"; do
+for p in "$HOME/.t3/worktrees/proj/t3-mirror/repo" "$WORK/wt-shell" "$WORK/wt-shell/held" "$WORK/wt-recent" "$WORK/wt-owned" "$WORK/scratch-live/wt" "$WORK/wt-locked" "$WORK/wt-legacy" "$WORK/wt-pr" "$WORK/wt-busy" "$HOME/.cache/tool/checkout"; do
   [ -d "$p" ] || fail "removed $p: $(cat "$WORK/out")"
 done
 [ ! -e "$(g -C "$WORK/wt-legacy" rev-parse --absolute-git-dir)/locked" ] || fail "legacy lock not released"

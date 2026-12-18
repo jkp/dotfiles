@@ -113,6 +113,10 @@ def main():
         return
     db = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
     roots, threads = t3_state(db)
+    settings = Path(home, '.t3/userdata/settings.json')
+    t3_worktrees = os.path.realpath(
+        (json.loads(settings.read_text()) if settings.exists() else {}).get('worktreesDirectory')
+        or os.path.join(home, '.t3/worktrees'))
     busy = open_paths()
     cutoff = time.time() - args.idle_days * 86400
     removed, kept, failed = 0, 0, []
@@ -166,6 +170,10 @@ def main():
                     git(repo, 'worktree', 'unlock', path)
             continue  # T3 removes its own thread worktrees
         owner = [t for t in threads if inside(real, t) and t not in checkouts]
+        if any(inside(t, t3_worktrees) for t in owner):
+            # T3 made this folder for a thread spanning several repos (a project's tracked
+            # folders) and removes it, checkouts and all, as it does a thread's own worktree.
+            continue
         if any(not threads[t] for t in owner):
             keep('inside an active T3 thread\'s folder'); continue
         if lock is not None:
