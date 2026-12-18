@@ -36,6 +36,10 @@ hooks {
                 glob = List(".chezmoidata.yaml", ".chezmoiignore", "dot_config/systemd/user/t3-placement-mcp.service.tmpl", "dot_config/pitchfork-jobs/**", "run_onchange_after_install-t3-placement.sh.tmpl", "run_onchange_after_load-pitchfork.sh.tmpl", "tests/t3-placement-hosts.sh")
                 check = "bash tests/t3-placement-hosts.sh"
             }
+            ["nicely-ship"] {
+                glob = List(".chezmoidata.yaml", ".chezmoiignore", "dot_config/systemd/user/nicely-ship.*", "dot_config/pitchfork-jobs/**", "dot_local/bin/executable_ship-nicely-events.tmpl", "run_onchange_after_nicely-ship-timer.sh.tmpl", "tests/nicely-ship.sh")
+                check = "bash tests/nicely-ship.sh"
+            }
             ["nicely-retire"] {
                 glob = List(".chezmoidata.yaml", "dot_config/mise/conf.d/nicely.toml", "run_onchange_after_restart-supervised-nicely.sh.tmpl", "tests/nicely-retire.sh")
                 check = "bash tests/nicely-retire.sh"
