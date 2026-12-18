@@ -65,8 +65,9 @@ registered, and stop.
   `mise run fleet-deploy <sha>` from the `jkp/dotfiles` checkout: it applies
   here, then waits until `coord status --fleet` shows zero drift among the
   hosts with coord store access (`true` in `coord.hosts`). fleet-deploy lists the hosts
-  without store access; check those by hand. A host that
-  fails alerts and starts its own repair thread; its
+  without store access; check those by hand. When an apply fails,
+  `dotfiles-apply` exits non-zero once per error (on tkol the pitchfork job
+  then posts a notification) and starts one local T3 repair thread. The host's
   `~/.local/state/dotfiles-apply/failed` says why. For
   a `coord` release, first verify its assets for every host's architecture, then
   bump the pin.
