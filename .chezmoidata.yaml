@@ -23,9 +23,12 @@ nicely:
   hosts:
     - tkol
     - orchestra
+    - supertest-dev-01
   # Hosts whose server a supervisor owns (nicely serve --supervised): wrappers there
-  # never start one. Orchestra's systemd unit comes from network-config. tkol is
+  # never start one. Orchestra's user systemd unit comes from network-config. tkol is
   # unsupervised: its pitchfork nicely-ensure job starts the server.
+  # supertest-dev-01 is deliberately absent: its server is a system service from
+  # supertest-ai/network-config's dev_nicely role. That role also sets NICELY_SUPERVISED=1.
   supervised:
     - orchestra
 
