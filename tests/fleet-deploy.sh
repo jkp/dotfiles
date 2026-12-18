@@ -1,10 +1,10 @@
 #!/bin/bash
 # mise run fleet-deploy (real mise, this repo's mise.toml): it applies main here, fails when this
 # host didn't apply the commit, then waits until every host with a store reports the commit or a
-# descendant applied in `coord status --fleet`, fails at once on a host's failure from this deploy
-# or for the commit, names a host already failing before the deploy in every wait line and fails on it
-# a timer cycle later unless it moves past it, and fails when a host still lags at the deadline, telling
-# failing hosts from ones that just haven't reported. It skips the wait under a coord
+# descendant applied in `coord status --fleet`. It fails at once on a host's failure from this deploy
+# or for the commit. It names a host already failing before the deploy in every wait line, and fails on
+# it a while later unless it moves past that failure. It fails when a host still lags at the deadline,
+# telling failing hosts from ones that just haven't reported. It skips the wait under a coord
 # too old to record applied commits (a pin rolled back below 0.4.11). dotfiles-apply, chezmoi, mise,
 # coord, sleep and date +%s (30 seconds later per sleep) are stubs; git is real.
 #
@@ -32,8 +32,8 @@ stub dotfiles-apply 'echo "dotfiles-apply $*" >> "$LOG"; [ -z "${APPLY_BROKEN:-}
 # Hosts a and b (or $HOSTS) have a store, c doesn't.
 stub chezmoi 'case "$*" in *"not \$s"*) echo "c " ;; *) echo "${HOSTS:-a b} " ;; esac'
 stub mise 'case "$1" in x) shift 2; exec "$@" ;; esac'
-# The 20th sleep kills the task, so one that never stops waiting fails instead of spinning.
-stub sleep 'echo "sleep $*" >> "$LOG"; [ "$(grep -c ^sleep "$LOG")" -lt 20 ] || kill "$PPID"'
+# The 40th sleep kills the task, so one that never stops waiting fails instead of spinning.
+stub sleep 'echo "sleep $*" >> "$LOG"; [ "$(grep -c ^sleep "$LOG")" -lt 40 ] || kill "$PPID"'
 stub date '[ "$*" = +%s ] || exec /bin/date "$@"; echo $((T0 + 30 * $(grep -c ^sleep "$LOG")))'
 # coord lists --applied in its help when APPLIED_FLAG is set. Host a has applied $SHA; b reports $OLD for the first
 # $LAG_POLLS polls, then ${B_APPLIED:-$SHA}, or nothing under B_SILENT. $FAILURES holds the fleet's failure rows.
@@ -91,7 +91,7 @@ done
 deploy APPLIED_FLAG=1 LAG_POLLS=99 FAILURES="$(failure b "${OLD:0:12}-0bad" "$past")"
 grep -m1 waiting -A2 "$WORK/out" | grep -q "b: .*FAILING dotfiles=${OLD:0:12}-0bad since $past" ||
     fail "a host already failing before the deploy wasn't named, with its key and time, in the first wait line"
-[[ $status -ne 0 && "$(grep -c '^poll' "$WORK/log")" -gt 1 ]] && grep -q "haven't applied" "$WORK/out" &&
+[[ $status -ne 0 && "$(grep -c '^poll' "$WORK/log")" -gt 1 ]] && grep -q "haven't applied" "$WORK/out" && ! grep -q "after 20 minutes" "$WORK/out" &&
     grep -A1 "failing since before" "$WORK/out" | grep -q "b: .*${OLD:0:12}-0bad" ||
     fail "a host still failing a timer cycle into the deploy wasn't waited on, then failed on by name"
 

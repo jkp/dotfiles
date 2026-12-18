@@ -37,7 +37,7 @@ stub coord '[ -z "${STORE_DOWN:-}" ] || exit 69
       \"failures\":[{\"host\":\"a\",\"name\":\"dotfiles\",\"key\":\"fetch-0bad\",\"since\":\"2000-01-02T00:00:00.000000Z\"}]}}"
     exit 1'
 
-# The chezmoi source, as dotfiles-apply leaves it: origin/main fetched, two commits past what a applied.
+# The chezmoi source, as dotfiles-apply leaves it: origin/main fetched, two commits past what host a applied.
 src="$home/.local/share/chezmoi"
 git init -q -b main "$src"
 git -C "$src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "old subject"
