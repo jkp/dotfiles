@@ -258,6 +258,7 @@ case "$rc" in
   78) echo "fleet-status: coord has no [store] configured on this host (exit 78)" >&2; exit 78 ;;
   *) echo "fleet-status: coord status --fleet failed (exit $rc)" >&2; exit "$rc" ;;
 esac
+jq -e .fleet <<<"$fleet" >/dev/null 2>&1 || { echo "fleet-status: coord status --fleet printed no fleet JSON (exit $rc)" >&2; exit 1; }
 stored="$(chezmoi --source "$PWD" execute-template '{{ range $h, $s := .coord.hosts }}{{ if $s }}{{ $h }} {{ end }}{{ end }}')"
 unstored="$(chezmoi --source "$PWD" execute-template '{{ range $h, $s := .coord.hosts }}{{ if not $s }}{{ $h }} {{ end }}{{ end }}')"
 git fetch -q origin 2>/dev/null || true
@@ -266,7 +267,7 @@ rows="$(jq -r --arg stored "$stored" --arg unstored "$unstored" '
   def words: split(" ") | map(select(. != ""));
   def ago: (now - (sub("\\.[0-9]+"; "") | fromdateiso8601) | floor) as $s
     | if $s < 3600 then "\($s / 60 | floor)m" elif $s < 172800 then "\($s / 3600 | floor)h" else "\($s / 86400 | floor)d" end + " ago";
-  # A component drifts on a host when its value is not the one most hosts share (or no value is).
+  # A component drifts on a host when its value is not the one most hosts share, or when no single value is the most common.
   def drifts($h): .values as $v | ([$v[]] | group_by(.) | map(length)) as $c | ($c | max) as $m
     | $v | has($h) and (([.[] | select(. == $v[$h])] | length) < $m or ([$c[] | select(. == $m)] | length) > 1);
   .fleet as $f | ($unstored | words) as $u

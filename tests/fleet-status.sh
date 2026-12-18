@@ -5,7 +5,7 @@
 # failure) isn't an error; an unreachable store is. chezmoi, mise and coord are stubs; git and jq are real.
 #
 #   ./tests/fleet-status.sh
-# shellcheck disable=SC2016 # stubs are single-quoted scripts
+# shellcheck disable=SC2015,SC2016 # stubs are single-quoted scripts; fail exits
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -40,15 +40,15 @@ git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m three
 git clone -q --bare "$repo" "$WORK/origin.git"
 git -C "$repo" remote add origin "$WORK/origin.git"
 
-# status [env...]: the task. Exit status in $status.
-status() {
+# run_task [env...]: mise run fleet-status. Exit status in $status.
+run_task() {
     status=0
     (cd "$repo" && env "$@" HOME="$WORK/home" OLD="$OLD" \
         MISE_TRUSTED_CONFIG_PATHS="$repo" MISE_TASK_RUN_AUTO_INSTALL=false MISE_YES=1 \
         "$MISE" run -q fleet-status </dev/null >"$WORK/out" 2>&1) || status=$?
 }
 
-status
+run_task
 [[ $status -eq 0 ]] || fail "coord's exit 1 for drift or a failure was an error"
 grep -q "^a .*${OLD:0:12} old subject (.* ago, 2 behind main).*FAILING dotfiles=fetch-0bad.*hooks.claude" "$WORK/out" ||
     fail "a's row didn't show its commit, how far it is behind main, its failure and its drift"
@@ -56,6 +56,6 @@ grep -q "^b .*no report.*OK" "$WORK/out" || fail "a host that never reported had
 grep -q "^d .*hooks.claude" "$WORK/out" && fail "d, which shares the common value, was shown drifting"
 grep -q "^c .*no store" "$WORK/out" || fail "a host without a store had no row"
 
-status STORE_DOWN=1
+run_task STORE_DOWN=1
 [[ $status -ne 0 ]] && grep -q unreachable "$WORK/out" || fail "an unreachable store wasn't an error"
 echo "PASS: fleet-status shows a row per host, including ones that never reported or have no store"
