@@ -44,12 +44,14 @@
 {{- $sections := list -}}
 {{- $trust := list -}}
 {{- $legacy := list -}}
-{{- /* Hashes of coord groups from earlier wirings since fd3f83e (the 7248abf PostToolUse matcher, PreToolUse without onFailure,
-       and v0.2.x PreToolUse with onFailure + PostToolUse before the mise-shim wrapper, the PostToolUse matcher before
-       pull_request_merge was added to each matcher, the mise-shim command before run-hook, the v1 run-hook command, and the PostToolUse
-       matcher before pull_request_merge and set_issue_state nudged the reconciler):
-       host off removes them too.
-       Wirings before fd3f83e were never applied anywhere, so their hashes aren't listed. */ -}}
+{{- /* Codex trust hashes of coord hook groups that earlier versions of this file wrote. A host that last applied one
+       of them and is then switched off still gets that trust table removed. One per change since fd3f83e (earlier
+       wirings were never applied anywhere): the 7248abf PostToolUse matcher; PreToolUse without onFailure; v0.2.x
+       PreToolUse with onFailure and PostToolUse before the mise-shim wrapper; the PostToolUse matcher before
+       pull_request_merge was added to each matcher; the mise-shim command before run-hook; the v1 run-hook command;
+       and, at coord 0.4.12, the PostToolUse matcher that matched only t3_thread_launch, before pull_request_merge
+       and set_issue_state were added so coord records a ref event that makes its reconciler re-check GitHub
+       blockers. */ -}}
 {{- $retired := list "sha256:d2fad008455284b9ed230dc6df37dca2906ded8118e8e28062a1292fd35d4143" "sha256:7ae44c4c6579aa8e14b90c5f1bbf1c2913c5af21dea94cc2bf3e69bc8b9ffca8" "sha256:3ae0b700315bf5d4ea30c434c731d738d7e9a7253cd51c3561367fb08994b1e5" "sha256:a29ec8c61228b9cd17873a5842b3a77beef2726bacbc20ec91d0a19dbe2e6d32" "sha256:6fcedb4f5f251eb586a97e630aa2be6d0935479244de173e9f6968ca02ec29f1" "sha256:3ee92ad43fe4d8d36d7e01f229faa7eb3e7202a5d387a2ea0bfffa5b4b91a86e" "sha256:3c74223e40829f940f0b77154193d3e161e2b72600c81d6f1f83d9cc90824b2b" "sha256:8b728744094e189480ff7915fcb0452544ec02f73dfd821c439082d095f13eac" "sha256:821e134fe950c05e735f062b70f3040a86444241f486ca3f04516297afa431d7" "sha256:9e1a73d28a4aad20981f667be9e90f97526b206d5012316f55d6b0edebe8195e" "sha256:ec2446a8001f09c56add0f0e9d94f3d85ef54a9a1cd616f1bf112a79166b9541" "sha256:8fd71f6a0c708c99c0e8224e07a13ed9146f3347d792cc03c58b58a0a9130b05" "sha256:23c91e41d4c4ff3440b28c084c204ea3889c24f572fde1170d39e54cfe975c12" "sha256:7320a22bc02a6aa702dfc9f3adec44e502985afe1b7f42a2b8c1fb0db0873ca5" -}}
 {{- $preMatcher := "^mcp__t3_code[a-z_]*__(delegate_task|t3_thread_launch|t3_thread_organize|create_threads|pull_request_merge)$" -}}
 {{- $postMatcher := "^mcp__t3_code[a-z_]*__(t3_thread_launch|pull_request_merge|set_issue_state)$" -}}
