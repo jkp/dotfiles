@@ -41,7 +41,7 @@ grep -q 'MISE_TRUST_TEST_OK=1' <<<"$out" || {
   exit 1
 }
 
-# A T3 project's own checkout (where coordinators run) must load too.
+# A T3 project's main checkout (where non-worktree threads run) must load too.
 mkdir -p "$TMP/home/Development/network-config"
 printf '[env]\nMISE_TRUST_TEST_OK = "1"\n' > "$TMP/home/Development/network-config/mise.toml"
 out="$(run_mise "$TMP/home/Development/network-config" env -s bash)"
