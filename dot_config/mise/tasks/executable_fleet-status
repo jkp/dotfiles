@@ -3,7 +3,9 @@
 # A global task (coord hosts only), so `mise run fleet-status` works from any directory. It reads
 # `coord status --fleet --json` and resolves each host's applied dotfiles commit in the chezmoi source,
 # whose origin/main dotfiles-apply fetches every 5 minutes; this never fetches or writes there. Hosts in
-# .chezmoidata.yaml coord.hosts that never reported still get a row. Exits 0 unless coord can't be read:
+# .chezmoidata.yaml coord.hosts that never reported still get a row. A host without a failure that still lacks
+# a commit main got over 15 minutes (three timer cycles) ago shows STALE: its timer should have applied it, so
+# dotfiles-apply isn't running there. Exits 0 unless coord can't be read:
 # its exit 1 only means hosts differ or one failed, which this shows.
 # shellcheck disable=SC2016 # the single-quoted {{ ... }} are chezmoi templates and jq programs
 set -euo pipefail
@@ -19,6 +21,11 @@ esac
 jq -e .fleet <<<"$fleet" >/dev/null 2>&1 || { echo "fleet-status: coord status --fleet printed no fleet JSON (exit $rc)" >&2; exit 1; }
 stored="$(chezmoi --source "$src" execute-template '{{ range $h, $s := .coord.hosts }}{{ if $s }}{{ $h }} {{ end }}{{ end }}')"
 unstored="$(chezmoi --source "$src" execute-template '{{ range $h, $s := .coord.hosts }}{{ if not $s }}{{ $h }} {{ end }}{{ end }}')"
+# ago <unix time>: how long ago, as the jq below words it.
+ago() {
+  local s=$(( $(date +%s) - $1 ))
+  if [ "$s" -lt 3600 ]; then echo "$((s / 60))m ago"; elif [ "$s" -lt 172800 ]; then echo "$((s / 3600))h ago"; else echo "$((s / 86400))d ago"; fi
+}
 # One tab-separated row per host: host, applied sha, its age, apply status, coord version, drifted components.
 rows="$(jq -r --arg stored "$stored" --arg unstored "$unstored" '
   def words: split(" ") | map(select(. != ""));
@@ -48,6 +55,12 @@ rows="$(jq -r --arg stored "$stored" --arg unstored "$unstored" '
       *) if git -C "$src" cat-file -e "$sha^{commit}" 2>/dev/null; then
            behind="$(git -C "$src" rev-list --count "$sha..origin/main" 2>/dev/null || echo "?")"
            dotfiles="${sha:0:12} $(git -C "$src" log -1 --format=%s "$sha" | cut -c1-50) ($age, $behind behind main)"
+           # The oldest commit it lacks: main has had it since about its committer time.
+           lacking="$(git -C "$src" rev-list --reverse "$sha..origin/main" 2>/dev/null | head -n 1)"
+           if [ "$apply" = OK ] && [ -n "$lacking" ]; then
+             got="$(git -C "$src" log -1 --format=%ct "$lacking")"
+             [ $(( $(date +%s) - got )) -lt $(( 15 * 60 )) ] || apply="STALE behind since $(ago "$got")"
+           fi
          else
            dotfiles="${sha:0:12} unknown commit ($age)"
          fi ;;

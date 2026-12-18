@@ -29,20 +29,25 @@ stub() { printf '#!/bin/bash\n%s\n' "$2" > "$BIN/$1"; chmod +x "$BIN/$1"; }
 stub chezmoi '[ "$1 $2" = "--source $HOME/.local/share/chezmoi" ] || exit 1
     case "$*" in *"not \$s"*) echo "c " ;; *) echo "a b " ;; esac'
 stub mise 'case "$1" in x) shift 2; exec "$@" ;; esac'
-# a applied $OLD and failed since; b never reported anything; a drifts on hooks from d and e.
+# a applied $OLD and failed since; f applied $OLD and g $TWO, both without a failure; b never reported anything;
+# a drifts on hooks from d and e.
 stub coord '[ -z "${STORE_DOWN:-}" ] || exit 69
     echo "{\"schema\":\"coord.status/1\",\"fleet\":{
       \"drift\":[{\"component\":\"hooks.claude\",\"values\":{\"a\":\"111\",\"d\":\"222\",\"e\":\"222\"}}],
-      \"applied\":[{\"host\":\"a\",\"name\":\"dotfiles\",\"sha\":\"$OLD\",\"since\":\"2000-01-01T00:00:00.000000Z\"}],
+      \"applied\":[{\"host\":\"a\",\"name\":\"dotfiles\",\"sha\":\"$OLD\",\"since\":\"2000-01-01T00:00:00.000000Z\"},
+        {\"host\":\"f\",\"name\":\"dotfiles\",\"sha\":\"$OLD\",\"since\":\"2000-01-01T00:00:00.000000Z\"},
+        {\"host\":\"g\",\"name\":\"dotfiles\",\"sha\":\"$TWO\",\"since\":\"2000-01-01T00:00:00.000000Z\"}],
       \"failures\":[{\"host\":\"a\",\"name\":\"dotfiles\",\"key\":\"fetch-0bad\",\"since\":\"2000-01-02T00:00:00.000000Z\"}]}}"
     exit 1'
 
-# The chezmoi source, as dotfiles-apply leaves it: origin/main fetched, two commits past what host a applied.
+# The chezmoi source, as dotfiles-apply leaves it: origin/main fetched, two commits past $OLD. Main got "two" a day
+# ago, long enough for every host's timer to have applied it, and "three" just now.
 src="$home/.local/share/chezmoi"
 git init -q -b main "$src"
 git -C "$src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "old subject"
 OLD="$(git -C "$src" rev-parse HEAD)"
-git -C "$src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
+GIT_COMMITTER_DATE="$(($(date +%s) - 86400)) +0000" git -C "$src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
+TWO="$(git -C "$src" rev-parse HEAD)"
 git -C "$src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m three
 git clone -q --bare "$src" "$WORK/origin.git"
 git -C "$src" remote add origin "$WORK/origin.git"
@@ -52,7 +57,7 @@ git -C "$src" fetch -q origin
 # real HOME in reach. Exit status in $status.
 run_task() {
     status=0
-    (cd "$WORK/elsewhere" && env -i PATH="$PATH" "$@" HOME="$home" OLD="$OLD" \
+    (cd "$WORK/elsewhere" && env -i PATH="$PATH" "$@" HOME="$home" OLD="$OLD" TWO="$TWO" \
         MISE_TASK_RUN_AUTO_INSTALL=false MISE_YES=1 MISE_CEILING_PATHS="$WORK" \
         "$MISE" run -q fleet-status </dev/null >"$WORK/out" 2>&1) || status=$?
 }
@@ -61,6 +66,10 @@ run_task
 [[ $status -eq 0 ]] || fail "coord's exit 1 for drift or a failure was an error"
 grep -q "^a .*${OLD:0:12} old subject (.* ago, 2 behind main).*FAILING dotfiles=fetch-0bad.*hooks.claude" "$WORK/out" ||
     fail "a's row didn't show its commit, how far it is behind main, its failure and its drift"
+grep -q "^a .*STALE" "$WORK/out" && fail "a failing host was shown stale instead"
+grep -q "^f .*(.* ago, 2 behind main) *STALE behind since 24h ago" "$WORK/out" ||
+    fail "a host still lacking a commit main got long ago wasn't shown stale, since then"
+grep -q "^g .*(.* ago, 1 behind main) *OK" "$WORK/out" || fail "a host lacking only a commit main just got wasn't OK"
 grep -q "^b .*no report.*OK" "$WORK/out" || fail "a host that never reported had no row"
 grep -q "^d .*hooks.claude" "$WORK/out" && fail "d, which shares the common value, was shown drifting"
 grep -q "^c .*no store" "$WORK/out" || fail "a host without a store had no row"
