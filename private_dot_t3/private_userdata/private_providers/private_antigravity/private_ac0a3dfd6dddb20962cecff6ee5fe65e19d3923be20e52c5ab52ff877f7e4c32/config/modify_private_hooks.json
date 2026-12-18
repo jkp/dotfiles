@@ -10,7 +10,7 @@
 {{- if hasKey .coord.hosts .chezmoi.hostname -}}
 {{-   $pin := includeTemplate "coord-pin" . -}}
 {{-   $preMatcher := "^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(delegate_task|t3_thread_launch|t3_thread_organize|create_threads|pull_request_merge|tool_call)$|^ask_question$" -}}
-{{-   $postMatcher := "^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(t3_thread_launch|tool_call)$" -}}
+{{-   $postMatcher := "^(mcp_t3-code_|mcp_t3_code_direct_|mcp_t3_code_)(t3_thread_launch|pull_request_merge|set_issue_state|tool_call)$" -}}
 {{-   $pre := list (dict "matcher" $preMatcher "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" (printf "antigravity PreToolUse %s" $pin)) "timeout" 5))) -}}
 {{-   $post := list (dict "matcher" $postMatcher "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" (printf "antigravity PostToolUse %s" $pin)) "timeout" 5))) -}}
 {{-   $_ := set $out "coord" (dict "PreToolUse" $pre "PostToolUse" $post) -}}
