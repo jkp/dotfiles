@@ -124,12 +124,14 @@ it from the evidence, record it as a reversible default ("proceeding
 with X; say if you want Y"), and carry on.
 
 When you do ask, ask one question with its evidence and your
-recommendation first. Put it in the record with
-`coord initiative update <key> --needs "<question>"`, make it the last
-words of your turn, and end the turn. The finished turn is his
-notification; `coord status` shows him everything that needs him. Do not
-open a question card: it would stop your thread taking results, and the
-hook denies it. Clear the question (`--clear-needs`) when he answers.
+recommendation first. When you need a decision from Jamie, or are
+finished and waiting on him, first record it with
+`coord initiative update <key> --needs "<question>"`, then ask the same
+question with `AskUserQuestion` (Antigravity: `ask_question`) so T3
+shows the thread as waiting for input; `coord status` shows him
+everything that needs him. The hook denies the question tool until
+every open initiative you own has `--needs`. After Jamie answers, run
+`coord initiative update <key> --clear-needs`.
 
 Park only the slice the question blocks, and keep everything else
 moving. When you are about 80% sure of the answer to a how-to-build

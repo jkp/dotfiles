@@ -118,9 +118,12 @@ Regardless of tier or rule answers, these always ESCALATE:
   what now gets less review, or names no issue, plan or decision of
   Jamie's authorising it.
 - **Pre-submit bar:** State in the PR exactly what gets less review
-  and for which changes, and link Jamie's authorising decision. For
-  test-only changes, show each removed scenario is still covered,
-  scenario by scenario.
+  and for which changes. Record Jamie's authorising decision with
+  `coord approval record --covers <owner/repo#n> --quote "<Jamie's exact words>" --rule R7`
+  and cite the approval id in the PR. The gate checks with
+  `coord approval list <owner/repo#n>`; a quote in the PR text with no
+  record counts as unauthorised. For test-only changes, show each
+  removed scenario is still covered, scenario by scenario.
 - **Escalate when:** No authorisation from Jamie can be found, or the
   change goes beyond what he authorised.
 - **Learned:** 2026-11-24 (Tuesday), Jamie spot check, a large cut to
