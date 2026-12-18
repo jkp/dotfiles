@@ -61,13 +61,17 @@ registered, and stop.
 - **Dotfiles, skills, hooks, and the `coord` pin:** every host in
   `.chezmoidata.yaml` `coord.hosts` applies dotfiles `main` itself within 5
   minutes of a merge (`dotfiles-apply`: detached-worktree `chezmoi apply`,
-  `mise install`, `coord fleet report`). After the merge, run
-  `mise run fleet-deploy <sha>` from the `jkp/dotfiles` checkout: it applies
-  here, then waits until `coord status --fleet` shows zero drift among the
-  hosts with coord store access (`true` in `coord.hosts`). fleet-deploy lists the hosts
-  without store access; check those by hand. When an apply fails,
-  `dotfiles-apply` exits non-zero once per error (on tkol the pitchfork job
-  then posts a notification) and starts one local T3 repair thread. The host's
+  `mise install`, `coord fleet report --applied dotfiles=<sha>`). After the
+  merge, run `mise run fleet-deploy <sha>` from the `jkp/dotfiles` checkout: it
+  applies here, then waits until every host with coord store access (`true` in
+  `coord.hosts`) reports `<sha>` or a descendant applied, and fails at once,
+  naming host and key, when one of them records a dotfiles failure during the
+  deploy. fleet-deploy lists the hosts without store access; check those by
+  hand. `coord status --fleet` shows every host's applied dotfiles commit and
+  its outstanding apply failures (`failed.dotfiles` and its dedupe key) until a
+  later apply succeeds. When an apply fails, `dotfiles-apply` also exits
+  non-zero once per error (on tkol, the macOS host, the pitchfork job then posts a
+  notification) and starts one local T3 repair thread. The host's
   `~/.local/state/dotfiles-apply/failed` says why. For
   a `coord` release, first verify its assets for every host's architecture, then
   bump the pin.
