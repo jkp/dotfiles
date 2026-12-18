@@ -117,6 +117,9 @@ load-pitchfork.sh
 {{ if or (ne .chezmoi.os "darwin") (not (has "worktree-reap" $jobs)) }}
 .local/bin/worktree-reap
 {{ end }}
+{{ if or (ne .chezmoi.os "darwin") (not (has "worktree-sweep" $jobs)) }}
+.local/bin/worktree-sweep
+{{ end }}
 {{ if or (ne .chezmoi.os "darwin") (not (has "cargo-scratch-clean" $jobs)) }}
 .local/bin/cargo-scratch-clean
 {{ end }}

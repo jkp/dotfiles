@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Archive, then remove, idle git worktrees that no T3 thread owns.
 
-Covers the repositories T3 knows about (project roots and their tracked
-folders). Each removed worktree's commits, uncommitted and untracked files are
+T3 Code is the agent app; each of its threads may own a worktree, which T3
+removes itself once the thread is settled (finished). This covers the
+repositories T3 knows about (project roots and their tracked folders), and the
+worktrees agents and tools made there outside any thread. Each removed worktree's commits, uncommitted and untracked files are
 first saved as refs/archive/worktrees/<name>-<date>-<sha>, so
 `git worktree add <dir> <ref>` brings it back. Ignored files are not kept.
 
@@ -87,8 +89,14 @@ def archive(repo, path, branch):
         tree = git(path, 'write-tree', env=env)
     commit = git(path, 'commit-tree', tree, '-p', head, '-m',
                  f'archive: worktree {path}\nbranch: {branch or "(detached)"}')
-    ref = f'refs/archive/worktrees/{Path(path).name}-{datetime.date.today()}-{head[:8]}'
-    git(repo, 'update-ref', ref, commit)
+    base = f'refs/archive/worktrees/{Path(path).name}-{datetime.date.today()}-{head[:8]}'
+    ref, n = base, 1
+    # Same folder name, day and commit in two places: number the later ones, never overwrite.
+    while subprocess.run(['git', '-C', repo, 'update-ref', ref, commit, ''], capture_output=True).returncode:
+        n += 1
+        ref = f'{base}-{n}'
+        if n > 100:
+            raise RuntimeError(f'could not name an archive ref for {path}')
     if git(repo, 'rev-parse', f'{ref}^{{tree}}') != tree:
         raise RuntimeError(f'archive of {path} did not record its files')
     return ref
@@ -117,11 +125,13 @@ def main():
         if top.returncode == 0:
             repos.add(os.path.dirname(top.stdout.strip()))
 
+    candidates, alive = [], set()
     for repo in sorted(repos):
         if args.execute:
             git(repo, 'worktree', 'prune')
         entries = worktrees(repo)
         checkouts = {os.path.realpath(repo)} | {os.path.realpath(e['worktree']) for e in entries}
+        alive |= checkouts
         open_prs = []
         if git(repo, 'remote'):  # with no remote there is nowhere a pull request could be
             prs = subprocess.run(['gh', 'pr', 'list', '--state', 'open', '--limit', '500',
@@ -132,43 +142,48 @@ def main():
             open_prs = json.loads(prs.stdout or '[]')
         pr_heads = {p['headRefOid'] for p in open_prs}
         pr_branches = {p['headRefName'] for p in open_prs}
+        candidates += [(repo, e, checkouts, pr_heads, pr_branches) for e in entries]
 
-        # Deepest first: removing a worktree deletes any other worktree nested in its folder.
-        for e in sorted(entries, key=lambda e: -len(Path(e['worktree']).parts)):
-            path = e['worktree']
-            real = os.path.realpath(path)
-            def keep(why):
-                nonlocal kept
-                kept += 1
-                print(f'Kept {path}: {why}')
-            if 'prunable' in e or not os.path.isdir(path):
-                continue  # `worktree prune` above
-            lock = e.get('locked')
-            if real in threads:
-                # shortcut: releases locks older T3 builds left (jkp/coord#107); drop once T3 does it.
-                if lock is not None and lock.startswith(LEGACY_LOCK) and threads[real]:
-                    print(f'{"Unlocked" if args.execute else "Would unlock"} {path}: lock left by an older T3 build')
-                    if args.execute:
-                        git(repo, 'worktree', 'unlock', path)
-                continue  # T3 removes its own thread worktrees
-            owner = [t for t in threads if inside(real, t) and t not in checkouts]
-            if any(not threads[t] for t in owner):
-                keep('inside an active T3 thread\'s folder'); continue
-            if lock is not None:
-                keep(f'locked ({lock or "no reason"})'); continue
-            if inside(real, os.path.join(home, '.cache')):
-                continue  # tools keep their checkouts here and expect them to stay
-            branch = e.get('branch', '').removeprefix('refs/heads/')
-            if branch in pr_branches or e.get('HEAD') in pr_heads:
-                keep('open pull request'); continue
-            if last_used(path) > cutoff:
-                continue  # in use: not worth a line every day
-            if any(inside(p, real) for p in busy):
-                keep('a process has it open'); continue
-            if not args.execute:
-                print(f'Would archive and remove {path}')
-                removed += 1
-                continue
+    # Deepest first, across repositories: a worktree is removed only once nothing
+    # still checked out sits inside its folder, since removing it deletes that folder.
+    for repo, e, checkouts, pr_heads, pr_branches in sorted(
+            candidates, key=lambda c: -len(Path(c[1]['worktree']).parts)):
+        path = e['worktree']
+        real = os.path.realpath(path)
+        def keep(why):
+            nonlocal kept
+            kept += 1
+            print(f'Kept {path}: {why}')
+        if 'prunable' in e or not os.path.isdir(path):
+            continue  # `worktree prune` above
+        lock = e.get('locked')
+        if real in threads:
+            # shortcut: older T3 builds locked each worktree "Unsettled T3 thread <id>" and
+            # the current one never unlocks them, so T3 can't remove them; drop once it can.
+            if lock is not None and lock.startswith(LEGACY_LOCK) and threads[real]:
+                print(f'{"Unlocked" if args.execute else "Would unlock"} {path}: lock left by an older T3 build')
+                if args.execute:
+                    git(repo, 'worktree', 'unlock', path)
+            continue  # T3 removes its own thread worktrees
+        owner = [t for t in threads if inside(real, t) and t not in checkouts]
+        if any(not threads[t] for t in owner):
+            keep('inside an active T3 thread\'s folder'); continue
+        if lock is not None:
+            keep(f'locked ({lock or "no reason"})'); continue
+        if inside(real, os.path.join(home, '.cache')):
+            continue  # tools keep their checkouts here and expect them to stay
+        branch = e.get('branch', '').removeprefix('refs/heads/')
+        if branch in pr_branches or e.get('HEAD') in pr_heads:
+            keep('open pull request'); continue
+        if last_used(path) > cutoff:
+            continue  # in use: not worth a line every day
+        if any(inside(p, real) for p in busy):
+            keep('a process has it open'); continue
+        if any(inside(p, real) and p != real for p in alive):
+            keep('another checkout inside it is kept'); continue
+        if not args.execute:
+            print(f'Would archive and remove {path}')
+        else:
             try:
                 ref = archive(repo, path, branch)
                 git(repo, 'worktree', 'remove', '--force', '--force', path)
@@ -176,8 +191,9 @@ def main():
                 failed.append(Path(path).name)
                 print(f'Could not remove {path}: {getattr(err, "stderr", "") or err}')
                 continue
-            removed += 1
             print(f'Archived {path} as {ref}, removed')
+        alive.discard(real)
+        removed += 1
 
     verb = 'Archived and removed' if args.execute else 'Would archive and remove'
     print(f'{verb} {removed} worktree(s), kept {kept} for a reason above'
