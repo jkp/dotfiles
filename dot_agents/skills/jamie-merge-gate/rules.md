@@ -122,10 +122,11 @@ Regardless of tier or rule answers, these always ESCALATE:
   authorising decision with
   `coord approval record --covers <owner/repo#n> --quote "<Jamie's exact words>" --rule R7 --source-thread <that thread>`
   and cite the approval id in the PR. The gate checks with
-  `coord approval list <owner/repo#n>`; a quote in the PR text with no
-  record counts as unauthorised, and so does a record with no source
-  thread. For test-only changes, show each removed scenario is still
-  covered, scenario by scenario.
+  `coord approval list <owner/repo#n>`. A quote in the PR text with no
+  record counts as unauthorised. So does a record with no source
+  thread, or one whose source thread the gate can read and in which
+  Jamie never wrote the quote. For test-only changes, show each removed
+  scenario is still covered, scenario by scenario.
 - **Escalate when:** No approval record covers the PR, or the change
   goes beyond what the recorded quote authorises.
 - **Learned:** 2026-11-24 (Tuesday), Jamie spot check, a large cut to
