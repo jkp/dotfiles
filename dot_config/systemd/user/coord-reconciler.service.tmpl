@@ -1,5 +1,5 @@
 # From the dotfiles (.chezmoidata.yaml coord.hosts: the Linux hosts with a store); run_onchange_after_coord-reconciler starts it.
-# coord's one long-running process (coord v2 design 2.6), as tkol's coord-reconciler pitchfork job: every 5 minutes
+# coord's one long-running process, as tkol's coord-reconciler pitchfork job: every 5 minutes
 # it closes the initiative of an archived owner thread on this host and wakes owners whose blocker closed.
 [Unit]
 Description=coord reconciler (wakes and reaps this host's initiatives)

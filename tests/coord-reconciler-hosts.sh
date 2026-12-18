@@ -29,16 +29,16 @@ script=coord-reconciler.sh
 starts() { [ -n "$(cz "$@" -- execute-template "$(cat "$HERE/run_onchange_after_$script.tmpl")")" ]; }
 
 # Each Linux store host runs the same binary tkol's pitchfork job does.
-tkol="$(cz darwin tkol -- execute-template "$(cat "$HERE/dot_config/pitchfork-jobs/config.toml.tmpl")" |
+want="$(cz darwin tkol -- execute-template "$(cat "$HERE/dot_config/pitchfork-jobs/config.toml.tmpl")" |
     grep -A1 '^\[daemons\.coord-reconciler\]' | sed -n 's/^run = "\(.*\)"$/\1/p')"
-[ -n "$tkol" ] || fail "tkol has no coord-reconciler job"
+[ -n "$want" ] || fail "tkol has no coord-reconciler job"
 home="$(cz linux none -- execute-template '{{ .chezmoi.homeDir }}')"
 hosts="$(cz linux none -- execute-template '{{ range $h, $store := .coord.hosts }}{{ if $store }}{{ $h }} {{ end }}{{ end }}')"
 for h in $hosts; do
     [ "$h" = tkol ] && continue
     starts linux "$h" || fail "linux $h doesn't start coord-reconciler"
     run="$(cz linux "$h" -- cat "$WORK/home/$unit" | sed -n 's/^ExecStart=//p')"
-    [ "${run/\%h/$home}" = "$tkol" ] || fail "$h runs '$run', not tkol's '$tkol'"
+    [ "${run/\%h/$home}" = "$want" ] || fail "$h runs '$run', not tkol's '$want'"
 done
 nostore='"coord":{"hosts":{"orchestra":false}}'
 for machine in "darwin tkol" "linux some-box"; do
