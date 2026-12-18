@@ -54,7 +54,8 @@ registered, and stop.
     the author. Place that reviewer as `personal-coordinator` describes:
     `choose_delegate_environment` with `role: reviewer` and
     `excludeFamilies: ["codex", "<builder-family>"]`, and only on
-    `unavailable` retry with `["codex"]`.
+    `unavailable` retry with `["codex"]`; on `needsClone: true`, follow its
+    `needs-clone.md` setup.
   - Every PR passes an independent gate at its exact head, merges as the
     repository's AGENTS.md says, and is unwatched before handback.
   - Never leak private hostnames, IPs, absolute home-directory paths, or tokens
