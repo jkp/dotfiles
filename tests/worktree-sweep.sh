@@ -131,4 +131,10 @@ sweep --execute || fail "sweep failed without gh: $(cat "$WORK/out")"
 [ -d "$WORK/wt-nogh" ] || fail "removed a worktree without knowing its PRs"
 grep -qF "could not list open pull requests" "$WORK/out" || fail "gh failure not reported: $(cat "$WORK/out")"
 
+# No gh on PATH at all (a timer's bare environment): that repository is skipped too, without crashing.
+mkdir "$WORK/nogh"; for tool in git lsof; do ln -s "$(command -v "$tool" || echo "/usr/sbin/$tool")" "$WORK/nogh/$tool"; done
+(cd / && PATH="$WORK/nogh" /usr/bin/python3 "$BIN" --execute) >"$WORK/out" 2>&1 || fail "sweep crashed without gh: $(cat "$WORK/out")"
+[ -d "$WORK/wt-nogh" ] || fail "removed a worktree without gh"
+grep -qF "could not list open pull requests" "$WORK/out" || fail "missing gh not reported: $(cat "$WORK/out")"
+
 echo "ok worktree-sweep"

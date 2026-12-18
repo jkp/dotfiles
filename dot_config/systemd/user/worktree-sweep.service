@@ -1,0 +1,11 @@
+# From the dotfiles (.chezmoidata.yaml coord.hosts): archive, then remove, idle git
+# worktrees no T3 thread owns. Run by worktree-sweep.timer; see ~/.local/bin/worktree-sweep.
+[Unit]
+Description=Sweep idle git worktrees (worktree-sweep)
+
+[Service]
+Type=oneshot
+# gh, for open pull requests, comes from mise's shims.
+Environment=PATH=%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/.local/bin/worktree-sweep --execute
+TimeoutStartSec=30min

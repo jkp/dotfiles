@@ -15,6 +15,7 @@ import datetime
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -53,7 +54,8 @@ def t3_state(db):
 
 
 def open_paths():
-    out = subprocess.run(['/usr/sbin/lsof', '-nP', '-a', '-u', str(os.getuid()), '-F0n'],
+    lsof = shutil.which('lsof') or '/usr/sbin/lsof'  # macOS keeps it in /usr/sbin, off most PATHs
+    out = subprocess.run([lsof, '-nP', '-a', '-u', str(os.getuid()), '-F0n'],
                          capture_output=True, timeout=60).stdout
     return [os.fsdecode(f[1:]) for f in out.replace(b'\0\n', b'\0').split(b'\0') if f.startswith(b'n/')]
 
@@ -137,9 +139,10 @@ def main():
         alive |= checkouts
         open_prs = []
         if git(repo, 'remote'):  # with no remote there is nowhere a pull request could be
-            prs = subprocess.run(['gh', 'pr', 'list', '--state', 'open', '--limit', '500',
-                                  '--json', 'headRefName,headRefOid'], cwd=repo, capture_output=True, text=True)
-            if prs.returncode:
+            gh = shutil.which('gh')
+            prs = gh and subprocess.run([gh, 'pr', 'list', '--state', 'open', '--limit', '500',
+                                         '--json', 'headRefName,headRefOid'], cwd=repo, capture_output=True, text=True)
+            if not prs or prs.returncode:
                 print(f'Skipped {repo}: could not list open pull requests')
                 continue
             open_prs = json.loads(prs.stdout or '[]')
