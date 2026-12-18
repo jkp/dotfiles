@@ -66,7 +66,7 @@ run
 [[ $status -eq 0 && ! -s "$WORK/log" ]] || fail "an unreachable origin wasn't a quiet retry"
 echo $(($(date +%s) - 7200)) >"$state/fetch-failing-since"
 run
-[[ $status -eq 1 && "$(tail -n 1 "$WORK/out")" == *"fetching"* ]] || fail "an origin unreachable for hours didn't alert"
+[[ $status -eq 1 ]] && grep -qF "$WORK/origin" "$state/failed.log" || fail "an origin unreachable for hours didn't alert with git's error"
 run
 [[ $status -eq 0 ]] || fail "an origin that stays unreachable alerted again"
 mv "$WORK/gone" "$WORK/origin"
