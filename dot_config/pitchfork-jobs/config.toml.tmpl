@@ -16,8 +16,9 @@ cron = "0 0 4 * * *"
 {{- end }}
 {{- if has "worktree-sweep" $jobs }}
 
-# Every repo T3 knows, including verity (the Supertest monorepo): archives, then removes, idle worktrees no
-# T3 thread owns. Runs after worktree-reap, so it only takes what that leaves.
+# Archives, then removes, idle git worktrees that no T3 Code (agent app) thread
+# owns, in every repo T3 Code knows, including verity (the Supertest monorepo).
+# Runs 20 minutes after worktree-reap, so it only sees what that one leaves.
 [daemons.worktree-sweep]
 run = "/usr/bin/python3 {{ .chezmoi.homeDir }}/.local/bin/worktree-sweep --execute"
 cron = "0 20 4 * * *"
