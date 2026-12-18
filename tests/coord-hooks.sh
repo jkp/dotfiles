@@ -49,13 +49,15 @@ render() { # render <on|off|nostore> <template, relative to the source> [onFailu
     local src="${4:-$HERE}"
     local host="${5:-testhost}"
     local home_dir="${6:-$store_home}"
+    local tpl="$2"
+    [[ -e "$src/$tpl" ]] || tpl="${tpl/#private_dot_t3\//dot_t3/}" # v1 predates the private_dot_t3 rename
     "$chezmoi_bin" --source "$src" --config "$WORK/none.toml" --persistent-state "$WORK/state.boltdb" \
         --destination "$DEST" --no-tty --override-data "$(override_data "$1" "${3:-false}" "$host" "$home_dir")" \
-        execute-template --with-stdin "$(cat "$src/$2")"
+        execute-template --with-stdin "$(cat "$src/$tpl")"
 }
 claude=dot_claude/modify_private_settings.json
 codex=dot_codex/modify_private_config.toml
-antigravity=dot_t3/private_userdata/private_providers/private_antigravity/private_ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/modify_private_hooks.json
+antigravity=private_dot_t3/private_userdata/private_providers/private_antigravity/private_ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/modify_private_hooks.json
 codex_toml="$DEST/.codex/config.toml"
 
 # --- Each harness: idempotent, foreign entries kept, host off leaves what a host never on has --------------
