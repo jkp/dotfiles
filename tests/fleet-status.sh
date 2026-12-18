@@ -29,8 +29,8 @@ stub() { printf '#!/bin/bash\n%s\n' "$2" > "$BIN/$1"; chmod +x "$BIN/$1"; }
 stub chezmoi '[ "$1 $2" = "--source $HOME/.local/share/chezmoi" ] || exit 1
     case "$*" in *"not \$s"*) echo "c " ;; *) echo "a b " ;; esac'
 stub mise 'case "$1" in x) shift 2; exec "$@" ;; esac'
-# a applied $OLD and failed since; f applied $OLD and g $TWO, both without a failure; b never reported anything;
-# a drifts on hooks from d and e.
+# Host a applied $OLD and has failed since. Hosts f ($OLD) and g ($TWO) applied without failing.
+# Host b never reported anything. Host a drifts on hooks from d and e.
 stub coord '[ -z "${STORE_DOWN:-}" ] || exit 69
     echo "{\"schema\":\"coord.status/1\",\"fleet\":{
       \"drift\":[{\"component\":\"hooks.claude\",\"values\":{\"a\":\"111\",\"d\":\"222\",\"e\":\"222\"}}],
@@ -68,7 +68,7 @@ grep -q "^a .*${OLD:0:12} old subject (.* ago, 2 behind main).*FAILING dotfiles=
     fail "a's row didn't show its commit, how far it is behind main, its failure and its drift"
 grep -q "^a .*STALE" "$WORK/out" && fail "a failing host was shown stale instead"
 grep -q "^f .*(.* ago, 2 behind main) *STALE behind since 24h ago" "$WORK/out" ||
-    fail "a host still lacking a commit main got long ago wasn't shown stale, since then"
+    fail "a host still lacking a commit main got long ago wasn't shown stale since that commit reached main"
 grep -q "^g .*(.* ago, 1 behind main) *OK" "$WORK/out" || fail "a host lacking only a commit main just got wasn't OK"
 grep -q "^b .*no report.*OK" "$WORK/out" || fail "a host that never reported had no row"
 grep -q "^d .*hooks.claude" "$WORK/out" && fail "d, which shares the common value, was shown drifting"
