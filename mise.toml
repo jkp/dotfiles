@@ -187,7 +187,9 @@ shell = "bash -c"
 # This applies <sha> here now, then waits until every host with a store (true in coord.hosts)
 # reports <sha> or a descendant of it as its applied dotfiles commit in `coord status --fleet`.
 # It fails at once when such a host records a dotfiles failure after the deploy started or for
-# <sha> itself; an older failure may still clear when its timer applies main. The script is
+# <sha> itself. A host already failing before the deploy is named in every wait line at once, but
+# its failure may be for an older commit that applying main clears, so it gets one timer cycle plus
+# a minute (6 minutes) to report <sha> or a new failure before the deploy fails naming it. The script is
 # wrapped in raw so mise's own templating leaves the chezmoi templates ({{ ... }}) below alone.
 run = '''{% raw %}
 set -euo pipefail
@@ -211,11 +213,12 @@ hosts="$(chezmoi execute-template '{{ range $h, $s := .coord.hosts }}{{ if $s }}
 unstored="$(chezmoi execute-template '{{ range $h, $s := .coord.hosts }}{{ if not $s }}{{ $h }} {{ end }}{{ end }}')"
 [ -z "$unstored" ] || echo "fleet-deploy: no store on $unstored, so they can't be checked from here" >&2
 deadline=$(( $(date +%s) + usage_timeout * 60 ))
+stale_deadline=$(( $(date +%s) + 6 * 60 ))
 while :; do
   # Exit 1 means the hosts differ or one failed, which is what this waits out.
   rc=0; fleet="$(mise x -- coord status --fleet --json)" || rc=$?
   [ "$rc" -le 1 ] || { echo "fleet-deploy: coord status --fleet failed (exit $rc)" >&2; exit 1; }
-  lagging=""
+  lagging="" stale=""
   for host in $hosts; do
     on="$(jq -r --arg h "$host" '.fleet.applied[] | select(.host == $h and .name == "dotfiles") | .sha' <<<"$fleet")"
     # A host may have applied a main pushed after this host fetched.
@@ -225,15 +228,21 @@ while :; do
       | select(.host == $h and .name == "dotfiles" and (.since >= $started or (.key | startswith($sha)))) | .key' <<<"$fleet")"
     [ -z "$failed" ] ||
       { echo "fleet-deploy: $host failed to apply: dotfiles=$failed. Its ~/.local/state/dotfiles-apply/failed says why." >&2; exit 1; }
-    lagging+="  $host: ${on:-nothing reported}"$'\n'
+    old="$(jq -r --arg h "$host" '[.fleet.failures[] | select(.host == $h and .name == "dotfiles")
+      | "dotfiles=\(.key) since \(.since)"] | join("; ")' <<<"$fleet")"
+    if [ -n "$old" ]; then stale+="  $host: ${on:-nothing reported}, FAILING $old"$'\n'
+    else lagging+="  $host: ${on:-nothing reported}"$'\n'; fi
   done
-  [ -n "$lagging" ] || break
-  if [ "$(date +%s)" -ge "$deadline" ]; then
-    echo "fleet-deploy: after ${usage_timeout} minutes these hosts still haven't applied $sha (applied dotfiles shown):" >&2
-    printf '%s' "$lagging" >&2
+  [ -n "$lagging$stale" ] || break
+  now=$(date +%s)
+  if [ "$now" -ge "$deadline" ] || { [ -n "$stale" ] && [ "$now" -ge "$stale_deadline" ]; }; then
+    if [ "$now" -ge "$deadline" ]; then why="after ${usage_timeout} minutes"; else why="6 minutes in, one timer cycle later"; fi
+    echo "fleet-deploy: $why these hosts still haven't applied $sha (applied dotfiles shown):" >&2
+    [ -z "$stale" ] || { echo " failing since before this deploy (~/.local/state/dotfiles-apply/failed there says why):" >&2; printf '%s' "$stale" >&2; }
+    [ -z "$lagging" ] || { echo " not reported yet:" >&2; printf '%s' "$lagging" >&2; }
     exit 1
   fi
-  echo "$(date +%T) waiting for the hosts' timers to apply ${sha:0:12}; applied dotfiles:" >&2; printf '%s' "$lagging" >&2
+  echo "$(date +%T) waiting for the hosts' timers to apply ${sha:0:12}; applied dotfiles:" >&2; printf '%s%s' "$stale" "$lagging" >&2
   sleep 30
 done
 # coord exits 1 when any component differs between hosts. Hosts that applied different descendants of
