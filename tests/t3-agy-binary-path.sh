@@ -1,6 +1,6 @@
 #!/bin/bash
-# T3's settings.json gets providerInstances.antigravity.config.binaryPath pinned to the agy binary
-# mise resolves, merged into whatever T3 wrote, and is left alone whenever that can't be done safely.
+# The modify script pins providerInstances.antigravity.config.binaryPath in T3's settings.json to the
+# agy binary mise resolves. It merges into what T3 wrote and leaves the file alone when it can't be safe.
 # A stub mise stands in for the real one.
 #
 #   ./tests/t3-agy-binary-path.sh
@@ -13,7 +13,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 
-real() { type -aP "$1" | awk '$0 !~ /\/mise\/shims\// && !found {print; found=1}'; } # a shim needs the real HOME
+real() { type -aP "$1" | awk '$0 !~ /\/mise\/shims\// && !found {print; found=1}'; } # a mise shim reads the real HOME's config, which the test hides
 jq_bin=$(real jq)
 chezmoi_bin=$(real chezmoi)
 [[ -n "$jq_bin" && -n "$chezmoi_bin" ]] || fail "jq and chezmoi are required"
