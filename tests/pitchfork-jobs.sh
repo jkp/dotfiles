@@ -49,6 +49,7 @@ fi
 if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ]; then
   [ ! -d "$HOME/accounts" ] || want+="accounts-backup-run 0 30 12 * * *"$'\n'"accounts-backup-stale 0 0 18 * * *"$'\n'"accounts-backup-verify 0 0 13 1 * *"$'\n'
   want+="network-config-drift 0 0 5 * * *"$'\n'"nicely-ensure 0 * * * * *"$'\n'
+  want+="t3-placement-register 0 0 9 * * *"$'\n'
   want+="git-maintenance-hourly 0 28 1-23 * * *"$'\n'"git-maintenance-daily 0 28 0 * * Mon-Sat"$'\n'"git-maintenance-weekly 0 28 0 * * Sun"
 fi
 # dotfiles-apply runs on every coord host, so it's checked against coord.hosts below, not listed here.
