@@ -10,8 +10,8 @@ export GIT_TERMINAL_PROMPT=0
 [ -d "$dir/.git" ] || git -c credential.helper= clone -q --no-checkout https://github.com/jkp/t3-placement-mcp.git "$dir"
 git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$dir" -c credential.helper= fetch -q origin "$rev"
 # Other accounts share these hosts: the server must refuse loopback clients running as another
-# user (its loopbackPeerUid check). Check the pin before the service's directory moves to it.
-git -C "$dir" show "$rev:src/http-server.mjs" | grep -q loopbackPeerUid || { echo "t3-placement: $rev predates the same-user check; pin a later commit" >&2; exit 1; }
+# user (the same-user check, loopbackPeerUid). Check the pin before the service's directory moves to it.
+git -C "$dir" grep -q loopbackPeerUid "$rev" -- src/http-server.mjs || { echo "t3-placement: $rev predates the same-user check; pin a later commit" >&2; exit 1; }
 git -C "$dir" checkout -q --force --detach "$rev"
 (cd "$dir" && "$HOME/.local/bin/mise" trust -q && "$HOME/.local/bin/mise" install -q && "$HOME/.local/bin/mise" x -- npm ci --silent)
 {{- if eq .chezmoi.os "linux" }}
@@ -23,8 +23,8 @@ systemctl --user restart t3-placement-mcp.service
 # coord v2 retired the snooze-keeper; its unit file stays for a rollback until that cutover ends.
 systemctl --user disable --now t3-snooze-keeper.service 2>/dev/null || true
 {{- else }}
-# The pitchfork job: a running daemon outlives a supervisor reload, so restart it onto the new code,
-# as the supervisor's agent would run pitchfork.
+# The pitchfork job: a running daemon outlives a supervisor reload, so restart the job itself. Run
+# pitchfork from / with the jobs config, as the co.kirkconsulting.pitchfork launch agent does.
 (cd / && PITCHFORK_CONFIG_DIR="$HOME/.config/pitchfork-jobs" "$HOME/.local/bin/mise" x -- pitchfork restart t3-placement-mcp)
 {{- end }}
 {{ end -}}
