@@ -50,7 +50,9 @@ registered, and stop.
 
 - Follow `personal-coordinator` and `jamie-merge-gate` for every change:
   - Small skill/config/doc fixes can be done directly or delegated; code/daemon
-    changes get tests and an independent cross-model review.
+    changes get tests and an independent review: a separate thread placed
+    with `choose_delegate_environment` `role: reviewer`, as
+    `personal-coordinator` describes.
   - Every PR passes an independent gate at its exact head, merges as the
     repository's AGENTS.md says, and is unwatched before handback.
   - Never leak private hostnames, IPs, absolute home-directory paths, or tokens

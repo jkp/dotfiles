@@ -56,10 +56,10 @@ parallel; do not cap concurrency yourself — nicely admits work per host.
 
 Failed attempts count against the slice regardless of delegate or model.
 Cancelled, abandoned or replaced launches without their deliverable
-count; re-prompts and infrastructure blocks (fix the cause instead) do
-not. After two failures, take one bounded recovery yourself, or with a
-stronger debugging model, under a stop condition. If that fails, park
-the slice and ask Jamie once with what was tried.
+count; re-prompts and infrastructure blocks (fix the cause, or re-place
+a parked launch, below) do not. After two failures, take one bounded
+recovery yourself or with a stronger debugging model, under a stop
+condition; if that fails, park the slice and ask Jamie once with what was tried.
 
 ## Delegate
 
@@ -86,10 +86,18 @@ it judges, records the verdict and merges on PASS (running
 Never gate a PR you or your worker wrote, and never merge around a
 verdict.
 
-Set the model by role on every launch: a builder for implementation, a
-different family for debugging and adversarial review, your own or a
-stronger model when the problem is not yet understood. Never recycle a
-finished delegate across unrelated slices.
+Placement picks the model: `choose_delegate_environment` with `role`
+`builder` or `reviewer` (gates, debugging) and `excludeFamilies: ["codex"]`
+(Jamie's rule), or a `ladder` for one model; independence is a separate
+thread, not another provider. Launch exactly the returned `environmentId`,
+`providerInstanceId`, `model` and `effort`; on `unavailable`, defer, never
+substitute. Never recycle a delegate across unrelated slices.
+
+A launch can park on a spent usage limit, so check it once three minutes
+after launch (`schedule_task`, once, bound to this thread). Still
+`starting` with `startedAt` null, or a failure wake naming a usage limit,
+is an infrastructure block: `task_cancel`, `report_delegate_launch_failure`,
+re-place with that provider and model in `exclude`, and relaunch the brief.
 
 ## The record
 
@@ -132,11 +140,11 @@ the question is whether something is wanted at all, ask and wait.
 
 ## While work runs
 
-Results arrive as wakes: one per finished child. Keep no timer and run
-no sweep. On each wake, read the record, act on the result (accept,
-rework with a stop condition, gate its PR or launch what it unblocked),
-update the record, and end the turn. Do not answer a wake with a status
-message; the record and the launches are the answer.
+Results arrive as wakes: one per finished child. Beyond the launch
+check, keep no timer and run no sweep. On each wake, read the record,
+act on the result (accept, rework with a stop condition, gate its PR or
+launch what it unblocked), update the record, and end the turn without
+a status message.
 
 When a worker returns an external or cross-repo blocker, check
 `coord status`: message an existing owner (`t3_thread_send`) or launch a
