@@ -22,7 +22,7 @@ The user is not watching and wants this shipped. Do not wait for them.
      `delegate_task` whose prompt is
      `coord brief gate --pr <owner>/<repo>#<n> --head <sha>`, verbatim. Stay
      until it reports merged or ESCALATE (a decision only the user can make).
-     Then ask the user that one decision with the question tool.
+     On ESCALATE, ask the user that one decision with the question tool.
 4. **No coord, or a repo with no pipeline:** follow the repo's own review and
    merge rules. Don't invent a self-merge.
 5. **Report:** the PR link, the merge commit (or what blocks it), the proof
