@@ -386,21 +386,44 @@ render on "$loader" false "$bump_src" tkol </dev/null >"$WORK/loader-after" || f
 ! cmp -s "$WORK/loader-before" "$WORK/loader-after" || fail "a coord pin bump leaves $loader unchanged, so pitchfork never reloads"
 echo "PASS: a coord pin bump reloads the job supervisor"
 
-# Before an apply writes coord's config, an upgraded host installs the pinned coord; a fresh host skips it.
+# Before an apply writes coord's config, an upgraded host installs the pinned coord (and declared store hosts
+# migrate the store when config.toml exists); a fresh host skips both.
 installer=run_onchange_before_20-install-coord.sh.tmpl
 [[ -z "$(render off "$installer" </dev/null)" ]] || fail "$installer renders on a host without coord"
-render on "$installer" </dev/null >"$WORK/installer.sh" || fail "$installer doesn't render on a coord host"
+render on "$installer" </dev/null >"$WORK/installer-store.sh" || fail "$installer doesn't render on a store host"
+render nostore "$installer" </dev/null >"$WORK/installer-nostore.sh" || fail "$installer doesn't render on a non-store coord host"
 inst_home="$WORK/installer-home"
 mkdir -p "$inst_home/.local/bin"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\n' "$WORK/installer.log" >"$inst_home/.local/bin/mise"
+# shellcheck disable=SC2016 # stub script body expands $1 and FAIL_STORE_INIT when run
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\nif [ "$1" = x ]; then\n  printf "store migrated\\n"\n  [ "${FAIL_STORE_INIT:-}" != 1 ]\nfi\n' \
+    "$WORK/installer.log" >"$inst_home/.local/bin/mise"
 chmod +x "$inst_home/.local/bin/mise"
-HOME="$inst_home" bash "$WORK/installer.sh" || fail "$installer failed on a fresh host"
-[[ ! -e "$WORK/installer.log" ]] || fail "$installer ran mise on a fresh host: $(cat "$WORK/installer.log")"
+# Fresh coord host (no github-jkp-coord install dir): skips both mise install and coord store init.
+HOME="$inst_home" bash "$WORK/installer-store.sh" || fail "$installer failed on a fresh store host"
+[[ ! -e "$WORK/installer.log" ]] || fail "$installer ran mise on a fresh store host: $(cat "$WORK/installer.log")"
+# Upgraded store host without ~/.config/coord/config.toml: installs the pin and skips coord store init.
 mkdir -p "$inst_home/.local/share/mise/installs/github-jkp-coord"
-HOME="$inst_home" bash "$WORK/installer.sh" || fail "$installer failed on an upgraded host"
+HOME="$inst_home" bash "$WORK/installer-store.sh" || fail "$installer failed on an upgraded store host without config"
 [[ "$(cat "$WORK/installer.log")" == "install -q github:jkp/coord@$PIN" ]] ||
-    fail "$installer didn't install the pinned coord: $(cat "$WORK/installer.log")"
-echo "PASS: an apply installs the pinned coord before it writes coord's config"
+    fail "$installer didn't install only the pinned coord without config: $(cat "$WORK/installer.log")"
+# Upgraded store host with ~/.config/coord/config.toml: installs the pin then runs coord store init in order.
+mkdir -p "$inst_home/.config/coord"
+: >"$inst_home/.config/coord/config.toml"
+: >"$WORK/installer.log"
+out="$(HOME="$inst_home" bash "$WORK/installer-store.sh" 2>"$WORK/installer.err")" ||
+    fail "$installer failed on an upgraded store host with config"
+[[ -z "$out" ]] || fail "$installer leaked coord store init stdout: $out"
+[[ "$(cat "$WORK/installer.log")" == "install -q github:jkp/coord@$PIN"$'\n'"x github:jkp/coord@$PIN -- coord store init" ]] ||
+    fail "$installer didn't install and migrate in order on an upgraded store host: $(cat "$WORK/installer.log")"
+if HOME="$inst_home" FAIL_STORE_INIT=1 bash "$WORK/installer-store.sh" 2>/dev/null; then
+    fail "$installer didn't abort when coord store init failed"
+fi
+# Upgraded non-store host (coord.hosts.<host> = false): installs the pin and skips coord store init even with config.toml.
+: >"$WORK/installer.log"
+HOME="$inst_home" bash "$WORK/installer-nostore.sh" || fail "$installer failed on an upgraded non-store host"
+[[ "$(cat "$WORK/installer.log")" == "install -q github:jkp/coord@$PIN" ]] ||
+    fail "$installer ran coord store init on a non-store host: $(cat "$WORK/installer.log")"
+echo "PASS: an apply installs the pinned coord and migrates store hosts before writing coord's config"
 
 # A valid config makes coord try the unroutable TEST-NET fixture address and exit 69 (store unreachable).
 # Invalid config keys or syntax exit 78 (configuration error) before connecting.

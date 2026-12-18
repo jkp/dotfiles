@@ -181,8 +181,10 @@ usage = 'arg "<sha>" help="The commit to apply, pushed to origin: usually main a
 shell = "bash -c"
 # coord v2 design 5.5. On each host in .chezmoidata.yaml coord.hosts (this one locally, the rest over
 # ssh): a detached-worktree `chezmoi apply` of <sha>, `mise install`, then `coord fleet report --json`.
-# The apply installs the new coord pin itself (run_onchange_before_20-install-coord) before it writes coord's
-# config or reloads the reconciler; the `mise install` after it brings the rest of the tools up.
+# During the apply, run_onchange_before_20-install-coord installs the new coord pin and, on declared store
+# hosts, runs `coord store init` to migrate the shared store. Both finish before chezmoi activates coord.toml,
+# writes coord's config, or reloads the pitchfork-managed coord-reconciler daemon. The `mise install` after
+# the apply updates the remaining tools.
 # Hosts with a store record theirs and `coord status --fleet` compares them; a host without one
 # (its value in coord.hosts is false) is compared here with the first that has one. A coord with no fleet command (a rollback
 # to v1, design 7.6) skips both checks. Raw: chezmoi's templates, not mise's.

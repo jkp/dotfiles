@@ -1,12 +1,20 @@
 {{- if hasKey .coord.hosts .chezmoi.hostname -}}
 #!/bin/bash
-# Install the pinned coord before this apply writes its config or restarts its reconciler: coord refuses a
-# config with a key it doesn't know, and the hooks, gh shim and reconciler run this exact install. Reruns
-# whenever the pin changes (coord {{ includeTemplate "coord-pin" . }}).
+# Install the pinned coord before chezmoi writes coord's config or reloads the pitchfork-managed
+# coord-reconciler daemon. coord refuses unknown config keys, and the hooks, gh shim, and daemon run this
+# exact install. On declared store hosts (coord.hosts.<hostname> = true), run `coord store init` with the
+# newly installed pin to migrate the shared Dolt store before chezmoi activates coord.toml, updates
+# config.toml, or restarts the daemon. Because `set -euo pipefail` is active, a failed migration aborts the
+# apply. Reruns whenever the pin changes (coord {{ includeTemplate "coord-pin" . }}).
 set -euo pipefail
 # A fresh host runs no coord yet and may not have the GitHub token the private release needs; bootstrap's
 # mise install fetches it after the apply.
 [ -d "$HOME/.local/share/mise/installs/github-jkp-coord" ] || exit 0
 cd "$HOME"
 "$HOME/.local/bin/mise" install -q "github:jkp/coord@{{ includeTemplate "coord-pin" . }}"
+{{- if index .coord.hosts .chezmoi.hostname }}
+if [ -f "$HOME/.config/coord/config.toml" ]; then
+  "$HOME/.local/bin/mise" x "github:jkp/coord@{{ includeTemplate "coord-pin" . }}" -- coord store init >&2
+fi
+{{- end }}
 {{ end -}}
