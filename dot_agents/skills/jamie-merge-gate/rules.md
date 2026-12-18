@@ -115,17 +115,19 @@ Regardless of tier or rule answers, these always ESCALATE:
   If so, where did Jamie authorise it?
 - **Fail signal:** A change to review routing, convergence, decline or
   skip logic (or the tests that pin them) whose PR text doesn't say
-  what now gets less review, or names no issue, plan or decision of
-  Jamie's authorising it.
+  what now gets less review, or that no `coord approval list` record
+  covers.
 - **Pre-submit bar:** State in the PR exactly what gets less review
-  and for which changes. Record Jamie's authorising decision with
-  `coord approval record --covers <owner/repo#n> --quote "<Jamie's exact words>" --rule R7`
+  and for which changes. In the thread where Jamie gave it, record his
+  authorising decision with
+  `coord approval record --covers <owner/repo#n> --quote "<Jamie's exact words>" --rule R7 --source-thread <that thread>`
   and cite the approval id in the PR. The gate checks with
   `coord approval list <owner/repo#n>`; a quote in the PR text with no
-  record counts as unauthorised. For test-only changes, show each
-  removed scenario is still covered, scenario by scenario.
-- **Escalate when:** No authorisation from Jamie can be found, or the
-  change goes beyond what he authorised.
+  record counts as unauthorised, and so does a record with no source
+  thread. For test-only changes, show each removed scenario is still
+  covered, scenario by scenario.
+- **Escalate when:** No approval record covers the PR, or the change
+  goes beyond what the recorded quote authorises.
 - **Learned:** 2026-11-24 (Tuesday), Jamie spot check, a large cut to
   the tests that decide whether a PR is reviewed passed as low-risk
   test cleanup; the gate checked runtime was unchanged but had no
