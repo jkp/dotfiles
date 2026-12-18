@@ -63,7 +63,7 @@ registered, and stop.
   `mise install`, `coord fleet report`). After the merge, run
   `mise run fleet-deploy <sha>` from the `jkp/dotfiles` checkout: it applies
   here, then waits until `coord status --fleet` shows zero drift among the
-  hosts with coord store access (`true` in `coord.hosts`). It lists the hosts
+  hosts with coord store access (`true` in `coord.hosts`). fleet-deploy lists the hosts
   without store access; check those by hand. A host that
   fails alerts and starts its own repair thread; its
   `~/.local/state/dotfiles-apply/failed` says why. For
