@@ -115,20 +115,20 @@ Regardless of tier or rule answers, these always ESCALATE:
   If so, where did Jamie authorise it?
 - **Fail signal:** A change to review routing, convergence, decline or
   skip logic (or the tests that pin them) whose PR text doesn't say
-  what now gets less review, or that no `coord approval list` record
-  covers.
+  what now gets less review, or that no verified approval record
+  covers. A record is verified when `coord approval list <owner/repo#n>`
+  lists it and its source thread, read on its source host through
+  T3's linked environment, shows Jamie writing the quote. A quote in
+  the PR text alone never counts.
 - **Pre-submit bar:** State in the PR exactly what gets less review
-  and for which changes. In the thread where Jamie gave it, record his
-  authorising decision with
-  `coord approval record --covers <owner/repo#n> --quote "<Jamie's exact words>" --rule R7 --source-thread <that thread>`
-  and cite the approval id in the PR. The gate checks with
-  `coord approval list <owner/repo#n>`. A quote in the PR text with no
-  record counts as unauthorised. So does a record with no source
-  thread, or one whose source thread the gate can read and in which
-  Jamie never wrote the quote. For test-only changes, show each removed
-  scenario is still covered, scenario by scenario.
-- **Escalate when:** No approval record covers the PR, or the change
-  goes beyond what the recorded quote authorises.
+  and for which changes. In the thread where Jamie gave his
+  authorising decision, record it with
+  `coord approval record --covers <owner/repo#n> --quote "<Jamie's exact words>" --rule R7 --source-thread <that thread id> --source-host <its host>`
+  and cite the approval id in the PR. For test-only changes, show each
+  removed scenario is still covered, scenario by scenario.
+- **Escalate when:** No verified approval record covers the PR,
+  including when the source thread cannot be read, or the change goes
+  beyond what the recorded quote authorises.
 - **Learned:** 2026-11-24 (Tuesday), Jamie spot check, a large cut to
   the tests that decide whether a PR is reviewed passed as low-risk
   test cleanup; the gate checked runtime was unchanged but had no
