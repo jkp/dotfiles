@@ -10,7 +10,7 @@ onePasswordAccount: "kirkpatrick.1password.com"
 # pitchfork supervisor and ~/.config/pitchfork-jobs; every other machine,
 # including Linux, gets none of it.
 jobs:
-  tkol: [worktree-reap, git-maintenance, cargo-scratch-clean, backup-exclusions, accounts-backup, network-config-drift, snapshot-thin, docker-prune, scratch-check, nicely-ensure, t3-placement-mcp, coord-reconciler, tart-runners]
+  tkol: [worktree-reap, git-maintenance, cargo-scratch-clean, backup-exclusions, accounts-backup, network-config-drift, snapshot-thin, docker-prune, scratch-check, nicely-ensure, coord-reconciler, tart-runners]
 
 # Folders kept on the Scratch volume, which Time Machine never snapshots:
 # ~/.<name> links to /Volumes/Scratch/<name>. Create it with `scratch-volume create`.
@@ -29,13 +29,16 @@ nicely:
   supervised:
     - orchestra
 
-# t3-placement-mcp (jkp/t3-placement-mcp) on Linux workers, by hostname: its checkout,
-# relative to ~. Each gets a user systemd unit serving placement on loopback :9449, and
-# its T3 registers t3-placement against it. tkol runs the pitchfork job instead.
-# Sessions and host entries come from the repo's register-node, run on tkol.
+# t3-placement-mcp (jkp/t3-placement-mcp) at a pinned commit, installed in
+# ~/.local/share/t3-placement-mcp on these hosts and serving placement on loopback :9449:
+# Linux under a user systemd unit, macOS as a pitchfork job. Each host's T3 registers
+# t3-placement against it. Sessions and host entries come from the repo's register-node, run on tkol.
 t3Placement:
-  orchestra: Development/t3-placement-mcp
-  supertest-dev-01: src/t3-placement-mcp
+  rev: d74136f927a5b4f95f3b8bae0ce01396bd81b07f
+  hosts:
+    - tkol
+    - orchestra
+    - supertest-dev-01
 
 # Agent plugins for Claude Code and Codex, from GitHub marketplaces.
 # modify_ templates declare them; run_onchange_after_install-agent-skills installs them.

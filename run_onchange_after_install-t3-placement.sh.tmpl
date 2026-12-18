@@ -1,0 +1,25 @@
+{{- if has .chezmoi.hostname .t3Placement.hosts -}}
+#!/bin/bash
+# Installs jkp/t3-placement-mcp {{ .t3Placement.rev }} (.chezmoidata.yaml t3Placement) and restarts it.
+# Linux: user systemd unit, hash {{ includeTemplate "dot_config/systemd/user/t3-placement-mcp.service.tmpl" . | sha256sum }};
+# linger keeps it running after logout. macOS: a pitchfork job. This sorts before load-pitchfork,
+# whose hash covers the pin in the jobs config, so the supervisor restarts onto the new code.
+set -euo pipefail
+dir="$HOME/.local/share/t3-placement-mcp"
+rev={{ .t3Placement.rev }}
+# The repo is public: fetch over HTTPS with no credential, so shared hosts hold none for it.
+export GIT_TERMINAL_PROMPT=0
+[ -d "$dir/.git" ] || git -c credential.helper= clone -q https://github.com/jkp/t3-placement-mcp.git "$dir"
+git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$dir" -c credential.helper= fetch -q origin "$rev"
+git -C "$dir" checkout -q --force --detach "$rev"
+# Other accounts share these hosts: never start a server that lets them in (jkp/t3-placement-mcp#2).
+grep -q loopbackPeerUid "$dir/src/http-server.mjs" || { echo "t3-placement: $rev predates the same-user check; pin a later commit" >&2; exit 1; }
+(cd "$dir" && "$HOME/.local/bin/mise" trust -q && "$HOME/.local/bin/mise" install -q && "$HOME/.local/bin/mise" x -- npm ci --silent)
+{{- if eq .chezmoi.os "linux" }}
+systemctl --user daemon-reload
+systemctl --user enable t3-placement-mcp.service
+systemctl --user restart t3-placement-mcp.service
+# coord v2 retires the snooze-keeper. Its unit file stays for a rollback until cutover step 11.
+systemctl --user disable --now t3-snooze-keeper.service 2>/dev/null || true
+{{- end }}
+{{ end -}}
