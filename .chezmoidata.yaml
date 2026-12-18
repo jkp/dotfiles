@@ -31,8 +31,9 @@ nicely:
 
 # t3-placement-mcp (jkp/t3-placement-mcp) at a pinned commit, installed in
 # ~/.local/share/t3-placement-mcp on these hosts and serving placement on loopback :9449:
-# Linux under a user systemd unit, macOS as a pitchfork job. Each host's T3 registers
-# t3-placement against it. Sessions and host entries come from the repo's register-node, run on tkol.
+# Linux under a user systemd unit, macOS as a pitchfork job (a Mac also needs a jobs entry,
+# which ships the supervisor). Each host's T3 registers t3-placement against it; the repo's
+# scripts/register-node.mjs, run on tkol, writes the sessions and host entries.
 t3Placement:
   rev: d74136f927a5b4f95f3b8bae0ce01396bd81b07f
   hosts:

@@ -130,8 +130,7 @@ cron = "0 0 5 * * *"
 
 # Shared loopback Streamable HTTP MCP server for cross-host T3 placement
 # (fronted tailnet-only via tailscale serve; allowedHosts live in config.json).
-# Runs jkp/t3-placement-mcp {{ .t3Placement.rev }}, installed by run_onchange_after_install-t3-placement
-# before load-pitchfork sees this line change and restarts the supervisor.
+# run_onchange_after_install-t3-placement installs the pinned commit and restarts this job.
 [daemons.t3-placement-mcp]
 run = "{{ .chezmoi.homeDir }}/.local/bin/mise x -- node src/http-server.mjs"
 dir = "{{ .chezmoi.homeDir }}/.local/share/t3-placement-mcp"
