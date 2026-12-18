@@ -27,7 +27,22 @@ for pair in claude:@anthropic-ai/claude-code codex:@openai/codex; do
     real="$(readlink -f "$p" 2>/dev/null || echo "$p")"
     echo "remove-stale-agent-shims: removing $bin at $p ($real)" >&2
     case "$p:$real" in
-      */mise/shims/*)       mise uninstall --all "npm:$pkg"; mise reshim ;;
+      */mise/shims/*)
+        # mise shims every install's bins, active or not, so remove each install that provides $bin.
+        # A version symlink (installs/node/22 -> 22.14.0) is gone by the time its target comes up.
+        for b in "${p%/shims/*}"/installs/*/*/bin/"$bin"; do
+          [ -e "$b" ] || continue
+          inst="${b%/bin/*}"
+          if [[ "${inst%/*}" == */installs/npm-* ]]; then
+            mise uninstall --all "npm:$pkg"
+          elif [ -x "$inst/bin/npm" ] && [[ "$(readlink -f "$b")" == */node_modules/"$pkg"/* ]]; then
+            # npm install -g into a mise node: that node's npm, with its node first on PATH.
+            PATH="$inst/bin:$PATH" "$inst/bin/npm" uninstall -g "$pkg"
+          else
+            echo "remove-stale-agent-shims: don't know how to remove $b; remove it by hand" >&2; exit 1
+          fi
+        done
+        mise reshim ;;
       */.bun/*)             bun remove -g "$pkg" ;;
       */node_modules/*)     "${real%%/lib/node_modules/*}/bin/npm" uninstall -g "$pkg" ;;
       *Cellar*)             brew uninstall --formula --force "${pkg##*/}" ;;
