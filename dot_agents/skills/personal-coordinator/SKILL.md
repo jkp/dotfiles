@@ -153,11 +153,11 @@ initiative with `--blocked-by <blocker-key>`, and end the turn
 (`coord-reconciler` wakes you automatically when a `blocked_by`
 initiative closes in Dolt). For external GitHub blockers
 (`owner/repo#n`), mark `--blocked-by owner/repo#n`; `coord-reconciler`
-does not poll GitHub, so an agent evaluates whether the PR or issue
-state actually resolves the need and clears the blocker with `--unblock`
-(`--clear-blocked-by`). Never nest past two open-initiative layers
-without asking Jamie first (via `--needs` and the question tool; pass
-`--allow-deep-chain` only after he approves).
+wakes you when the ref closes or merges (within a minute if our agents did
+it, else hourly). Judge whether that resolves the need, then `--unblock`
+(`--clear-blocked-by`) or change course; coord never unblocks for you.
+Never nest past two open-initiative layers without asking Jamie first
+(`--needs` and the question tool; `--allow-deep-chain` once he approves).
 
 ## Rotation
 

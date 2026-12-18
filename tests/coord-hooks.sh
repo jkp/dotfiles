@@ -147,7 +147,7 @@ def hits(harness, event, tool):
             n += bool(re.fullmatch(m, tool))
     return n
 pre = ['delegate_task', 't3_thread_launch', 't3_thread_organize', 'create_threads', 'pull_request_merge']
-post = ['t3_thread_launch']
+post = ['t3_thread_launch', 'pull_request_merge', 'set_issue_state']
 never = ['t3_thread_send', 'task_status', 't3_thread_read', 't3_thread_launch_extra']
 names = {
     'claude': [lambda t: f'mcp__t3-code__{t}'],

@@ -147,6 +147,11 @@ load-pitchfork.sh
 .config/systemd/user/t3-placement-mcp.service
 {{ end }}
 
+# coord-reconciler's unit on the Linux coord hosts with a store; tkol runs it as a pitchfork job.
+{{ if not (and (eq .chezmoi.os "linux") (dig .chezmoi.hostname false .coord.hosts)) }}
+.config/systemd/user/coord-reconciler.service
+{{ end }}
+
 # dotfiles-apply's timer on the Linux coord hosts; on macOS the pitchfork job runs it.
 {{ if not (and (eq .chezmoi.os "linux") (hasKey .coord.hosts .chezmoi.hostname)) }}
 .config/systemd/user/dotfiles-apply.service
