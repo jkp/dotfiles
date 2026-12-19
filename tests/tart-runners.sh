@@ -747,6 +747,7 @@ awk '
 called '^tart exec .*sudo -n launchctl disable system/com.openssh.sshd$' ||
   fail "sshd was not disabled through the restarted guest agent"
 grep -q 'brew shellenv' "$STATE/guest/.bash_profile" "$STATE/guest/.zprofile" || fail "login shells lack Homebrew"
+called '^brew install chezmoi fish coreutils$' || fail "the image does not preinstall the CI job's tools"
 [[ -s "$STATE/guest/Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist" &&
    -s "$STATE/guest/Library/LaunchDaemons/org.cirruslabs.tart-guest-daemon.plist" ]] ||
   fail "guest launch services were not installed"
