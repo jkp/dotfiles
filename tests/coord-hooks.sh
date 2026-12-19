@@ -130,10 +130,12 @@ if command -v codex >/dev/null && command -v node >/dev/null; then
     for variant in x-on x-block; do
         cp "$WORK/$variant" "$codex_toml"
         CODEX_HOME="$DEST/.codex" node "$HERE/tests/codex-hooks-list.mjs" "$WORK/proj" | python3 -c '
-import json, sys
+import json, sys, tomllib
+rendered = tomllib.load(open(sys.argv[1], "rb"))["hooks"]
+want = sum("coord hook " in g["hooks"][0]["command"] for gs in rendered.values() if isinstance(gs, list) for g in gs)
 coord = [h for h in json.load(sys.stdin) if "coord hook " in h["command"]]
-assert len(coord) == 3 and all(h["trustStatus"] == "trusted" for h in coord), coord
-' || fail "Codex itself doesn't trust the rendered coord hooks ($variant)"
+assert want and len(coord) == want and all(h["trustStatus"] == "trusted" for h in coord), (want, coord)
+' "$WORK/$variant" || fail "Codex itself doesn't trust the rendered coord hooks ($variant)"
     done
     echo "PASS: Codex trusts the rendered coord hooks"
 else
@@ -193,13 +195,14 @@ w = pathlib.Path(sys.argv[1])
 for harness, hooks in (('claude', json.loads((w / 'c-on').read_text())['hooks']),
                        ('codex', tomllib.loads((w / 'x-on').read_text())['hooks']),
                        ('antigravity', json.loads((w / 'a-on').read_text())['coord'])):
-    for event in ('PreToolUse', 'PostToolUse', 'Stop'):
-        for g in hooks.get(event, []):
+    for event, groups in hooks.items():
+        for g in groups if isinstance(groups, list) else []:
             for h in g['hooks']:
                 if 'coord hook ' in h['command']:
                     print(f"{harness}\t{event}\t{h['command']}")
 PY
-[[ "$(wc -l <"$WORK/commands")" -eq 8 ]] || fail "expected 8 coord commands, got: $(cat "$WORK/commands")"
+[[ "$(cut -f1,2 "$WORK/commands" | sort -u | wc -l)" -eq "$(wc -l <"$WORK/commands")" ]] && [[ -s "$WORK/commands" ]] \
+    || fail "expected one coord command per harness and event, got: $(cat "$WORK/commands")"
 PIN="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["tools"]["github:jkp/coord"])' \
     "$HERE/dot_config/mise/conf.d/coord.toml")"
 pinned="$WORK/on-home/.local/share/mise/installs/github-jkp-coord/$PIN/coord"

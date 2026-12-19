@@ -88,11 +88,11 @@ run_installer linux orchestra "$pinned" || fail "the installer failed: $(cat "$W
 git -C "$install" diff --quiet || fail "the install kept a local edit"
 grep -qx 'mise x -- npm ci --silent' "$WORK/calls" || fail "the installer didn't install dependencies: $(cat "$WORK/calls")"
 grep -qx 'systemctl --user restart t3-placement-mcp.service' "$WORK/calls" || fail "the installer didn't restart the unit: $(cat "$WORK/calls")"
-# coord runs t3-pr-watch from any cwd with whatever PATH it has.
+# coord runs t3-pr-watch from any cwd with whatever PATH it has; the double space shows the thread stays one argument.
 rm -f "$WORK/calls"
-(cd / && env -i HOME="$home" PATH=/usr/bin:/bin "$home/.local/bin/t3-pr-watch" --thread 't 1' --url u) ||
+(cd / && env -i HOME="$home" PATH=/usr/bin:/bin "$home/.local/bin/t3-pr-watch" --thread 't  1' --url u) ||
     fail "t3-pr-watch failed from / with a minimal PATH"
-grep -qx "mise x -C $install -- node $install/src/t3-pr-watch.mjs --thread t 1 --url u" "$WORK/calls" ||
+grep -qx "mise x -C $install -- node $install/src/t3-pr-watch.mjs --thread t  1 --url u" "$WORK/calls" ||
     fail "t3-pr-watch didn't run the install's script under its mise: $(cat "$WORK/calls")"
 run_installer darwin tkol "$pinned" || fail "the installer failed on tkol: $(cat "$WORK/install.out")"
 grep -qx 'mise x -- pitchfork restart t3-placement-mcp' "$WORK/calls" || fail "the installer didn't restart tkol's job: $(cat "$WORK/calls")"
