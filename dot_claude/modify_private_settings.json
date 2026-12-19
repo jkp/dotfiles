@@ -44,6 +44,8 @@
 {{-   $_ := set $hooks "PreToolUse" (concat (get $hooks "PreToolUse" | default list) $pre) -}}
 {{-   $post := dict "matcher" "mcp__t3-code__t3_thread_launch|mcp__t3-code__pull_request_merge|mcp__t3-code__set_issue_state" "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" (printf "claude PostToolUse %s" $pin)) "timeout" 5)) -}}
 {{-   $_ := set $hooks "PostToolUse" (append (get $hooks "PostToolUse" | default list) $post) -}}
+{{-   $stop := dict "hooks" (list (dict "type" "command" "command" (includeTemplate "coord-hook-command" (printf "claude Stop %s" $pin)) "timeout" 5)) -}}
+{{-   $_ := set $hooks "Stop" (append (get $hooks "Stop" | default list) $stop) -}}
 {{- end -}}
 {{- if or $hooks (hasKey $out "hooks") }}{{ $_ := set $out "hooks" $hooks }}{{ end -}}
 {{- if and (trim $in) (eq (toJson $s) (toJson $out)) -}}
