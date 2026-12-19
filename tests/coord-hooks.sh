@@ -201,8 +201,10 @@ for harness, hooks in (('claude', json.loads((w / 'c-on').read_text())['hooks'])
                 if 'coord hook ' in h['command']:
                     print(f"{harness}\t{event}\t{h['command']}")
 PY
-[[ "$(cut -f1,2 "$WORK/commands" | sort -u | wc -l)" -eq "$(wc -l <"$WORK/commands")" ]] && [[ -s "$WORK/commands" ]] \
-    || fail "expected one coord command per harness and event, got: $(cat "$WORK/commands")"
+# Each harness hands coord the events it acts on, once each: Stop is the worker hand-back gate (Antigravity has none).
+[[ "$(cut -f1,2 "$WORK/commands" | sort | paste -sd' ')" == "$(printf '%s\t%s\n' antigravity PostToolUse antigravity PreToolUse \
+    claude PostToolUse claude PreToolUse claude Stop codex PostToolUse codex PreToolUse codex Stop | paste -sd' ')" ]] \
+    || fail "coord hooks per harness and event are wrong: $(cut -f1,2 "$WORK/commands")"
 PIN="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["tools"]["github:jkp/coord"])' \
     "$HERE/dot_config/mise/conf.d/coord.toml")"
 pinned="$WORK/on-home/.local/share/mise/installs/github-jkp-coord/$PIN/coord"
