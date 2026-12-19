@@ -86,6 +86,21 @@ PY
             render on "$tpl" "$block" <"$FIX/$fixture" >"$WORK/${p}fresh"
             render on "$tpl" "$block" <"$WORK/${p}v1" >"$WORK/${p}up"
             cmp -s "$WORK/${p}fresh" "$WORK/${p}up" || fail "$name: applying v2 over v1 left v1 behind: $(diff "$WORK/${p}fresh" "$WORK/${p}up")"
+            if [[ "$name" == codex ]]; then
+                # v1's Codex template predates coord's Stop group, so it refuses rather than leave the group
+                # untracked; deleting that group and its trust table is the manual step before a rollback.
+                ! render on "$tpl" "$block" "$v1_src" <"$WORK/${p}up" >/dev/null 2>&1 \
+                    || fail "codex: rolling back to v1 kept coord's Stop group instead of refusing"
+                python3 - "$WORK/${p}up" <<'PY'
+import re, sys
+p = sys.argv[1]
+s = open(p).read()
+s, groups = re.subn(r"\n\[\[hooks\.Stop\]\]\n\n\[\[hooks\.Stop\.hooks\]\]\n(?:[A-Za-z_]+ = [^\n]*\n)*", "", s)
+s, tables = re.subn(r'\n\[hooks\.state\."[^"\n]*/config\.toml:stop:0:0"\]\n(?:[^\[\n][^\n]*\n)*', "", s)
+assert (groups, tables) == (1, 1), (groups, tables)
+open(p, 'w').write(s)
+PY
+            fi
             render on "$tpl" "$block" "$v1_src" <"$WORK/${p}up" >"$WORK/${p}back"
             cmp -s "$WORK/${p}v1" "$WORK/${p}back" || fail "$name: rolling back to v1 left v2 behind: $(diff "$WORK/${p}v1" "$WORK/${p}back")"
         done
@@ -101,11 +116,11 @@ import hashlib, json, pathlib, sys, tomllib
 w, cfg = pathlib.Path(sys.argv[1]), sys.argv[2]
 for name, block in (('x-on', False), ('x-block', True)):
     d = tomllib.loads((w / name).read_text())
-    for event, label in (('PreToolUse', 'pre_tool_use'), ('PostToolUse', 'post_tool_use')):
+    for event, label in (('PreToolUse', 'pre_tool_use'), ('PostToolUse', 'post_tool_use'), ('Stop', 'stop')):
         [g] = [g for g in d['hooks'][event] if 'coord hook ' in g['hooks'][0]['command']]
         [h] = g['hooks']
         assert ('onFailure' in h) == (block and event == 'PreToolUse'), (name, h)
-        ident = {'event_name': label, 'hooks': [{'async': False, **h}], 'matcher': g['matcher']}
+        ident = {'event_name': label, 'hooks': [{'async': False, **h}]} | ({'matcher': g['matcher']} if 'matcher' in g else {})
         want = 'sha256:' + hashlib.sha256(json.dumps(ident, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
         assert d['hooks']['state'][f'{cfg}:{label}:0:0']['trusted_hash'] == want, (name, event)
 PY
@@ -115,10 +130,12 @@ if command -v codex >/dev/null && command -v node >/dev/null; then
     for variant in x-on x-block; do
         cp "$WORK/$variant" "$codex_toml"
         CODEX_HOME="$DEST/.codex" node "$HERE/tests/codex-hooks-list.mjs" "$WORK/proj" | python3 -c '
-import json, sys
+import json, sys, tomllib
+rendered = tomllib.load(open(sys.argv[1], "rb"))["hooks"]
+want = sum("coord hook " in g["hooks"][0]["command"] for gs in rendered.values() if isinstance(gs, list) for g in gs)
 coord = [h for h in json.load(sys.stdin) if "coord hook " in h["command"]]
-assert len(coord) == 2 and all(h["trustStatus"] == "trusted" for h in coord), coord
-' || fail "Codex itself doesn't trust the rendered coord hooks ($variant)"
+assert want and len(coord) == want and all(h["trustStatus"] == "trusted" for h in coord), (want, coord)
+' "$WORK/$variant" || fail "Codex itself doesn't trust the rendered coord hooks ($variant)"
     done
     echo "PASS: Codex trusts the rendered coord hooks"
 else
@@ -178,13 +195,16 @@ w = pathlib.Path(sys.argv[1])
 for harness, hooks in (('claude', json.loads((w / 'c-on').read_text())['hooks']),
                        ('codex', tomllib.loads((w / 'x-on').read_text())['hooks']),
                        ('antigravity', json.loads((w / 'a-on').read_text())['coord'])):
-    for event in ('PreToolUse', 'PostToolUse'):
-        for g in hooks[event]:
+    for event, groups in hooks.items():
+        for g in groups if isinstance(groups, list) else []:
             for h in g['hooks']:
                 if 'coord hook ' in h['command']:
                     print(f"{harness}\t{event}\t{h['command']}")
 PY
-[[ "$(wc -l <"$WORK/commands")" -eq 6 ]] || fail "expected 6 coord commands, got: $(cat "$WORK/commands")"
+# Each harness hands coord the events it acts on, once each: Stop is the worker hand-back gate (Antigravity has none).
+[[ "$(cut -f1,2 "$WORK/commands" | sort | paste -sd' ')" == "$(printf '%s\t%s\n' antigravity PostToolUse antigravity PreToolUse \
+    claude PostToolUse claude PreToolUse claude Stop codex PostToolUse codex PreToolUse codex Stop | paste -sd' ')" ]] \
+    || fail "coord hooks per harness and event are wrong: $(cut -f1,2 "$WORK/commands")"
 PIN="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["tools"]["github:jkp/coord"])' \
     "$HERE/dot_config/mise/conf.d/coord.toml")"
 pinned="$WORK/on-home/.local/share/mise/installs/github-jkp-coord/$PIN/coord"
@@ -219,8 +239,8 @@ while IFS=$'\t' read -r harness event command; do
     [[ $rc -eq 0 && -z "$out$err" ]] || fail "$harness $event without coord didn't pass a delegation: rc=$rc $out $err"
     for payload in "$merge" "${merge/pull_request_merge/t3_thread_launch}" '{"toolCall":{"name":"mcp_t3-code_tool_call","args":{"name":"create_threads"}}}'; do
         run "$WORK/bare-home" "$command" "$payload"
-        if [[ "$event" == PostToolUse ]]; then
-            [[ $rc -eq 0 && -z "$out$err" ]] || fail "$harness PostToolUse without coord didn't pass: rc=$rc $out $err"
+        if [[ "$event" != PreToolUse ]]; then
+            [[ $rc -eq 0 && -z "$out$err" ]] || fail "$harness $event without coord didn't pass: rc=$rc $out $err"
         elif [[ "$harness" == antigravity ]]; then
             [[ $rc -eq 0 && "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["decision"])' "$out")" == deny ]] \
                 || fail "antigravity without coord didn't deny $payload: rc=$rc $out"

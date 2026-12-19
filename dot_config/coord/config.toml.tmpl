@@ -1,7 +1,7 @@
 # coord's config, from .chezmoidata.yaml (coord.hosts). coord refuses a whole config
 # with a key it doesn't know, so add keys only after the binary that reads them.
 {{- /* The pin's floor is the first coord that reads this config; below it the render fails. */ -}}
-{{- $_ := includeTemplate "coord-pin" . }}
+{{- $pin := includeTemplate "coord-pin" . }}
 {{- if index .coord.hosts .chezmoi.hostname }}
 {{- /* Declared store hosts (coord.hosts.<hostname> = true) read the store address from the
        first [host:port] INI section header in ~/.config/beads/credentials (provisioned by
@@ -76,6 +76,11 @@ verify = "check:test,test-macos"
 verify = "check:ci-ok"
 
 [repos."supertest-ai/network-config"]
+{{- /* coord after 0.4.14 (jkp/coord#117) reads attest-independent; 0.4.14 rejects the whole config over it. */}}
+{{- if semverCompare "> 0.4.14" $pin }}
+# Its AGENTS.md wants the review recorded by a thread other than the PR author (supertest-ai/network-config#252).
+review = "attest-independent"
+{{- end }}
 verify = "check:Validate Ansible"
 status = true
 

@@ -14,6 +14,13 @@ git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$dir" -c creden
 git -C "$dir" grep -q loopbackPeerUid "$rev" -- src/http-server.mjs || { echo "t3-placement: $rev predates the same-user check; pin a later commit" >&2; exit 1; }
 git -C "$dir" checkout -q --force --detach "$rev"
 (cd "$dir" && "$HOME/.local/bin/mise" trust -q && "$HOME/.local/bin/mise" install -q && "$HOME/.local/bin/mise" x -- npm ci --silent)
+# t3-pr-watch on PATH: when a worker hands a PR back, coord runs it to register the coordinator's PR
+# watch, from any cwd and with a minimal PATH:
+# mise and t3 live in ~/.local/bin. Written then renamed, so a running caller never reads half a file.
+bin="$HOME/.local/bin/t3-pr-watch"
+printf '#!/bin/sh\nexport PATH="$HOME/.local/bin:$PATH"\nexec mise x -C "%s" -- node "%s/src/t3-pr-watch.mjs" "$@"\n' "$dir" "$dir" >"$bin.tmp"
+chmod 755 "$bin.tmp"
+mv -f "$bin.tmp" "$bin"
 {{- if eq .chezmoi.os "linux" }}
 # Reruns when the unit changes too: {{ includeTemplate "dot_config/systemd/user/t3-placement-mcp.service.tmpl" . | sha256sum }}.
 # Linger keeps it running after logout.

@@ -39,7 +39,7 @@ nicely:
 # scripts/register-node.mjs, run daily on tkol by the t3-placement-register pitchfork job,
 # writes the sessions and host entries.
 t3Placement:
-  rev: cc3235a5f453e2fea5bbfe9d9a52bef23daf92d8
+  rev: dc4bbe27b455ca5619f28a4373c20ccba9d76b86
   hosts:
     - tkol
     - orchestra

@@ -63,25 +63,23 @@ condition; if that fails, park the slice and ask Jamie once with what was tried.
 
 ## Delegate
 
-There is one primitive: `delegate_task`. A child returns its result on
-its own, so it carries no key or title. Ask `t3-placement`
+Delegate with `delegate_task`; coord delivers a worker's hand-back whatever
+launched it, so a child carries no key or title. Ask `t3-placement`
 (`choose_delegate_environment`) where to run each slice before launch.
-Cross-project work goes to another host (T3 refuses same-host
-cross-project delegates). If a rare same-host cross-project `leaf:`
-thread is unavoidable on `tkol`, settle or archive it right after
-accepting its result. Leaves (`delegate_task` children and `leaf:`
-threads) stay inside one repository, never open initiatives, and never launch threads
-(`t3_thread_launch`); when they hit an external or cross-repo blocker,
-they stop and hand it back to you.
+Cross-project work goes to another host (T3 refuses same-host cross-project
+delegates). If a rare same-host cross-project `leaf:` thread is unavoidable
+on `tkol`, settle or archive it right after accepting its result. Leaves
+(`delegate_task` children and `leaf:` threads) stay inside one repository,
+never open initiatives, and never launch threads (`t3_thread_launch`); when
+they hit an external or cross-repo blocker, they stop and hand it back.
 
-The brief comes from coord. `coord brief worker --initiative <key>`
-prints the pipeline and reply shape; add only the goal, scope, done
-condition and environment checks. Workers run `mise run review` and
-`coord attest review --pr <n>` before returning a reviewed PR and head.
-Then delegate one gate child with `coord brief gate --pr <owner>/<name>#<n> --head <sha> --initiative <key>`:
-it judges, records the verdict and merges on PASS (running `mise run review`
-only when the review attestation is missing or stale). Never gate a PR you or
-your worker wrote, and never merge around a verdict.
+The briefs come from coord. `coord brief worker --initiative <key>` prints
+the pipeline and reply shape; add only the goal, scope, done condition and
+environment checks. A worker's approving `coord attest review` is its
+hand-back: coord registers your PR watch and messages you
+`[coord hand-back]` with the gate command. From there
+`coord brief coordinator` says how to gate and merge. Never wait on CI, never gate a PR you or your worker
+wrote, and never merge around a verdict.
 
 Placement picks the model: `choose_delegate_environment` with `role`
 `builder`, or `reviewer` for reviews, gates and debugging (a `ladder` for
@@ -140,11 +138,13 @@ the question is whether something is wanted at all, ask and wait.
 
 ## While work runs
 
-Results arrive as wakes: one per finished child. Beyond the launch
-check, keep no timer and run no sweep. On each wake, read the record,
-act on the result (accept, rework with a stop condition, gate its PR or
-launch what it unblocked), update the record, and end the turn without
-a status message.
+Results arrive as wakes: finished children, hand-backs, PR watches, and
+`coord-reconciler` naming the command for a stalled PR step (gate not
+started, `coord verdict carry` after a head move, passed but unmerged); two
+unanswered wakes on one step set Needs Jamie. Keep no timer beyond the
+launch check and run no sweep. On each wake, read the record, act on it
+(accept, rework with a stop condition, gate or merge its PR, or launch what
+it unblocked), update the record, and end the turn without a status message.
 
 When a worker returns an external or cross-repo blocker, check
 `coord status`: message an existing owner (`t3_thread_send`) or launch a
