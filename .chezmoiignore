@@ -167,6 +167,15 @@ load-pitchfork.sh
 .config/systemd/user/dotfiles-apply.timer
 {{ end }}
 
+# nicely event export only on the hosts listed in .chezmoidata.yaml (nicelyExport); its units on Linux only.
+{{ if not (hasKey .nicelyExport .chezmoi.hostname) }}
+.local/bin/export-nicely-events
+{{ end }}
+{{ if not (and (eq .chezmoi.os "linux") (hasKey .nicelyExport .chezmoi.hostname)) }}
+.config/systemd/user/nicely-export.service
+.config/systemd/user/nicely-export.timer
+{{ end }}
+
 # nicely only on the hosts listed in .chezmoidata.yaml (nicely.hosts).
 {{ if not (has .chezmoi.hostname .nicely.hosts) }}
 .config/mise/conf.d/nicely.toml
