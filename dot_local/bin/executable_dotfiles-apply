@@ -46,11 +46,12 @@ apply_commit() {
     local exclude=""
     [ "$(uname)" = Darwin ] || exclude=--exclude=encrypted
     # --no-tty and no stdin: a prompt (a file changed since chezmoi wrote it) fails the run, never waits.
+    # --init: the config follows the commit too, so its umask holds before anything is written.
     # The commit's own chezmoi pin, so a host needs no chezmoi on PATH or pinned before its first apply.
     local chezmoi
     chezmoi="$(sed -nE 's/^chezmoi = "([^"]+)".*/\1/p' "$tmp/dot_config/mise/config.toml")"
     # shellcheck disable=SC2086 # exclude is empty or one flag
-    DOTFILES_APPLY=1 DOTFILES_APPLY_RESTART_PITCHFORK="$state/restart-pitchfork" mise x "chezmoi@${chezmoi:?no chezmoi pin in dot_config/mise/config.toml}" -- chezmoi apply --no-tty --source "$tmp" $exclude
+    DOTFILES_APPLY=1 DOTFILES_APPLY_RESTART_PITCHFORK="$state/restart-pitchfork" mise x "chezmoi@${chezmoi:?no chezmoi pin in dot_config/mise/config.toml}" -- chezmoi apply --init --no-tty --source "$tmp" $exclude
     cd ~ && mise install -q
 }
 

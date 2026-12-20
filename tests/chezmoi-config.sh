@@ -40,6 +40,19 @@ for cmd in status diff "apply --dry-run"; do
 done
 echo "PASS: linux status, diff, and apply --dry-run skip encrypted files"
 
+# An apply from a caller with a loose umask (agent shells run 0002) writes the modes a 022 one does,
+# so the next apply finds nothing changed behind its back.
+mkdir -p "$WORK/umask-src/dot_config/systemd/user"
+echo x > "$WORK/umask-src/dot_config/systemd/user/x.service"
+for os in darwin linux; do
+    render "$os" > "$WORK/$os.toml"; mkdir -p "$WORK/umask-$os"
+    out="$( (umask 0002; chezmoi --source "$WORK/umask-src" --config "$WORK/$os.toml" --destination "$WORK/umask-$os" \
+        --persistent-state "$WORK/umask-$os.boltdb" apply --no-tty </dev/null 2>&1) )" || fail "$os apply failed: $out"
+    got="$(stat -c %a "$WORK/umask-$os/.config/systemd/user" 2>/dev/null || stat -f %Lp "$WORK/umask-$os/.config/systemd/user")"
+    [[ "$got" == 755 ]] || fail "$os config let a 0002 umask make a directory $got"
+done
+echo "PASS: applies write the same modes whatever the caller's umask"
+
 # kanata.mode: explicit KANATA_MODE wins, then stored data, then "always" for a
 # machine that already has the always-on daemon (tkol), else prompt (TTY, default always) or,
 # with no terminal to choose in, the safe "active-user".

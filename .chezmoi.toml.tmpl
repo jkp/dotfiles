@@ -1,4 +1,6 @@
-{{- /* Only macOS manages encrypted files; Linux applies with --exclude=encrypted. */ -}}
+# Modes never depend on the caller's umask (often 0002 in tool shells): every apply writes the same ones.
+umask = 0o22
+{{/* Only macOS manages encrypted files; Linux applies with --exclude=encrypted. */ -}}
 {{- if eq .chezmoi.os "darwin" -}}
 {{- /* kanata.mode: always (root daemon at boot), active-user (only while this
        user owns the console; shared Macs) or off. KANATA_MODE wins, then the
