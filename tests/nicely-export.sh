@@ -57,8 +57,11 @@ for machine in "linux supertest-dev-01" "linux some-box" "darwin some-mac"; do
     if pitchfork_jobs "$1" "$2" | grep -q nicely-export; then fail "$machine runs the pitchfork job"; fi
 done
 
-# Run orchestra's helper against a synthetic home: a stub mise and a stub exporter that prints a record.
-cz linux orchestra -- cat "$WORK/home/$bin" >"$WORK/helper"
+# Run this OS's helper (its real timeout: GNU timeout on Linux, Homebrew's gtimeout on macOS) against a
+# synthetic home: a stub mise and a stub exporter that prints a record.
+if [ "$(uname)" = Darwin ]; then native="darwin tkol"; else native="linux orchestra"; fi
+# shellcheck disable=SC2086 # two words: os hostname
+cz $native -- cat "$WORK/home/$bin" >"$WORK/helper"
 fake="$WORK/fake"
 checkout="$(sed -n 's|^checkout="\$HOME/\(.*\)"$|\1|p' "$WORK/helper")"
 [ -n "$checkout" ] || fail "can't find the helper's checkout"
@@ -77,7 +80,7 @@ grep -q 'export_dev_nicely_events.py' "$WORK/err" || fail "the missing exporter 
 mkdir -p "$fake/$checkout/tools/repo-scripts/src/supertest_repo_scripts"
 touch "$fake/$checkout/tools/repo-scripts/src/supertest_repo_scripts/export_dev_nicely_events.py"
 run || fail "the helper fails with its prerequisites: $(cat "$WORK/err")"
-[ "$(cat "$fake/args")" = "-m supertest_repo_scripts.export_dev_nicely_events --host orchestra" ] ||
+[ "$(cat "$fake/args")" = "-m supertest_repo_scripts.export_dev_nicely_events --host ${native#* }" ] ||
     fail "the exporter got: $(cat "$fake/args")"
 [ ! -s "$WORK/out" ] || fail "exporter stdout reaches the log: $(cat "$WORK/out")"
 grep -qx exporter-error "$WORK/err" || fail "exporter errors don't reach the log"
