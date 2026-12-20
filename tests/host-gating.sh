@@ -1,6 +1,6 @@
 #!/bin/bash
 # Machine-specific config is opt-in by hostname in .chezmoidata.yaml (jobs,
-# scratch). Whatever tkol gets only because it is listed there must reach no
+# scratch, vouch). Whatever tkol gets only because it is listed there must reach no
 # other machine: not Linux, not an unlisted Mac.
 #
 #   ./tests/host-gating.sh
@@ -35,8 +35,21 @@ done
 
 grep -q '^pitchfork' "$HERE/dot_config/mise/config.toml" && fail "pitchfork is pinned for every machine"
 
+# vouch.hosts: what a listed agent host gets only because it is listed reaches no other machine.
+for h in $(chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" execute-template '{{ .vouch.hosts | join " " }}' </dev/null); do
+    vouch="$(comm -23 <(managed linux "$h") <(managed linux "$h" ',"vouch":{"hosts":[]}'))"
+    for anchor in .config/mise/conf.d/vouch.toml .agents/skills/vouch-access/SKILL.md .claude/skills/vouch-access; do
+        grep -qx "$anchor" <<<"$vouch" || fail "$h's vouch.hosts entry doesn't bring $anchor: $vouch"
+    done
+    for machine in "darwin tkol" "linux some-box"; do
+        # shellcheck disable=SC2086 # two words: os hostname
+        leaked="$(comm -12 <(managed $machine) <(printf '%s\n' "$vouch"))"
+        [ -z "$leaked" ] || fail "$machine gets vouch-only config: $leaked"
+    done
+done
+
 if managed darwin tkol | grep -Fx 'enable-tart-runners-softnet.sh' >/dev/null; then
     fail "chezmoi still manages Softnet privilege setup"
 fi
 
-echo "PASS: tkol-only config reaches no other machine (linux, unlisted Mac)"
+echo "PASS: tkol-only and vouch-only config reach no other machine"
