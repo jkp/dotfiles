@@ -27,7 +27,13 @@ configuration through a PR. Never fix TKOL's state through vouch unless Jamie as
 
 ```sh
 vouch ssh tkol --minutes 2 --why "<one plain sentence: what you need and why>" \
-  --thread "<https link to this thread, PR or issue>" -- '<one command>'
+  --thread "https://github.com/<owner>/<repo>/pull/<n>" -- '<one command>'
+```
+
+With no safe https link to give, leave `--thread` out:
+
+```sh
+vouch ssh tkol --minutes 2 --why "<one plain sentence: what you need and why>" -- '<one command>'
 ```
 
 - **Minimal command.** The smallest read-only command that answers the question. Put it in one
@@ -36,7 +42,14 @@ vouch ssh tkol --minutes 2 --why "<one plain sentence: what you need and why>" \
   needed for the one answer.
 - **Minimal time.** `--minutes` as short as the command needs (default 5; TKOL caps it).
 - **Honest reason.** `--why` says what you will learn or do, in words Jamie can judge at a glance.
-  Always pass `--thread` when you have a link.
+- **A thread link the broker accepts, or none.** The broker refuses any `--thread` that is not an
+  `https://` link, and a refused request never reaches Jamie. Pass the PR, issue or other https
+  page this work belongs to, if there is one and it holds no secret; otherwise leave `--thread`
+  out. Never make a link up.
+  - The exact `t3-thread://v2/<environment UUID>/<thread id>` link of the T3 thread that started
+    this work is better, but only once Jamie, or this skill, says the broker accepts it. Take it
+    as T3 gives it; never assemble one from IDs. The vouch CLI's version says nothing about what
+    the broker accepts.
 - **Run it in the foreground with a long enough timeout.** `vouch` waits up to 2 minutes for the
   approval, then for the command. Give your shell tool a timeout of at least 5 minutes (300000 ms),
   or it kills the request while Jamie is approving it. Do not run it in the background.
@@ -50,7 +63,7 @@ vouch ssh tkol --minutes 2 --why "<one plain sentence: what you need and why>" \
 | the command's own | it ran | use the output |
 | 77 | denied | stop. Do not ask again for this, reworded or not. Tell Jamie what you needed and wait |
 | 75 | nobody approved within 2 minutes | stop. Do not ask again on your own. Tell Jamie, and ask again only if he says so |
-| 70 | the broker refused or something failed | report the message. Do not retry in a loop |
+| 70 | the broker refused or something failed | stop and report the message. Do not send the request again, changed or not (dropping or swapping `--thread` included) |
 | 64 | bad usage | fix the call once |
 | 255 | ssh failed, or the time ran out | report it. Ask again only if the command never ran and Jamie agrees |
 
