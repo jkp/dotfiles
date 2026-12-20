@@ -187,7 +187,7 @@ for harness, forms in names.items():
                 bad.append((harness, event, tool, want))
 assert not bad, bad
 PY
-echo "PASS: each harness sends coord exactly the launch, merge, organize, delegate and question calls, and the question answers"
+echo "PASS: each harness sends coord exactly the launch, merge, organize, delegate and question calls, and the answers to those questions"
 
 # --- The rendered commands: kill switches, the pinned coord, and the fallback without it ------------------
 python3 - "$WORK" >"$WORK/commands" <<'PY'
