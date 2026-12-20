@@ -163,7 +163,7 @@ retry = true
 {{- if hasKey .nicelyExport .chezmoi.hostname }}
 
 # Exports finished UTC days of privacy-filtered nicely events (.chezmoidata.yaml nicelyExport).
-# Create-only uploads behind a catch-up marker, so a run missed while asleep and fired on wake is safe.
+# Each run resumes after the last day it exported and uploads are create-only, so a run fired late on wake is safe.
 [daemons.nicely-export]
 run = "{{ .chezmoi.homeDir }}/.local/bin/export-nicely-events"
 cron = "0 45 4 * * *"
