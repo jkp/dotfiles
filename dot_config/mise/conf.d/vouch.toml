@@ -1,0 +1,8 @@
+# Only on vouch hosts (.chezmoidata.yaml: vouch.hosts). jkp/vouch is private, like coord:
+# a machine without a token that reads it would fail `mise install`.
+[tools]
+"github:jkp/vouch" = "0.1.0"
+
+# The broker; the vouch shim sets it, so agent shells need no mise activation.
+[env]
+VOUCH_URL = "https://vouch.bicorn-sirius.ts.net"

@@ -174,6 +174,13 @@ load-pitchfork.sh
 .t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/skills/configuring-tasks
 {{ end }}
 
+# vouch only on the hosts listed in .chezmoidata.yaml (vouch.hosts).
+{{ if not (has .chezmoi.hostname .vouch.hosts) }}
+.config/mise/conf.d/vouch.toml
+.agents/skills/vouch-access
+.claude/skills/vouch-access
+{{ end }}
+
 # Antigravity shared instructions and skills directory on nicely or coord hosts.
 {{ if not (or (has .chezmoi.hostname .nicely.hosts) (hasKey .coord.hosts .chezmoi.hostname)) }}
 .t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/AGENTS.md
