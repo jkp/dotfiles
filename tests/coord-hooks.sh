@@ -181,12 +181,13 @@ for harness, forms in names.items():
                 if hits(harness, event, form(tool)) != want:
                     bad.append((harness, event, form(tool), want))
     for tool in asks[harness] + ['Bash', 'AskUserQuestionExtra']:
-        for event, want in (('PreToolUse', tool in asks[harness]), ('PostToolUse', False)):
+        want = tool in asks[harness]
+        for event in ('PreToolUse', 'PostToolUse'):
             if hits(harness, event, tool) != want:
                 bad.append((harness, event, tool, want))
 assert not bad, bad
 PY
-echo "PASS: each harness sends coord exactly the launch, merge, organize, delegate and question calls"
+echo "PASS: each harness sends coord exactly the launch, merge, organize, delegate and question calls, and the answers to those questions"
 
 # --- The rendered commands: kill switches, the pinned coord, and the fallback without it ------------------
 python3 - "$WORK" >"$WORK/commands" <<'PY'
