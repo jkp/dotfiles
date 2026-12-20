@@ -7,7 +7,8 @@ description: Ask Jamie to approve running one command on TKOL (his Mac) through 
 
 `vouch ssh` asks Jamie, on his phone, to let this machine run **one command** on TKOL as the
 low-privilege account `vouch-agent`. He sees the exact command, your reason and your thread link,
-and approves with Face ID. On approval `vouch` runs the command through the broker and exits with
+and approves with Face ID. On approval `vouch` runs the command through the broker (vouchd, the
+service that asks for approval and carries the connection to TKOL) and exits with
 its exit code. Nothing else changes hands: no shell, no key you keep, no second command.
 
 ## When to ask
@@ -15,7 +16,7 @@ its exit code. Nothing else changes hands: no shell, no key you keep, no second 
 Ask only when all of these hold:
 
 - the task needs something that exists only on TKOL (a log, a process list, a launchd job's state);
-- you cannot get it another way: a repo, a PR, CI, coord, a status page, or asking Jamie in the thread;
+- you cannot get it another way: a repo, a PR, CI, the coordination store (`coord status`), a status page, or asking Jamie in the thread;
 - one non-interactive command answers it.
 
 Do not ask for convenience, for exploration, or "in case". If the fix belongs in configuration

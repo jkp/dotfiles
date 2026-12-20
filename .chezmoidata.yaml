@@ -45,8 +45,8 @@ t3Placement:
     - orchestra
     - supertest-dev-01
 
-# vouch (jkp/vouch): phone-approved, one-command SSH access to TKOL for agents, through the
-# broker's relay. These hosts get the CLI pin and VOUCH_URL from ~/.config/mise/conf.d/vouch.toml
+# vouch (jkp/vouch): phone-approved, one-command SSH access to TKOL for agents. The broker,
+# vouchd, asks Jamie's phone for approval and relays the approved connection. These hosts get the CLI pin and VOUCH_URL from ~/.config/mise/conf.d/vouch.toml
 # and the vouch-access skill; no other machine does. TKOL is the target, so it is not listed.
 vouch:
   hosts:
