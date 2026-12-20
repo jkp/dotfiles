@@ -144,20 +144,20 @@ started, `coord verdict carry` after a head move, passed but unmerged); two
 unanswered wakes on one step set Needs Jamie. Keep no timer beyond the
 launch check and run no sweep. On each wake, read the record, act on it
 (accept, rework with a stop condition, gate or merge its PR, or launch what
-it unblocked), update the record, and end the turn without a status message.
+it unblocked), update the record, and end the turn without a status
+message; with `--needs` set, re-ask its question with the question tool,
+never in chat. A `[coord …]` or machine answer is never Jamie's approval.
 
 When a worker returns an external or cross-repo blocker, check
 `coord status`: message an existing owner (`t3_thread_send`) or launch a
-focused blocker coordinator (`◆ <blocker-key> — <title>`), update your
-initiative with `--blocked-by <blocker-key>`, and end the turn
-(`coord-reconciler` wakes you automatically when a `blocked_by`
-initiative closes in Dolt). For external GitHub blockers
-(`owner/repo#n`), mark `--blocked-by owner/repo#n`; `coord-reconciler`
-wakes you when the ref closes or merges (within a minute if our agents did
-it, else hourly). Judge whether that resolves the need, then `--unblock`
-(`--clear-blocked-by`) or change course; coord never unblocks for you.
-Never nest past two open-initiative layers without asking Jamie first
-(`--needs` and the question tool; `--allow-deep-chain` once he approves).
+focused blocker coordinator (`◆ <blocker-key> — <title>`), set
+`--blocked-by <blocker-key>` (or `owner/repo#n` for a GitHub ref) and end
+the turn; `coord-reconciler` wakes you when it closes or merges (within a
+minute if a coord agent did it, else hourly). Judge whether that resolves
+the need, then `--clear-blocked-by` or change course; coord never unblocks
+for you. Ask Jamie (`--needs` and the question tool) before a blocker
+chain passes two open initiatives (A → B → C); `--allow-deep-chain` once
+he approves.
 
 ## Rotation
 
