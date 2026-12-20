@@ -95,6 +95,18 @@ run = "{{ .chezmoi.homeDir }}/.local/bin/scratch-volume check {{ dig .chezmoi.ho
 cron = "0 0 6 * * Sun"
 {{ $onFail }}
 {{- end }}
+{{- if has "littlesnitch-monitor-restart" $jobs }}
+
+# Little Snitch 7.0 (8100)'s Network Monitor app leaks about 13 GB a day, which
+# fills swap. Restarting it frees that; the network filter is a separate process,
+# so traffic is unaffected. A Monitor that isn't running is left alone.
+# [/] keeps pkill -f from matching this job's own shell.
+# shortcut: a nightly restart, not a fix; remove once a Little Snitch update stops the leak.
+[daemons.littlesnitch-monitor-restart]
+run = "if pkill -f '[/]Little Snitch Network Monitor.app/'; then sleep 5; open -g -b at.obdev.littlesnitch.networkmonitor; fi"
+cron = "0 10 4 * * *"
+{{ $onFail }}
+{{- end }}
 {{- if has "backup-exclusions" $jobs }}
 
 # Drains requests to scan a checkout and runs the nightly Asimov sweep at 03:00.
