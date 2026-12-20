@@ -1,0 +1,8 @@
+# From the dotfiles (.chezmoidata.yaml nicelyExport): export the finished days' privacy-filtered
+# nicely events. Run by nicely-export.timer; see ~/.local/bin/export-nicely-events, which sets the timeout.
+[Unit]
+Description=Export privacy-filtered nicely events (nicely-export)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/export-nicely-events

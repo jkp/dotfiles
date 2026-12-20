@@ -53,6 +53,13 @@ vouch:
     - orchestra
     - supertest-dev-01
 
+# Daily privacy-filtered export of dev-machine nicely events (supertest-ai/supertest's
+# export_dev_nicely_events). Each opted-in host maps to its supertest checkout, relative to $HOME;
+# other hosts get nothing. A Mac runs it as a pitchfork job, Linux as a user systemd timer.
+nicelyExport:
+  tkol: Work/tinyteam/verity
+  orchestra: Development/supertest
+
 # Agent plugins for Claude Code and Codex, from GitHub marketplaces.
 # modify_ templates declare them; run_onchange_after_install-agent-skills installs them.
 agentPlugins:

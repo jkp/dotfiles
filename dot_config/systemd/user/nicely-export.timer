@@ -1,0 +1,10 @@
+# From the dotfiles (.chezmoidata.yaml nicelyExport). Persistent: a run missed while the host was off fires on boot.
+[Unit]
+Description=Export privacy-filtered nicely events daily
+
+[Timer]
+OnCalendar=*-*-* 04:45:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

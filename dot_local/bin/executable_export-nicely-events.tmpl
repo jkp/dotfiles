@@ -1,0 +1,22 @@
+#!/bin/bash
+# Exports finished UTC days of this machine's privacy-filtered nicely events with supertest-ai/supertest's
+# export_dev_nicely_events. Its first run exports yesterday; later runs catch up from its marker, and
+# uploads are create-only, so rerunning is safe. From the dotfiles (.chezmoidata.yaml nicelyExport);
+# run daily by the nicely-export pitchfork job or systemd timer.
+set -euo pipefail
+
+checkout="$HOME/{{ index .nicelyExport .chezmoi.hostname }}"
+python=tools/repo-scripts/.venv/bin/python
+module=tools/repo-scripts/src/supertest_repo_scripts/export_dev_nicely_events.py
+cd "$checkout" 2>/dev/null || { echo "export-nicely-events: no supertest checkout at $checkout" >&2; exit 1; }
+for need in "$python" "$module"; do
+    [ -e "$need" ] || { echo "export-nicely-events: $checkout has no $need (sync main and tools/repo-scripts)" >&2; exit 1; }
+done
+# The same tools under launchd's and systemd's bare environments; mise x adds the checkout's gcloud and moon.
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# Nobody watches this run: gcloud fails rather than prompt.
+export CLOUDSDK_CORE_DISABLE_PROMPTS=1
+# stdout is discarded: only --dry-run prints records, and none may reach a scheduler log. Errors stay on stderr.
+exec {{ if eq .chezmoi.os "darwin" }}/opt/homebrew/bin/gtimeout{{ else }}/usr/bin/timeout{{ end }} --kill-after=30s 1200s \
+    "$HOME/.local/bin/mise" x -- "$python" -m supertest_repo_scripts.export_dev_nicely_events \
+    --host {{ .chezmoi.hostname }} </dev/null >/dev/null
