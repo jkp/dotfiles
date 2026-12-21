@@ -106,13 +106,15 @@ open**, record the exact deploy gap, and escalate to Jamie.
    - any parked decisions or external drafts awaiting his go-ahead (batched at
      the end).
 3. Once Jamie needs nothing further on this batch (or after he resolves the
-   final decision), close the initiative with `Open decisions:` on its own line
-   (`none`, or each deferred decision as `<decision> deferred until <review
-   trigger>` separated by `; `):
+   final decision), resolve `Unclear:` notes as `personal-coordinator` says, then
+   close the initiative with `Open decisions:` and `Unclear follow-up:` each on
+   its own line (`none`, or each deferred decision as `<decision> deferred until
+   <review trigger>` separated by `; `; `none`, or what was resolved with links):
 
    ```fish
    coord initiative close workflow-triage-MMDD --handoff '<what shipped>.
-   Open decisions: none'
+   Open decisions: none
+   Unclear follow-up: none'
    ```
 
    Then settle the thread with `t3_thread_organize(action="settle")`. Leave

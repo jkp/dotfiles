@@ -134,11 +134,14 @@ GitHub issue, a doc, or a message).
 
    ```fish
    coord initiative close example --handoff 'Delivered the reviewed changes.
-   Open decisions: none'
+   Open decisions: none
+   Unclear follow-up: none'
    ```
 
    List every still-open decision from §5 as
-   `<decision> deferred until <review trigger>`, separated by `;`.
+   `<decision> deferred until <review trigger>`, separated by `;`. A
+   coordinator first resolves `Unclear:` notes as `personal-coordinator`
+   says; `Unclear follow-up:` is `none` or what was resolved.
 4. Settle the thread (`t3_thread_organize(action="settle")`) — or report safe to archive outside T3.
 
 ## Shape

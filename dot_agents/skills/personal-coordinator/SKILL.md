@@ -178,13 +178,29 @@ several slices, have one bounded delegate exercise the combined result
 and the seams between slices. Say plainly what has been seen only on
 mocked data, and what is still blocked; never claim it met.
 
-Then close with a handoff that puts `Open decisions:` on its own line —
-`none`, or each deferred decision as `<decision> deferred until <review
-trigger>` separated by `; ` — and settle:
+Then resolve unclear code before you close:
+
+- **Collect.** Gather every `Unclear: <path>:<symbol>: <why>` line written
+  under the initiative: your own replies and every thread you or your
+  delegates spawned (delegates, gates, their children, recursively), read
+  with `t3_thread_read` so other hosts and providers count. Read
+  intermediate replies, not just final reports. Deduplicate by
+  `<path>:<symbol>`.
+- **Resolve.** If any remain, delegate one resolver (`delegate_task`,
+  worktree; one per repo if the notes span repos) as the last slice, briefed
+  from `resolver-brief.md` beside this skill. Gate and merge its PR like
+  any other slice.
+
+Then close with a handoff that puts `Open decisions:` and
+`Unclear follow-up:` each on its own line — decisions as `none` or each
+`<decision> deferred until <review trigger>` separated by `; `; unclear
+follow-up as `none` or what was resolved, with PR and issue URLs.
+`coord initiative close` refuses a handoff without either line. Then settle:
 
 ```fish
 coord initiative close <key> --handoff '<what was delivered>.
-Open decisions: none'
+Open decisions: none
+Unclear follow-up: none'
 ```
 
 If a finished run taught you something that bears on a rule here, draft
