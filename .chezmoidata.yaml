@@ -58,9 +58,9 @@ vouch:
 # ~/.local/bin/coord, a fixed path to its coord shim for vouch's clean environment, never written over anything
 # else. Workers are told the alias and thread by their coordinator; nothing else reads this.
 coordInbox:
-  # The first coord release that reads [inbox]; older ones reject the whole config. Empty until that release
-  # exists, so no host gets [inbox] before then.
-  minCoord: ""
+  # The first coord release that reads [inbox]; older ones reject the whole config. Empty means no host gets
+  # [inbox] at all.
+  minCoord: "0.4.21"
   hosts:
     # <hostname>: target is the vouch alias that reaches it; t3 and coordShim are paths, relative ones under
     # its home (defaults .t3/bin/t3 and .local/share/mise/shims/coord).
