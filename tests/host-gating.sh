@@ -52,4 +52,63 @@ if managed darwin tkol | grep -Fx 'enable-tart-runners-softnet.sh' >/dev/null; t
     fail "chezmoi still manages Softnet privilege setup"
 fi
 
-echo "PASS: tkol-only and vouch-only config reach no other machine"
+# coordInbox: a cockpit gets ~/.local/bin/coord (a link to its coord shim) and, once minCoord is set and the coord
+# pin reaches it, [inbox] in coord's config. No other host gets either, and the link never replaces anything else.
+# shellcheck disable=SC2016 # a chezmoi template, not shell
+for h in $(chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" execute-template '{{ range $h, $a := .coordInbox.hosts }}{{ $h }} {{ end }}' </dev/null); do
+    inbox="$(comm -23 <(managed darwin "$h") <(managed darwin "$h" ",\"coordInbox\":{\"hosts\":{\"$h\":{\"target\":\"\"}}}"))"
+    [ "$inbox" = ".local/bin/coord" ] || fail "$h's coordInbox entry brings $inbox, not .local/bin/coord"
+done
+for machine in "linux orchestra" "linux supertest-dev-01" "linux some-box" "darwin agatas-mac"; do
+    # shellcheck disable=SC2086 # two words: os hostname
+    links="$(managed $machine)"
+    grep -Fx .local/bin/coord <<<"$links" >/dev/null && fail "$machine gets ~/.local/bin/coord"
+done
+
+# A cockpit with another name, alias, home, t3 (relative) and shim (absolute), as a Mac whose home is $ALT.
+ALT="$WORK/alt-home"
+mkdir -p "$ALT/.config/coord" "$ALT/.local/bin"
+current="$(chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" execute-template '{{ includeTemplate "coord-pin" . }}' </dev/null)"
+IFS=. read -r major minor patch <<<"${current%%+*}"
+cz() { # cz <minCoord> <hostname> <chezmoi args>...
+    local min="$1" host="$2"
+    shift 2
+    chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/alt.boltdb" \
+        --destination "$ALT" --no-tty \
+        --override-data "{\"chezmoi\":{\"os\":\"darwin\",\"hostname\":\"$host\",\"homeDir\":\"$ALT\"},
+            \"coordInbox\":{\"minCoord\":\"$min\",\"hosts\":{\"cockpit-a\":{\"target\":\"alias-b\",\"t3\":\"opt/t3\",\"coordShim\":\"/opt/mise/shims/coord\"}}},
+            \"coord\":{\"hosts\":{\"cockpit-a\":false,\"plain-c\":false}}}" "$@" </dev/null
+}
+link="$ALT/.local/bin/coord"
+cfg="$ALT/.config/coord/config.toml"
+
+for min in "" "$major.$minor.$((patch + 1))"; do # unset, or a release newer than the pin
+    conf="$(cz "$min" cockpit-a cat "$cfg")"
+    grep -Fx '[inbox]' <<<"$conf" >/dev/null && fail "cockpit-a gets [inbox] with minCoord '$min' and coord $current"
+done
+conf="$(cz "$current" cockpit-a cat "$cfg")"
+grep -Fx 'target = "alias-b"' <<<"$conf" >/dev/null || fail "cockpit-a's [inbox] doesn't name its alias: $conf"
+grep -Fx "t3_path = \"$ALT/opt/t3\"" <<<"$conf" >/dev/null || fail "cockpit-a's t3_path isn't its t3 under its home: $conf"
+conf="$(cz "$current" plain-c cat "$cfg")"
+grep -Fx '[inbox]' <<<"$conf" >/dev/null && fail "a coord host that isn't a cockpit gets [inbox]"
+[ "$(cz "$current" cockpit-a cat "$link")" = /opt/mise/shims/coord ] || fail "the cockpit's ~/.local/bin/coord doesn't point at its configured shim"
+
+# Never clobber: a file, or a link anywhere but the configured shim, stays unmanaged.
+echo mine >"$link"
+links="$(cz "$current" cockpit-a managed --include symlinks)"
+grep -Fx .local/bin/coord <<<"$links" >/dev/null && fail "chezmoi would replace a file at ~/.local/bin/coord"
+rm "$link"
+ln -s "$ALT/.local/share/mise/shims/coord" "$link"
+links="$(cz "$current" cockpit-a managed --include symlinks)"
+grep -Fx .local/bin/coord <<<"$links" >/dev/null && fail "chezmoi would repoint a ~/.local/bin/coord that isn't its link"
+rm "$link"
+
+# Idempotent: applying twice makes the link and config once, then reports nothing to do.
+for _ in 1 2; do cz "$current" cockpit-a apply --include files,symlinks "$link" "$cfg"; done
+[ "$(readlink "$link")" = /opt/mise/shims/coord ] || fail "apply didn't link ~/.local/bin/coord to the configured shim"
+grep -Fx '[inbox]' "$cfg" >/dev/null || fail "apply didn't write [inbox]"
+[ -z "$(cz "$current" cockpit-a status --include files,symlinks "$link" "$cfg")" ] || fail "a second apply still has changes"
+links="$(cz "$current" cockpit-a managed --include symlinks)"
+grep -Fx .local/bin/coord <<<"$links" >/dev/null || fail "chezmoi stops managing its own link"
+
+echo "PASS: tkol-only, vouch-only and coord inbox config reach no other machine"

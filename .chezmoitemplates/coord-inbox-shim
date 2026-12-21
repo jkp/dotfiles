@@ -1,0 +1,4 @@
+{{- /* The coord mise shim a coord inbox cockpit's ~/.local/bin/coord links to: coordInbox.hosts.<hostname>.coordShim
+in .chezmoidata.yaml, under the home unless absolute. */ -}}
+{{- $p := dig "coordInbox" "hosts" .chezmoi.hostname "coordShim" "" . | default ".local/share/mise/shims/coord" -}}
+{{- if isAbs $p }}{{ $p }}{{ else }}{{ joinPath .chezmoi.homeDir $p }}{{ end -}}

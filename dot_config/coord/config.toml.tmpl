@@ -52,6 +52,17 @@ credentials = "~/.config/beads/credentials"
 
 [hook]
 budget_ms = 3000
+{{- /* coordInbox.minCoord is the first coord that reads [inbox]; older ones reject the whole config. */}}
+{{- $inboxTarget := dig "coordInbox" "hosts" .chezmoi.hostname "target" "" . }}
+{{- $inboxMin := dig "coordInbox" "minCoord" "" . | toString }}
+{{- if and $inboxTarget $inboxMin (semverCompare (printf ">= %s" $inboxMin) $pin) }}
+{{-   $t3 := dig "coordInbox" "hosts" .chezmoi.hostname "t3" "" . | default ".t3/bin/t3" }}
+
+# This host is a coord inbox cockpit (.chezmoidata.yaml coordInbox): the vouch target that reaches it, and its t3.
+[inbox]
+target = {{ $inboxTarget | quote }}
+t3_path = {{ if isAbs $t3 }}{{ $t3 | quote }}{{ else }}{{ joinPath .chezmoi.homeDir $t3 | quote }}{{ end }}
+{{- end }}
 
 [gate]
 rules = "~/.agents/skills/jamie-merge-gate/rules.md"
