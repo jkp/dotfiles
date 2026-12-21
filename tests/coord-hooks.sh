@@ -44,7 +44,8 @@ override_data() { # override_data <on|off|nostore> [onFailureBlock] [hostname] [
     local mise_data=""
     [[ "$1" == on ]] && hosts="{\"$host\":true}"
     [[ "$1" == nostore ]] && hosts="{\"$host\":false}"
-    # Not inside ${COORD_MISE_DATA:+...}: bash 3.2 (macOS) keeps the backslash a nested } needs there.
+    # Built here, not inside ${COORD_MISE_DATA:+...}: there the JSON's closing } must be escaped as \}, and macOS's
+    # bash 3.2 keeps that backslash, which breaks the JSON.
     [[ -n "${COORD_MISE_DATA:-}" ]] && mise_data=",\"miseDataDir\":{\"$host\":$COORD_MISE_DATA}"
     printf '{"chezmoi":{"hostname":"%s","os":"darwin","homeDir":"%s"},"coord":{"hosts":%s,"onFailureBlock":%s%s%s}}' \
         "$host" "$home_dir" "$hosts" "${2:-false}" "${COORD_STORE:+,\"store\":$COORD_STORE}" "$mise_data"
@@ -472,9 +473,11 @@ installer=run_onchange_before_20-install-coord.sh.tmpl
 [[ -z "$(render off "$installer" </dev/null)" ]] || fail "$installer renders on a host without coord"
 render on "$installer" </dev/null >"$WORK/installer-store.sh" || fail "$installer doesn't render on a store host"
 render nostore "$installer" </dev/null >"$WORK/installer-nostore.sh" || fail "$installer doesn't render on a non-store coord host"
-mise_stub() { # mise_stub <path> <log>: a mise that logs "<MISE_DATA_DIR> <args>" and, for install, puts a coord that
-    # prints "<its path> <args>" in mise's data directory, found as mise finds it. FAIL_INSTALL=1: the install fails (no GitHub token);
-    # MISE_STUB_DATA: it lands there instead; FAIL_STORE_INIT=1: coord store init fails.
+mise_stub() { # mise_stub <path> <log>: a mise that logs "<MISE_DATA_DIR> <args>". Its install puts a coord that prints
+    # "<its path> <args>" in mise's data directory, found as mise finds it. Environment knobs:
+    #   FAIL_INSTALL=1      the install fails, as without a GitHub token
+    #   MISE_STUB_DATA=dir  the install lands in dir instead of the data directory
+    #   FAIL_STORE_INIT=1   coord store init fails
     mkdir -p "$(dirname "$1")"
     {
         printf '#!/bin/sh\nlog=%q\n' "$2"

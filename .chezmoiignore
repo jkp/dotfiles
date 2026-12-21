@@ -191,7 +191,8 @@ load-pitchfork.sh
                            (ne (output "readlink" $coordLink | trim) (includeTemplate "coord-inbox-shim" .)))) }}
 .local/bin/coord
 {{ end }}
-# coord's clean-environment shim only where that link points to it.
+# ~/.local/share/coord/shims/coord, the wrapper that sets MISE_DATA_DIR for vouch's clean environment, only on a
+# coord inbox cockpit whose ~/.local/bin/coord links to it (coord-inbox-shim).
 {{ if or (not (dig "coordInbox" "hosts" .chezmoi.hostname "target" "" .))
          (ne (includeTemplate "coord-inbox-shim" .) (joinPath .chezmoi.homeDir ".local/share/coord/shims/coord")) }}
 .local/share/coord/shims/coord
