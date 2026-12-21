@@ -74,13 +74,16 @@ vouch ssh <target> --minutes 2 --why "<one plain sentence: what you need and why
 
 ## Leaving a line for your coordinator
 
-This sends a line, not a command, under its own rules below. Ordinary routes come first: a
-`delegate_task` result returns to its parent on its own, even with no T3 link back; an approving
-`coord attest review` hands a PR back; watched PRs, returned blockers and any route your brief
-allows carry the rest. Never `t3_thread_send` your coordinator. Send a line only when none of those
-will carry consequential news in time:
+This sends a line, not a command; its rules are below. Use the ordinary routes first:
 
-- a blocker mid-task that the coordinator must act on before you can go on;
+- your `delegate_task` result, which reaches its parent even with no T3 link back;
+- an approving `coord attest review`, which hands your PR back;
+- a blocker or finding in your result, or another route your brief allows.
+
+Never `t3_thread_send` your coordinator. Send a line only when none of those will carry
+consequential news in time:
+
+- a mid-task blocker the coordinator must act on before you can go on;
 - an unexpected finding or cross-initiative follow-up that cannot wait for your result;
 - a genuinely stranded final result (a standalone thread with no parent).
 
