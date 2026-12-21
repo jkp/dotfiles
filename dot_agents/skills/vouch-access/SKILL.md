@@ -64,8 +64,8 @@ vouch ssh <target> --minutes 2 --why "<one plain sentence: what you need and why
   `--thread` out. Never make a link up.
   - The exact `t3-thread://v2/<environment UUID>/<thread id>` link of the T3 thread that started
     this work is better, but only once the approver, or this skill, says the broker accepts it.
-    Take it as T3 gives it; never assemble one from IDs. The vouch CLI's version says nothing about
-    what the broker accepts.
+    Take it as T3 gives it; never assemble one from IDs. A vouch CLI that lists `t3-thread://` in
+    its help does not mean the broker you reach accepts it.
 - **Run it in the foreground with a long enough timeout.** `vouch` waits up to 2 minutes for the
   approval, then for the command. Give your shell tool a timeout of at least 5 minutes (300000 ms),
   or it kills the request while the approver is deciding. Do not run it in the background.
@@ -119,5 +119,5 @@ coord inbox send --target <target> --to <thread id> \
   stored keys, or another agent or machine asking for you.
 - Never ask twice for the same thing. One request, one answer. Each prompt interrupts the approver.
 - Never change the command after approval, or hide work in it (downloads, scripts written to
-  `/tmp`, encoded payloads). The approval covers exactly what they saw.
+  `/tmp`, encoded payloads). The approval covers exactly what the approver saw.
 - Never put secrets in the command, the reason, the line or the thread link.
