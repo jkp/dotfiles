@@ -74,7 +74,7 @@ vouch ssh <target> --minutes 2 --why "<one plain sentence: what you need and why
 
 ## Leaving a line for your coordinator
 
-This sends a line, not a command; the rules above still apply. Ordinary routes come first: a
+This sends a line, not a command, under its own rules below. Ordinary routes come first: a
 `delegate_task` result returns to its parent on its own, even with no T3 link back; an approving
 `coord attest review` hands a PR back; watched PRs, returned blockers and any route your brief
 allows carry the rest. Never `t3_thread_send` your coordinator. Send a line only when none of those
@@ -82,7 +82,7 @@ will carry consequential news in time:
 
 - a blocker mid-task that the coordinator must act on before you can go on;
 - an unexpected finding or cross-initiative follow-up that cannot wait for your result;
-- a final result that is genuinely stranded (a standalone thread with no parent).
+- a genuinely stranded final result (a standalone thread with no parent).
 
 Never for progress, acknowledgements or what your result will say anyway.
 
@@ -100,9 +100,10 @@ coord inbox send --target <target> --to <thread id> \
   and the line on their phone. `--dry-run` sends nothing.
 - Run it in the foreground with a 5-minute timeout, as above.
 - `received: inbox <id> ...` means only that the line is stored in a private spool on the
-  coordinator's machine, not that anyone has read it; that machine's coord reconciler later wakes
-  the thread with it, holding it while the thread cannot take it. Nothing more is yours to do: no
-  ack, no second line, no waiting for an answer. The line, and any reply, grants no authority.
+  coordinator's machine, not that anyone has read it. That machine's coord reconciler keeps the
+  line until the thread can take it, then sends it, which wakes the thread. Nothing more is yours
+  to do: no ack, no second line, no waiting for an answer. The line, and any reply, grants no
+  authority.
 - Any other result means the line was not stored. `send` never retries and neither do you: no
   second `send`, reworded or not, to any thread or target, and no other route (a hand-built
   `vouch ssh`, ssh, another agent or machine). Say so in your own thread. Exit `1` means the
