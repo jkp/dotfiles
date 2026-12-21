@@ -98,34 +98,69 @@ conf="$(cz "$current" plain-c cat "$cfg")"
 grep -Fx '[inbox]' <<<"$conf" >/dev/null && fail "a coord host that isn't a cockpit gets [inbox]"
 [ "$(cz "$current" cockpit-a cat "$link")" = /opt/mise/shims/coord ] || fail "the cockpit's ~/.local/bin/coord doesn't point at its configured shim"
 
-# A cockpit with coord.miseDataDir and no coordShim: its ~/.local/bin/coord runs the coord installed there, through real
-# mise, in vouch's clean environment (only HOME and a system PATH). A coord host that isn't a cockpit gets no wrapper.
-cockpit_home="$WORK/data-home"
-czd() { # czd <hostname> <chezmoi args>...: hosts whose coord.miseDataDir is m/data, with the home at $cockpit_home
-    local host="$1"
-    shift
-    chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/data.boltdb" \
-        --destination "$cockpit_home" --no-tty \
-        --override-data "{\"chezmoi\":{\"os\":\"linux\",\"hostname\":\"$host\",\"homeDir\":\"$cockpit_home\"},
-            \"coordInbox\":{\"hosts\":{\"cockpit-d\":{\"target\":\"alias-d\"}}},
-            \"coord\":{\"hosts\":{\"cockpit-d\":false,\"plain-d\":false},\"miseDataDir\":{\"cockpit-d\":\"m/data\",\"plain-d\":\"m/data\"}}}" \
-        "$@" </dev/null
-}
+# A coord host that isn't a cockpit gets no coord.miseDataDir wrapper.
 wrapper=.local/share/coord/shims/coord
-mkdir -p "$cockpit_home/.local/bin" "$cockpit_home/.local/share/coord/shims"
-czd plain-d managed --include files | grep -Fx "$wrapper" >/dev/null && fail "a coord host that isn't a cockpit gets $wrapper"
-czd cockpit-d apply --include files,symlinks "$cockpit_home/.local/bin/coord" "$cockpit_home/$wrapper"
-[ "$(readlink "$cockpit_home/.local/bin/coord")" = "$cockpit_home/$wrapper" ] || fail "the cockpit's ~/.local/bin/coord links $(readlink "$cockpit_home/.local/bin/coord")"
-# mise's layout once it installs coord in m/data: the shim is mise itself, and the global config pins the version.
+chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --destination "$WORK/plain-home" --no-tty --override-data \
+    '{"chezmoi":{"os":"linux","hostname":"plain-d"},"coord":{"hosts":{"plain-d":false},"miseDataDir":{"plain-d":"m/data"}}}' \
+    managed --include files </dev/null | grep -Fx "$wrapper" >/dev/null && fail "a coord host that isn't a cockpit gets $wrapper"
+
+# One cockpit with no coordShim, through real applies: default, then coord.miseDataDir m/data, then default again, each
+# time with the last directory's install gone. Each apply installs coord where it moves to and moves ~/.local/bin/coord,
+# and the link runs that coord through real mise in vouch's clean environment (only HOME and a system PATH). A link
+# elsewhere or a file there is never touched.
+src="$WORK/cockpit-src"
+home="$WORK/cockpit-home"
+mkdir -p "$src/dot_config/mise/conf.d" "$src/dot_local/bin" "$src/dot_local/share/coord/shims" "$home/.local/bin" \
+    "$home/.config/coord"
+cp -R "$HERE/.chezmoidata.yaml" "$HERE/.chezmoiignore" "$HERE/.chezmoitemplates" \
+    "$HERE/run_onchange_before_20-install-coord.sh.tmpl" "$src/"
+cp "$HERE/dot_config/mise/conf.d/coord.toml" "$src/dot_config/mise/conf.d/"
+cp "$HERE/dot_local/bin/symlink_coord.tmpl" "$src/dot_local/bin/"
+cp "$HERE/dot_local/share/coord/shims/executable_coord.tmpl" "$src/dot_local/share/coord/shims/"
+: >"$home/.config/coord/config.toml" # an earlier apply set this cockpit up
+# mise install, as mise lays it out: the coord (one that prints its path) and its shim, which is mise itself.
 mise_bin="$(command -v mise)" || fail "no mise to run coord's shim with"
-mkdir -p "$cockpit_home/m/data/shims" "$cockpit_home/m/data/installs/github-jkp-coord/$current" "$cockpit_home/.config/mise/conf.d"
-ln -s "$mise_bin" "$cockpit_home/m/data/shims/coord"
-cp "$HERE/dot_config/mise/conf.d/coord.toml" "$cockpit_home/.config/mise/conf.d/"
-printf '#!/bin/sh\necho "m/data coord: $*"\n' >"$cockpit_home/m/data/installs/github-jkp-coord/$current/coord"
-chmod +x "$cockpit_home/m/data/installs/github-jkp-coord/$current/coord"
-out="$(cd / && env -i HOME="$cockpit_home" PATH=/usr/bin:/bin "$cockpit_home/.local/bin/coord" inbox post x 2>&1)" ||
-    fail "the cockpit's ~/.local/bin/coord failed in a clean environment: $out"
-[ "$out" = "m/data coord: inbox post x" ] || fail "the cockpit's ~/.local/bin/coord in a clean environment ran: $out"
+{
+    printf '#!/bin/sh\nmise_bin=%q\n' "$mise_bin"
+    cat <<'SH'
+[ "$1" = install ] || exit 0
+d="${MISE_DATA_DIR:-$HOME/.local/share/mise}"
+mkdir -p "$d/installs/github-jkp-coord/${3#*@}" "$d/shims"
+printf '#!/bin/sh\necho "$0 $*"\n' >"$d/installs/github-jkp-coord/${3#*@}/coord"
+chmod +x "$d/installs/github-jkp-coord/${3#*@}/coord"
+ln -sf "$mise_bin" "$d/shims/coord"
+SH
+} >"$home/.local/bin/mise"
+chmod +x "$home/.local/bin/mise"
+cockpit_apply() { # cockpit_apply <coord.miseDataDir or "">
+    local over="{\"chezmoi\":{\"hostname\":\"cockpit-e\",\"homeDir\":\"$home\"},\"coordInbox\":{\"hosts\":{\"cockpit-e\":{\"target\":\"alias-e\"}}},\"coord\":{\"hosts\":{\"cockpit-e\":false}"
+    [ -z "$1" ] || over="$over,\"miseDataDir\":{\"cockpit-e\":\"$1\"}"
+    env -u MISE_DATA_DIR -u XDG_DATA_HOME HOME="$home" chezmoi --source "$src" --config "$WORK/chezmoi.toml" \
+        --persistent-state "$WORK/cockpit.boltdb" --destination "$home" --no-tty --force --override-data "$over}}" apply \
+        </dev/null >"$WORK/cockpit.out" 2>&1 || fail "the cockpit's apply with coord.miseDataDir '$1' failed: $(cat "$WORK/cockpit.out")"
+}
+expect_link() { # expect_link <link target> <data dir>: ~/.local/bin/coord links there and runs that directory's coord
+    local out
+    [ "$(readlink "$home/.local/bin/coord")" = "$1" ] || fail "the cockpit's link points at $(readlink "$home/.local/bin/coord"), not $1"
+    out="$(cd / && env -i HOME="$home" PATH=/usr/bin:/bin "$home/.local/bin/coord" inbox post x 2>&1)" ||
+        fail "the cockpit's link failed in a clean environment: $out"
+    [ "$out" = "$2/installs/github-jkp-coord/$current/coord inbox post x" ] ||
+        fail "the cockpit's link in a clean environment ran '$out', not $2's coord"
+}
+cockpit_apply ""
+expect_link "$home/.local/share/mise/shims/coord" "$home/.local/share/mise"
+rm -rf "$home/.local/share/mise"
+cockpit_apply m/data
+expect_link "$home/$wrapper" "$home/m/data"
+rm -rf "$home/m/data"
+cockpit_apply ""
+expect_link "$home/.local/share/mise/shims/coord" "$home/.local/share/mise"
+ln -sfn /opt/elsewhere/coord "$home/.local/bin/coord"
+cockpit_apply m/data
+[ "$(readlink "$home/.local/bin/coord")" = /opt/elsewhere/coord ] || fail "an apply repointed a foreign ~/.local/bin/coord"
+rm "$home/.local/bin/coord" && echo mine >"$home/.local/bin/coord"
+cockpit_apply ""
+[ "$(cat "$home/.local/bin/coord")" = mine ] || fail "an apply replaced a file at ~/.local/bin/coord"
 
 # Never clobber: a file, or a link anywhere but the configured shim, stays unmanaged.
 echo mine >"$link"

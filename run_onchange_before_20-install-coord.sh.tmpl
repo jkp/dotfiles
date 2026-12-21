@@ -1,6 +1,13 @@
 {{- if hasKey .coord.hosts .chezmoi.hostname -}}
 {{- $miseData := includeTemplate "coord-mise-data" (dict "home" "$HOME" "data" .) -}}
 {{- $coordDir := includeTemplate "coord-install-dir" (dict "home" "$HOME" "data" .) -}}
+{{- /* A fresh host renders no script: it runs no coord yet and may not have the GitHub token the private release
+needs; bootstrap's mise install fetches that after the apply. A host an earlier apply set up (it has coord's config) or
+with coord installed in this data directory renders it, so the first apply after bootstrap writes the config runs it,
+and an install bootstrap's mise put elsewhere still lands where the hooks and daemon look. Decided here, not when the
+script runs, because chezmoi reruns this script only when what it renders changes. */ -}}
+{{- $abs := includeTemplate "coord-install-dir" (dict "home" .chezmoi.homeDir "data" .) -}}
+{{- if or (stat (joinPath .chezmoi.homeDir ".config/coord/config.toml")) (stat (dir $abs)) -}}
 #!/bin/bash
 # Install the pinned coord before chezmoi writes coord's config or reloads the pitchfork-managed
 # coord-reconciler daemon: coord refuses unknown config keys, and the hooks, gh shim, and daemon run this
@@ -10,12 +17,8 @@ set -euo pipefail
 # mise installs where the hooks, gh shim and daemon look (coord.miseDataDir), whatever MISE_DATA_DIR or
 # XDG_DATA_HOME the apply inherited.
 export MISE_DATA_DIR="{{ $miseData }}"
-# A fresh host runs no coord yet and may not have the GitHub token the private release needs; bootstrap's
-# mise install fetches it after the apply. A host an apply already set up (it has coord's config) installs even
-# into an empty data directory, so a failed install stops the apply before the hooks and daemon move to it.
-if [ ! -d "{{ dir $coordDir }}" ] && [ ! -e "$HOME/.config/coord/config.toml" ]; then
-  exit 0
-fi
+# This installs even into an empty data directory, so a failed install stops the apply before the hooks and
+# daemon move to it.
 cd "$HOME"
 "$HOME/.local/bin/mise" install -q "github:jkp/coord@{{ includeTemplate "coord-pin" . }}"
 if [ ! -x "{{ $coordDir }}/coord" ]; then
@@ -27,4 +30,5 @@ if [ -f "$HOME/.config/coord/config.toml" ]; then
   "$HOME/.local/bin/mise" x "github:jkp/coord@{{ includeTemplate "coord-pin" . }}" -- coord store init >&2
 fi
 {{- end }}
+{{ end -}}
 {{ end -}}

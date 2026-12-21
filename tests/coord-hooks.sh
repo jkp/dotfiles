@@ -471,8 +471,6 @@ echo "PASS: a coord pin bump reloads the job supervisor"
 # migrate the store when config.toml exists); a fresh host skips both.
 installer=run_onchange_before_20-install-coord.sh.tmpl
 [[ -z "$(render off "$installer" </dev/null)" ]] || fail "$installer renders on a host without coord"
-render on "$installer" </dev/null >"$WORK/installer-store.sh" || fail "$installer doesn't render on a store host"
-render nostore "$installer" </dev/null >"$WORK/installer-nostore.sh" || fail "$installer doesn't render on a non-store coord host"
 mise_stub() { # mise_stub <path> <log>: a mise that logs "<MISE_DATA_DIR> <args>". Its install puts a coord that prints
     # "<its path> <args>" in mise's data directory, found as mise finds it. Environment knobs:
     #   FAIL_INSTALL=1      the install fails, as without a GitHub token
@@ -499,27 +497,34 @@ SH
 inst_home="$WORK/installer-home"
 inst_data="$inst_home/.local/share/mise"
 mise_stub "$inst_home/.local/bin/mise" "$WORK/installer.log"
-# Fresh coord host (no github-jkp-coord install dir): skips both mise install and coord store init.
-HOME="$inst_home" bash "$WORK/installer-store.sh" || fail "$installer failed on a fresh store host"
-[[ ! -e "$WORK/installer.log" ]] || fail "$installer ran mise on a fresh store host: $(cat "$WORK/installer.log")"
+installer_for() { # installer_for <on|nostore>: the installer as an apply renders it now for $inst_home
+    render "$1" "$installer" false "$HERE" testhost "$inst_home" </dev/null >"$WORK/installer-$1.sh" ||
+        fail "$installer doesn't render for a $1 coord host"
+}
+# Fresh coord host (no coord config and no github-jkp-coord install dir): no script, so no mise and no store init.
+installer_for on
+[[ ! -s "$WORK/installer-on.sh" ]] || fail "$installer renders a script on a fresh host: $(cat "$WORK/installer-on.sh")"
 # Upgraded store host without ~/.config/coord/config.toml: installs the pin and skips coord store init.
 mkdir -p "$inst_home/.local/share/mise/installs/github-jkp-coord"
-HOME="$inst_home" bash "$WORK/installer-store.sh" || fail "$installer failed on an upgraded store host without config"
+installer_for on
+HOME="$inst_home" bash "$WORK/installer-on.sh" || fail "$installer failed on an upgraded store host without config"
 [[ "$(cat "$WORK/installer.log")" == "$inst_data install -q github:jkp/coord@$PIN" ]] ||
     fail "$installer didn't install only the pinned coord without config: $(cat "$WORK/installer.log")"
 # Upgraded store host with ~/.config/coord/config.toml: installs the pin then runs coord store init in order.
 mkdir -p "$inst_home/.config/coord"
 : >"$inst_home/.config/coord/config.toml"
+installer_for on
 : >"$WORK/installer.log"
-out="$(HOME="$inst_home" bash "$WORK/installer-store.sh" 2>"$WORK/installer.err")" ||
+out="$(HOME="$inst_home" bash "$WORK/installer-on.sh" 2>"$WORK/installer.err")" ||
     fail "$installer failed on an upgraded store host with config"
 [[ -z "$out" ]] || fail "$installer leaked coord store init stdout: $out"
 [[ "$(cat "$WORK/installer.log")" == "$inst_data install -q github:jkp/coord@$PIN"$'\n'"$inst_data x github:jkp/coord@$PIN -- coord store init" ]] ||
     fail "$installer didn't install and migrate in order on an upgraded store host: $(cat "$WORK/installer.log")"
-if HOME="$inst_home" FAIL_STORE_INIT=1 bash "$WORK/installer-store.sh" 2>/dev/null; then
+if HOME="$inst_home" FAIL_STORE_INIT=1 bash "$WORK/installer-on.sh" 2>/dev/null; then
     fail "$installer didn't abort when coord store init failed"
 fi
 # Upgraded non-store host (coord.hosts.<host> = false): installs the pin and skips coord store init even with config.toml.
+installer_for nostore
 : >"$WORK/installer.log"
 HOME="$inst_home" bash "$WORK/installer-nostore.sh" || fail "$installer failed on an upgraded non-store host"
 [[ "$(cat "$WORK/installer.log")" == "$inst_data install -q github:jkp/coord@$PIN" ]] ||
@@ -625,10 +630,23 @@ grep -q "not at $WORK/root-c/" "$WORK/apply.out" || fail "a misplaced install fa
 expect_ran "$home" "$home/rel/root-b" "after an install that landed elsewhere"
 capply "$home" "$WORK/root-c" || fail "moving after the failures failed: $(cat "$WORK/apply.out")"
 expect_ran "$home" "$WORK/root-c" "moving once the install works"
+# Back to directories it used before, whose installs are gone: the installer renders as it did then.
+rm -rf "$home/.local/share/mise/installs"
+capply "$home" "" || fail "moving back to the default directory failed: $(cat "$WORK/apply.out")"
+expect_ran "$home" "$home/.local/share/mise" "moving back to the default directory after its install was removed"
+rm -rf "$WORK/root-a"
+capply "$home" "$WORK/root-a" || fail "moving back to $WORK/root-a failed: $(cat "$WORK/apply.out")"
+expect_ran "$home" "$WORK/root-a" "moving back to a configured directory after its install was removed"
 fresh="$WORK/fresh-home"
 mise_stub "$fresh/.local/bin/mise" "$WORK/fresh.log"
 capply "$fresh" "$WORK/fresh-root" FAIL_INSTALL=1 || fail "a fresh host without a token failed to apply: $(cat "$WORK/apply.out")"
 [[ ! -e "$WORK/fresh.log" ]] || fail "a fresh host ran mise: $(cat "$WORK/fresh.log")"
+# Bootstrap then writes coord's config and runs mise install, which puts coord in mise's own default directory. The
+# next apply installs it where the hooks look.
+mkdir -p "$fresh/.config/coord" && : >"$fresh/.config/coord/config.toml"
+env -u MISE_DATA_DIR -u XDG_DATA_HOME HOME="$fresh" "$fresh/.local/bin/mise" install -q "github:jkp/coord@$PIN"
+capply "$fresh" "$WORK/fresh-root" || fail "the apply after bootstrap failed: $(cat "$WORK/apply.out")"
+expect_ran "$fresh" "$WORK/fresh-root" "the apply after a bootstrap that installed coord elsewhere"
 echo "PASS: moving coord.miseDataDir installs there before the hooks move, or fails the apply; fresh hosts still apply"
 
 # A valid config makes coord try the unroutable TEST-NET fixture address and exit 69 (store unreachable).

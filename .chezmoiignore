@@ -183,12 +183,19 @@ load-pitchfork.sh
 .t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config/skills/configuring-tasks
 {{ end }}
 
-# ~/.local/bin/coord only on coord inbox cockpits (coordInbox), and never over anything but that same link.
+# ~/.local/bin/coord only on coord inbox cockpits (coordInbox), and never over anything but a link this repo makes:
+# to the shim it names now or, on a cockpit that names no coordShim, to either default (mise's coord shim without
+# coord.miseDataDir, the wrapper below with it), so setting or clearing coord.miseDataDir moves the link there. Any
+# other file or link stays as it is.
 {{ $coordLink := joinPath .chezmoi.destDir ".local/bin/coord" }}
 {{ $coordAt := lstat $coordLink }}
 {{ if or (not (dig "coordInbox" "hosts" .chezmoi.hostname "target" "" .))
          (and $coordAt (or (ne $coordAt.type "symlink")
-                           (ne (output "readlink" $coordLink | trim) (includeTemplate "coord-inbox-shim" .)))) }}
+                           (not (has (output "readlink" $coordLink | trim)
+                                     (ternary (list (joinPath .chezmoi.homeDir ".local/share/mise/shims/coord")
+                                                    (joinPath .chezmoi.homeDir ".local/share/coord/shims/coord"))
+                                              (list (includeTemplate "coord-inbox-shim" .))
+                                              (not (dig "coordInbox" "hosts" .chezmoi.hostname "coordShim" "" .))))))) }}
 .local/bin/coord
 {{ end }}
 # ~/.local/share/coord/shims/coord, the wrapper that sets MISE_DATA_DIR for vouch's clean environment, only on a

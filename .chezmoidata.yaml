@@ -64,7 +64,8 @@ coordInbox:
   hosts:
     # <hostname>: target is the vouch alias that reaches it; t3 and coordShim are paths, relative ones under
     # its home (defaults .t3/bin/t3 and .local/share/mise/shims/coord; with coord.miseDataDir,
-    # .local/share/coord/shims/coord, which runs that directory's coord shim with MISE_DATA_DIR set).
+    # .local/share/coord/shims/coord, which runs that directory's coord shim with MISE_DATA_DIR set). Without a
+    # coordShim, setting or clearing coord.miseDataDir moves an existing link between these two.
     tkol:
       target: tkol
       t3: .t3/bin/t3
