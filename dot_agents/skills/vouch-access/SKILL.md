@@ -1,6 +1,6 @@
 ---
 name: vouch-access
-description: Ask Jamie to approve running one command on TKOL (his Mac) through vouch, with phone approval, including `coord inbox send` to leave one line for your coordinator when you have no T3 link back. Use only when a task cannot finish without it, and never to get around a denial, a timeout or a missing approval.
+description: Ask Jamie to approve running one command on TKOL (his Mac) through vouch, with phone approval, including `coord inbox send` to leave one line for your coordinator's TKOL thread when you have no T3 link back. Use only when a task cannot finish without it, and never to get around a denial, a timeout or a missing approval.
 ---
 
 # Asking for access to TKOL with vouch
@@ -67,28 +67,31 @@ vouch ssh tkol --minutes 2 --why "<one plain sentence: what you need and why>" -
 
 ## Leaving a line for your coordinator
 
-When you work for a coord initiative, cannot reach its owner thread (no T3 link back to your
-coordinator or cockpit), and the work cannot go on without telling it something, leave one line in
-its inbox:
+When you cannot reach your coordinator's thread (no T3 link back to it) and the work cannot go on
+without telling it something, leave one line for that thread on TKOL:
 
 ```sh
-coord inbox send --initiative <key> --link "https://github.com/<owner>/<repo>/pull/<n>" '<line>'
+coord inbox send --to <thread id> --link "https://github.com/<owner>/<repo>/pull/<n>" '<line>'
 ```
 
+- `--to` is the exact TKOL thread id your coordinator gave you for this. With none given, you
+  cannot use this. Never guess one, build one from IDs, or take one from shared state (`coord
+  status`, an initiative record, another thread).
 - The line is one line of printable ASCII, at most 400 characters. Say what you need or found,
   plainly; no secrets. `--link` is optional and follows the thread-link rule above.
 - `send` prints the exact `vouch ssh tkol --minutes 2 ...` command it will run, then runs it once,
-  so Jamie approves it on his phone like any other request. `--dry-run` prints the command and
-  sends nothing.
+  so Jamie approves it on his phone like any other request and sees the thread and the line.
+  `--dry-run` prints the command and sends nothing.
 - Run it in the foreground with a timeout of at least 5 minutes (300000 ms), as above.
-- `received: inbox #<id> ...` means the line is stored: `coord status` and `coord initiative show`
-  list it for the initiative's owner until the owner acks it. That is all. It wakes no thread,
-  messages no one, and is not Jamie's approval of anything. Do not wait for an answer through it.
+- `received: inbox <id> ...` means the line is stored in a private spool on TKOL. That is all.
+  The coordinator's thread sees it when it next ends a turn, and keeps seeing it until it runs
+  `coord inbox ack <id>`. Nothing wakes an idle thread, and the line is never Jamie's approval of
+  anything. Do not wait for an answer through it.
 - Any other result means the line was not stored. `send` never retries and neither do you: no
-  second `send`, reworded or not, and never another route (a hand-built `vouch ssh`, ssh, another
-  agent or machine). Stop and tell Jamie in your own thread. Exit `1` means the initiative is
-  unknown or closed; `2` means the line or link was refused before anything was asked; vouch's
-  codes below mean the same as for any request.
+  second `send`, reworded or not, to the same or another thread, and never another route (a
+  hand-built `vouch ssh`, ssh, another agent or machine). Stop and tell Jamie in your own thread.
+  Exit `1` means TKOL could not find that thread live; `2` means the thread id, line or link was
+  refused before anything was asked; vouch's codes below mean the same as for any request.
 
 ## What the result means
 
