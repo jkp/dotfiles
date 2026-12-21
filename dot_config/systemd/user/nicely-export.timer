@@ -1,8 +1,11 @@
 # From the dotfiles (.chezmoidata.yaml nicelyExport). Persistent: a run missed while the host was off fires on boot.
+# 00:30 lands the finished UTC day, within the helper's 20-minute timeout, before the 02:00 UTC dashboard snapshot;
+# 04:45 is a second chance after a failed run. Overlapping runs are safe: the exporter locks, and a second run exits 0.
 [Unit]
 Description=Export privacy-filtered nicely events daily
 
 [Timer]
+OnCalendar=*-*-* 00:30:00 UTC
 OnCalendar=*-*-* 04:45:00 UTC
 Persistent=true
 

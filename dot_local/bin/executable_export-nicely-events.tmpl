@@ -2,7 +2,7 @@
 # Exports finished UTC days of this machine's privacy-filtered nicely events with supertest-ai/supertest's
 # export_dev_nicely_events. Its first run exports yesterday; later runs catch up from its marker, and
 # uploads are create-only, so rerunning is safe. From the dotfiles (.chezmoidata.yaml nicelyExport);
-# run daily by the nicely-export pitchfork job or systemd timer.
+# run nightly by the nicely-export pitchfork jobs or systemd timer.
 set -euo pipefail
 
 checkout="$HOME/{{ index .nicelyExport .chezmoi.hostname }}"
