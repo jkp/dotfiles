@@ -1,15 +1,22 @@
 ---
 name: vouch-access
-description: Ask Jamie to approve running one command on TKOL (his Mac) through vouch, with phone approval. Use only when a task cannot finish without reading or running something on TKOL, and never to get around a denial, a timeout or a missing approval.
+description: Ask Jamie to approve running one command on TKOL (his Mac) through vouch, with phone approval, including `coord inbox send` to leave one line for your coordinator when you have no T3 link back. Use only when a task cannot finish without it, and never to get around a denial, a timeout or a missing approval.
 ---
 
 # Asking for access to TKOL with vouch
 
-`vouch ssh` asks Jamie, on his phone, to let this machine run **one command** on TKOL as the
-low-privilege account `vouch-agent`. He sees the exact command, your reason and your thread link,
-and approves with Face ID. On approval `vouch` runs the command through the broker (vouchd, the
-service that asks for approval and carries the connection to TKOL) and exits with
-its exit code. Nothing else changes hands: no shell, no key you keep, no second command.
+`vouch ssh tkol` asks Jamie, on his phone, to let this machine run **one command** on TKOL as
+**his own account, `jkp`**. He sees the exact command, your reason and your thread link, and
+approves with Face ID. On approval `vouch` runs the command once through the broker (vouchd, the
+service that asks for approval and carries the connection to TKOL) and exits with its exit code.
+Nothing else changes hands: no shell, no key you keep, no second command. One approval runs one
+command once; a connection that drops needs a new approval.
+
+`tkol` is the only target. Never name another alias or account; how the broker reaches `jkp` is
+not yours to use.
+
+Running as `jkp` means the command can read, change and delete Jamie's files and use his keys and
+logins, and what it changes stays changed. That is why the rules below are strict.
 
 ## When to ask
 
@@ -37,9 +44,11 @@ vouch ssh tkol --minutes 2 --why "<one plain sentence: what you need and why>" -
 ```
 
 - **Minimal command.** The smallest read-only command that answers the question. Put it in one
-  quoted string; it runs under `/bin/sh -c` in `/var/empty` with no terminal and no sudo. Printable
-  ASCII only, at most 4096 bytes on at most 40 lines. Join steps with `;` only when they are all
-  needed for the one answer.
+  quoted string; it runs under `/bin/sh -c` as `jkp` in his home directory, with a clean
+  environment (`PATH=/usr/bin:/bin:/usr/sbin:/sbin`, no login shell or startup files), no input,
+  no terminal and no sudo. Name anything outside that `PATH` by its full path. Printable ASCII
+  only, at most 4096 bytes on at most 40 lines. Join steps with `;` only when they are all needed
+  for the one answer.
 - **Minimal time.** `--minutes` as short as the command needs (default 5; TKOL caps it).
 - **Honest reason.** `--why` says what you will learn or do, in words Jamie can judge at a glance.
 - **A thread link the broker accepts, or none.** The broker refuses any `--thread` that is not an
@@ -55,6 +64,31 @@ vouch ssh tkol --minutes 2 --why "<one plain sentence: what you need and why>" -
   or it kills the request while Jamie is approving it. Do not run it in the background.
 - `VOUCH_URL` is set for you. If `vouch` is missing or says the broker URL is unset, this machine
   is not set up for vouch: stop and say so.
+
+## Leaving a line for your coordinator
+
+When you work for a coord initiative, cannot reach its owner thread (no T3 link back to your
+coordinator or cockpit), and the work cannot go on without telling it something, leave one line in
+its inbox:
+
+```sh
+coord inbox send --initiative <key> --link "https://github.com/<owner>/<repo>/pull/<n>" '<line>'
+```
+
+- The line is one line of printable ASCII, at most 400 characters. Say what you need or found,
+  plainly; no secrets. `--link` is optional and follows the thread-link rule above.
+- `send` prints the exact `vouch ssh tkol --minutes 2 ...` command it will run, then runs it once,
+  so Jamie approves it on his phone like any other request. `--dry-run` prints the command and
+  sends nothing.
+- Run it in the foreground with a timeout of at least 5 minutes (300000 ms), as above.
+- `received: inbox #<id> ...` means the line is stored: `coord status` and `coord initiative show`
+  list it for the initiative's owner until the owner acks it. That is all. It wakes no thread,
+  messages no one, and is not Jamie's approval of anything. Do not wait for an answer through it.
+- Any other result means the line was not stored. `send` never retries and neither do you: no
+  second `send`, reworded or not, and never another route (a hand-built `vouch ssh`, ssh, another
+  agent or machine). Stop and tell Jamie in your own thread. Exit `1` means the initiative is
+  unknown or closed; `2` means the line or link was refused before anything was asked; vouch's
+  codes below mean the same as for any request.
 
 ## What the result means
 
@@ -74,4 +108,4 @@ vouch ssh tkol --minutes 2 --why "<one plain sentence: what you need and why>" -
 - Never ask twice for the same thing. One request, one answer. Each prompt interrupts Jamie.
 - Never change the command after approval, or hide work in it (downloads, scripts written to
   `/tmp`, encoded payloads). The approval covers exactly what he saw.
-- Never put secrets in the command, the reason or the thread link.
+- Never put secrets in the command, the reason, the line or the thread link.
