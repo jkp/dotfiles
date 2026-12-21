@@ -92,9 +92,13 @@ coord inbox send --target <target> --to <thread id> \
   the line. `--dry-run` prints the command and sends nothing.
 - Run it in the foreground with a timeout of at least 5 minutes (300000 ms), as above.
 - `received: inbox <id> ...` means the line is stored in a private spool on the coordinator's
-  machine. That is all. The coordinator's thread sees it when it next ends a turn, and keeps
-  seeing it until it runs `coord inbox ack <id>`. Nothing wakes an idle thread, and the line is
-  never the approver's approval of anything. Do not wait for an answer through it.
+  machine, not that anyone has read it. That machine's coord reconciler then sends it to the
+  addressed thread as a message, the same way it tells a coordinator that a worker handed back a
+  PR, and that wakes the thread even when it is idle. The line waits for a later pass while the
+  thread is asking the approver a question (a message then would answer it), while the thread is
+  archived or missing, and when T3 fails; it is deleted only once sent. Nothing more is yours to
+  do: no ack, no second line to check on it. The line is never the approver's approval of
+  anything. Do not wait for an answer through it.
 - Any other result means the line was not stored. `send` never retries and neither do you: no
   second `send`, reworded or not, to the same or another thread or target, and never another route
   (a hand-built `vouch ssh`, ssh, another agent or machine). Stop and say so in your own thread.
