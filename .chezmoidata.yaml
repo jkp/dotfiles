@@ -147,7 +147,8 @@ coord:
 # Tailscale as the VPN kill switch, on these Macs: a configuration profile forces
 # an exit node chosen from exitNodes (Mullvad, by node ID from `tailscale status
 # --json`); with none reachable there is no internet. AlwaysOn allows a disconnect
-# with a reason (captive portals); Tailscale reconnects after reconnectAfter.
+# with a reason (captive portals); Tailscale reconnects after reconnectAfter. Any
+# other exit node can be picked by hand; exitNodes only limits the automatic choice.
 tailscaleKillSwitch:
   hosts: [tkol]
   reconnectAfter: 10m

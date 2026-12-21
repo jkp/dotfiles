@@ -9,7 +9,7 @@ set -euo pipefail
 profile="$HOME/.config/tailscale/kill-switch.mobileconfig"
 managed="/Library/Managed Preferences/io.tailscale.ipn.macsys.plist"
 userprefs="$HOME/Library/Preferences/io.tailscale.ipn.macsys.plist"
-keys=(ExitNodeID AllowedSuggestedExitNodes AlwaysOn.Enabled AlwaysOn.OverrideWithReason ReconnectAfter)
+keys=(ExitNodeID ExitNode.AllowOverride AllowedSuggestedExitNodes AlwaysOn.Enabled AlwaysOn.OverrideWithReason ReconnectAfter)
 
 # Installed when every policy key in the managed preferences equals the profile's.
 installed() {
