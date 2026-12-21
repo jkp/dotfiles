@@ -191,11 +191,11 @@ Then resolve unclear code before you close:
   from `resolver-brief.md` beside this skill. Gate and merge its PR like
   any other slice.
 
-Then close with a handoff that puts `Open decisions:` and
-`Unclear follow-up:` each on its own line — decisions as `none` or each
-`<decision> deferred until <review trigger>` separated by `; `; unclear
-follow-up as `none` or what was resolved, with PR and issue URLs.
-`coord initiative close` refuses a handoff without either line. Then settle:
+Then close with a handoff that has two lines of its own, and settle.
+`Open decisions:` is `none` or each `<decision> deferred until <review
+trigger>`, separated by `; `. `Unclear follow-up:` is `none` or what was
+resolved, with PR and issue URLs. `coord initiative close` refuses a handoff
+missing either line.
 
 ```fish
 coord initiative close <key> --handoff '<what was delivered>.

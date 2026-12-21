@@ -129,8 +129,8 @@ GitHub issue, a doc, or a message).
 **When the user says to close/settle (after a recap):**
 1. Flush only the §5 items the user wants to keep (e.g. a GitHub issue or doc) and drop the rest.
 2. Unwatch any watched PRs (`unwatch_pull_request`, in T3).
-3. Close any initiative this thread owns, with a handoff that has a separate
-   `Open decisions:` line.
+3. Close any initiative this thread owns, with a handoff that has separate
+   `Open decisions:` and `Unclear follow-up:` lines.
 
    ```fish
    coord initiative close example --handoff 'Delivered the reviewed changes.
@@ -141,7 +141,7 @@ GitHub issue, a doc, or a message).
    List every still-open decision from §5 as
    `<decision> deferred until <review trigger>`, separated by `;`. A
    coordinator first resolves `Unclear:` notes as `personal-coordinator`
-   says; `Unclear follow-up:` is `none` or what was resolved.
+   says. `Unclear follow-up:` is `none` or what was resolved.
 4. Settle the thread (`t3_thread_organize(action="settle")`) — or report safe to archive outside T3.
 
 ## Shape

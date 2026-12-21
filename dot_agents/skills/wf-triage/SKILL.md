@@ -107,9 +107,10 @@ open**, record the exact deploy gap, and escalate to Jamie.
      the end).
 3. Once Jamie needs nothing further on this batch (or after he resolves the
    final decision), resolve `Unclear:` notes as `personal-coordinator` says, then
-   close the initiative with `Open decisions:` and `Unclear follow-up:` each on
-   its own line (`none`, or each deferred decision as `<decision> deferred until
-   <review trigger>` separated by `; `; `none`, or what was resolved with links):
+   close the initiative. `Open decisions:` goes on its own line: `none`, or each
+   deferred decision as `<decision> deferred until <review trigger>` separated
+   by `; `. `Unclear follow-up:` goes on the next: `none`, or what was resolved
+   with links.
 
    ```fish
    coord initiative close workflow-triage-MMDD --handoff '<what shipped>.
