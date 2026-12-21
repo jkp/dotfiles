@@ -1,13 +1,13 @@
 ---
 name: 1password-cli
-description: Working with the 1Password CLI (`op`) on macOS — reading a credential the human already authorized without hanging on Touch ID, service accounts, storing tokens an agent can actually read, and `op run` env files. READ THIS FIRST before an interactive agent runs `op read`, if `op` hangs / times out / produces no output in a Claude session (known issue, known fix — do not debug from scratch), if the macOS keychain returns exit 36 "user interaction is not allowed", or before setting up unattended access to secrets.
+description: Working with the 1Password CLI (`op`) on macOS — reading a credential the human already authorized without hanging on Touch ID, service accounts, storing tokens an agent can actually read, and `op run` env files. READ THIS FIRST before an interactive agent reads a credential with `op` (bounded helper, ask once on timeout), if `op` hangs / times out / produces no output in an unattended agent or daemon session (known issue, known fix — do not debug from scratch), if the macOS keychain returns exit 36 "user interaction is not allowed", or before setting up unattended access to secrets.
 ---
 
 # 1Password CLI (`op`)
 
 ## Interactive agents: one bounded read, then ask once
 
-When an interactive agent (a T3 thread the human is driving) needs a credential
+When an interactive agent (a T3 Code thread the human is driving) needs a credential
 the human has already authorized, never run `op` bare: on a Mac it can wait
 forever on a Touch ID prompt nobody is watching. Run the bundled helper once:
 
@@ -30,7 +30,8 @@ chat. Read the file in the command that uses it.
 **Ask once** with the native T3 `request_secret` card in the thread that needs
 the value, never in chat. Name the item (`<vault>/<item>`, not the value), why
 it is needed, and where it will go. Use `delivery: "file"` and write it to the
-same destination in one command: `(umask 077; cat "$file" > <dest-file>)`. If
+same destination in one command: `(umask 077; rm -f <dest-file>; cat "$file" > <dest-file>)`
+(`rm` first, so an existing looser file or symlink is not reused). If
 the card is declined, times out or fails, stop and report; do not re-prompt.
 
 A refusal is an answer: never prompt after one, and never route around any
@@ -39,7 +40,10 @@ service account standing in for the human's own access. Unattended paths
 (services, deploys, `op run` under a service account) keep using the sections
 below, unchanged.
 
-## `op` hangs forever in agent/daemon sessions on macOS — run it in a container
+## `op` hangs forever in unattended agent/daemon sessions on macOS — run it in a container
+
+This is for unattended paths that already run under a service account. It is
+not a fallback for an interactive read that timed out: use the section above.
 
 **Symptom:** any `op` command needing the network or its daemon (`op whoami`,
 `op vault list`, `op read`, `op run`, `op item ...`) hangs indefinitely when run
@@ -62,7 +66,7 @@ To resolve a whole env file in one pass (a drop-in for `op run --env-file`), fee
 `NAME={{ op://... }}` lines to `op inject` inside the container and export the
 `NAME=value` lines it returns. A working implementation lives at
 `network-config/scripts/op-run-compat.sh` — it probes the native CLI first and
-falls back automatically, so it is safe to use interactively too.
+falls back to the service-account container, so keep it to unattended deploys.
 
 **Already ruled out — do not re-test:**
 - an invalid token hangs identically, so it blocks *before* authentication

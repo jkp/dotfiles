@@ -21,7 +21,7 @@ echo "op $*" >> "$LOG"
 case "$MODE" in
     ok) printf %s "$SECRET" ;;
     refuse) printf %s "$SECRET"; echo "[ERROR] authorization prompt dismissed" >&2; exit 1 ;;
-    # Writes part of the value, starts a child, ignores TERM and never returns.
+    # Writes the value, starts a child, ignores TERM and never returns.
     hang) trap '' TERM; printf %s "$SECRET"
           sleep 300 & echo $! > "$WORK/child.pid"; echo $$ > "$WORK/op.pid"; wait ;;
 esac
@@ -39,7 +39,7 @@ run() {
     elapsed=$SECONDS
 }
 calls() { wc -l < "$WORK/log" | tr -d ' '; }
-undisclosed() { ! grep -qF "$SECRET" "$WORK/stdout" "$WORK/stderr" "$WORK/log" || fail "$1: value disclosed"; }
+assert_undisclosed() { ! grep -qF "$SECRET" "$WORK/stdout" "$WORK/stderr" "$WORK/log" || fail "$1: value disclosed"; }
 no_leftovers() { [[ -z "$(ls -A "$WORK/out" | grep -v '^dest$' || true)" ]] || fail "$1: temp file left: $(ls -A "$WORK/out")"; }
 
 run ok
@@ -48,7 +48,7 @@ run ok
 perm=$(stat -c %a "$WORK/out/dest" 2>/dev/null || stat -f %Lp "$WORK/out/dest")
 [[ $perm == 600 ]] || fail "success: destination mode is $perm, not 600"
 [[ $(calls) -eq 1 ]] || fail "success: op ran $(calls) times"
-undisclosed success; no_leftovers success
+assert_undisclosed success; no_leftovers success
 echo "PASS: success writes the value only to a mode-600 destination"
 
 echo previous > "$WORK/out/dest"
@@ -56,20 +56,34 @@ run refuse
 [[ $rc -ne 0 && $rc -ne 69 && $rc -ne 75 ]] || fail "refusal exited $rc, which says to prompt"
 [[ "$(cat "$WORK/out/dest")" == previous ]] || fail "refusal changed the existing destination"
 [[ $(calls) -eq 1 ]] || fail "refusal: op ran $(calls) times"
-undisclosed refusal; no_leftovers refusal
+assert_undisclosed refusal; no_leftovers refusal
 echo "PASS: refusal stops without retrying, prompting or touching the destination"
 
 rm -f "$WORK/out/dest"
 run hang
 [[ $rc -eq 75 ]] || fail "hang exited $rc, not the timeout status"
-(( elapsed <= 16 )) || fail "hang took ${elapsed}s, over the 15s budget"
+# The 15s budget is the requirement; 3s covers whole-second clocks and process startup.
+(( elapsed < 18 )) || fail "hang took ${elapsed}s, over the 15s budget"
 [[ ! -e "$WORK/out/dest" ]] || fail "hang wrote a destination"
 for p in op child; do
     ! kill -0 "$(cat "$WORK/$p.pid")" 2>/dev/null || fail "hang left the $p process running"
 done
 [[ $(calls) -eq 1 ]] || fail "hang: op ran $(calls) times"
-undisclosed hang; no_leftovers hang
+assert_undisclosed hang; no_leftovers hang
 echo "PASS: a hung op is killed with its children inside 15s and never retried"
+
+rm -f "$WORK/op.pid" "$WORK/child.pid"
+env -i PATH="$WORK/bin:/usr/bin:/bin" LOG="$WORK/log" WORK="$WORK" MODE=hang SECRET="$SECRET" \
+    bash "$HELPER" op://Vault/Item/token "$WORK/out/dest" > /dev/null 2>&1 &
+helper=$!
+for _ in $(seq 50); do [[ -s "$WORK/op.pid" ]] && break; sleep 0.1; done
+[[ -s "$WORK/op.pid" ]] || fail "interrupt: op never started"
+kill -TERM "$helper"; wait "$helper" 2>/dev/null || true
+for p in op child; do
+    ! kill -0 "$(cat "$WORK/$p.pid")" 2>/dev/null || fail "interrupted helper left the $p process running"
+done
+no_leftovers interrupt
+echo "PASS: interrupting the helper stops op too"
 
 env -i PATH="$WORK/nobin:/usr/bin:/bin" bash -c 'command -v op' >/dev/null &&
     echo "SKIP: op is installed on this host, can't test it missing" || {

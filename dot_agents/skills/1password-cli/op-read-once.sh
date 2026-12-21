@@ -5,17 +5,10 @@
 #
 #   bash op-read-once.sh op://<vault>/<item>/<field> <dest-file>
 #
-# The value goes only to <dest-file>, created mode 600 and replaced atomically;
-# it never reaches argv, stdout or stderr. Exit status:
-#   0   written
-#   69  op is not installed           -> ask once with request_secret
-#   75  op timed out (killed)         -> ask once with request_secret
-#   64  bad usage
-#   1   anything else: op refused, was denied or cancelled, lacks permission,
-#       found no item or several, or failed unknown; or a service-account token
-#       is set. Stop and report; never retry or route around it.
+# The value goes only to <dest-file> (mode 600, replaced atomically), never to
+# argv, stdout or stderr. SKILL.md says what each exit status means and what to do.
 set -u
-LIMIT=15
+TIMEOUT_SECONDS=15
 
 [[ $# -eq 2 && $1 == op://* && -n $2 ]] || {
     echo "usage: op-read-once.sh op://<vault>/<item>/<field> <dest-file>" >&2
@@ -44,15 +37,16 @@ set -m
 op read --no-newline "$ref" >"$tmp" </dev/null &
 pid=$!
 set +m
+stop_op() { kill -TERM -- "-$pid" 2>/dev/null; sleep 1; kill -KILL -- "-$pid" 2>/dev/null; }
+# Its own group no longer hears the caller's interrupts; pass them on.
+trap 'stop_op; exit 130' INT TERM HUP
 
 SECONDS=0
 while kill -0 "$pid" 2>/dev/null; do
-    if (( SECONDS >= LIMIT - 1 )); then
-        kill -TERM -- "-$pid" 2>/dev/null
-        sleep 1
-        kill -KILL -- "-$pid" 2>/dev/null
+    if (( SECONDS >= TIMEOUT_SECONDS - 1 )); then
+        stop_op
         wait "$pid" 2>/dev/null
-        echo "op-read-once: timed out after ${LIMIT}s (likely an unanswered Touch ID prompt); op was stopped" >&2
+        echo "op-read-once: timed out after ${TIMEOUT_SECONDS}s (likely an unanswered Touch ID prompt); op was stopped" >&2
         exit 75
     fi
     sleep 0.2
