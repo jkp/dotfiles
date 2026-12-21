@@ -1,7 +1,7 @@
 # Only on vouch hosts (.chezmoidata.yaml: vouch.hosts). jkp/vouch is a private repository, so a
 # machine without a GitHub token that can read it would fail `mise install`.
 [tools]
-"github:jkp/vouch" = "0.1.0"
+"github:jkp/vouch" = "0.2.0"
 
 # The vouch broker (vouchd) that relays approved requests. mise sets VOUCH_URL whenever the vouch
 # shim runs, so agent shells need no mise activation.
