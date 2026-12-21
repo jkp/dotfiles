@@ -155,6 +155,10 @@ literals defined by the code under test. Every word in it matters.
   pristine. When logs are meant to contain errors, capture and assert them.
 - A repository's own testing rules and commit gate take precedence over this section.
 
+## Unclear code
+
+Code a newcomer could not follow in one read is unclear. Two signs are a misleading name and a function too long or stateful to hold in your head. When you meet it, write `Unclear: <path>:<symbol>: <why>` in your reply. In a function you are changing, fix it if a rename or a small extraction will. Finding where something lives is not unclear code.
+
 # Specific Technologies
 
 ## Python

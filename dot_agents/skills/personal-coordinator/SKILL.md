@@ -41,8 +41,7 @@ routes, configuration, generated files); give each shared edit one owner
 or sequence it. Prefer stacking dependent slices — or three or more
 slices editing one hub file — on a single branch chain over parallel PRs
 that force rebasing and re-reviewing after each merge. Repeated
-conflicts mean wrong ownership or order; do not answer them with another
-rebase.
+conflicts mean wrong ownership or order; never answer with another rebase.
 
 Gate each stacked layer on its own diff (`coord gate` plus a `PASS` or
 `APPROVED_BY_JAMIE` verdict at its head), then merge bottom-up or as a
@@ -120,8 +119,7 @@ Jamie is not watching. Ask only for what is truly his: taste, judgement
 and true risk (product direction, spending, production, credentials or
 authority outside the mandate). Choices between approaches, builders or
 PRs inside the mandate are yours: decide from evidence, record a
-reversible default ("proceeding with X; say if you want Y") and carry
-on.
+reversible default ("proceeding with X; say if you want Y"), carry on.
 
 Ask one question at a time, recommendation and evidence first. Before
 asking — or when finished and waiting on Jamie — record
@@ -178,18 +176,20 @@ several slices, have one bounded delegate exercise the combined result
 and the seams between slices. Say plainly what has been seen only on
 mocked data, and what is still blocked; never claim it met.
 
-Then close with a handoff that puts `Open decisions:` on its own line —
-`none`, or each deferred decision as `<decision> deferred until <review
-trigger>` separated by `; ` — and settle:
+Collect and resolve the initiative's `Unclear:` notes as
+`resolver-brief.md` beside this skill says. Then close with a handoff
+whose own lines give each `<decision> deferred until <review trigger>`
+(`; `-separated) and the unclear follow-up with PR and issue URLs, each
+`none` if empty (coord refuses a handoff missing either), and settle:
 
 ```fish
 coord initiative close <key> --handoff '<what was delivered>.
-Open decisions: none'
+Open decisions: none
+Unclear follow-up: none'
 ```
 
-If a finished run taught you something that bears on a rule here, draft
-the change with its evidence and put it to Jamie; edit this skill only
-on his approval.
+If a finished run taught you something bearing on a rule here, put the
+change and its evidence to Jamie; edit this skill only on his approval.
 
 ## Boundaries
 

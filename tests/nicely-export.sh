@@ -35,8 +35,10 @@ for host in "darwin tkol" "linux orchestra"; do
     # shellcheck disable=SC2086
     cz $host -- cat "$WORK/home/$bin" | bash -n || fail "$host's helper isn't valid bash"
 done
-pitchfork_jobs darwin tkol | grep -A1 '^\[daemons\.nicely-export\]' |
-    grep -qx "run = \"$(cz darwin tkol -- execute-template '{{ .chezmoi.homeDir }}')/$bin\"" || fail "tkol's pitchfork job doesn't run the helper"
+for job in nicely-export nicely-export-early; do
+    pitchfork_jobs darwin tkol | grep -A1 "^\[daemons\.$job\]" |
+        grep -qx "run = \"$(cz darwin tkol -- execute-template '{{ .chezmoi.homeDir }}')/$bin\"" || fail "tkol's $job job doesn't run the helper"
+done
 for u in $units; do
     if cz darwin tkol -- managed --include files | grep -qx "$u"; then fail "tkol gets $u"; fi
 done
