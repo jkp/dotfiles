@@ -59,11 +59,16 @@ for h in $(chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" execute-templa
     inbox="$(comm -23 <(managed darwin "$h") <(managed darwin "$h" ",\"coordInbox\":{\"hosts\":{\"$h\":{\"target\":\"\"}}}"))"
     [ "$inbox" = ".local/bin/coord" ] || fail "$h's coordInbox entry brings $inbox, not .local/bin/coord"
 done
-for machine in "linux orchestra" "linux supertest-dev-01" "linux some-box" "darwin agatas-mac"; do
+# Every listed coord or vouch host that isn't a cockpit, and two unlisted machines.
+# shellcheck disable=SC2016 # a chezmoi template, not shell
+others="$(chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" execute-template '{{ range $h := concat (keys .coord.hosts) .vouch.hosts | uniq }}{{ if not (dig "coordInbox" "hosts" $h "target" "" $) }}linux {{ $h }}
+{{ end }}{{ end }}' </dev/null)"
+[ -n "$others" ] || fail "found no listed host that isn't a coord inbox cockpit"
+while read -r machine; do
     # shellcheck disable=SC2086 # two words: os hostname
     links="$(managed $machine)"
     grep -Fx .local/bin/coord <<<"$links" >/dev/null && fail "$machine gets ~/.local/bin/coord"
-done
+done < <(printf '%s\n' "$others" "linux some-box" "darwin agatas-mac")
 
 # A cockpit with another name, alias, home, t3 (relative) and shim (absolute), as a Mac whose home is $ALT.
 ALT="$WORK/alt-home"
