@@ -7,17 +7,21 @@ description: Ask the human approver to let you run one command on a vouch target
 
 `vouch ssh <target>` asks the approver, on their phone, to let this machine run **one command** on
 a vouch target. They see the exact command, your reason and your thread link, and approve or deny.
-On approval `vouch` runs the command once through the broker (vouchd, the service that asks for
-approval and carries the connection) and exits with its exit code. Nothing else changes hands: no
-shell, no key you keep, no second command. One approval runs one command once; a connection that
-drops needs a new approval.
+The approval covers that exact request: command, reason, target and window. On approval `vouch`
+runs the command once through the broker (vouchd, the service that asks for approval and carries
+the connection) and exits with its exit code. Nothing else changes hands: no shell, no key you
+keep, no second command. One approval runs one command once, and never after its window; a
+connection that drops needs a new approval.
 
 `<target>` is a vouch target alias that your task, your coordinator or the approver named for
-this work. Never guess one, take one from another task, or try another alias when one fails.
+this work. Never guess one, take one from another task, or try another alias when one fails. A
+target may be reached through other aliases (a transport, for example); they are not for you.
 
-Which account the command runs as is set in the target's configuration, not by you. Assume it may
-be the approver's own: the command could then read, change and delete their files and use their
-keys and logins, and what it changes stays changed. That is why the rules below are strict.
+The target's configuration decides which account runs the command; nothing you send can choose
+it. It may be a restricted account with nothing of its own, or the approver's own account. On the
+approver's own account the command can read, change and delete their files and use their keys
+and logins, and what it changes stays changed. Assume that is the case. That is why the rules
+below are strict.
 
 ## When to ask
 
@@ -53,7 +57,7 @@ vouch ssh <target> --minutes 2 --why "<one plain sentence: what you need and why
   only when they are all needed for the one answer.
 - **Minimal time.** `--minutes` as short as the command needs (default 5; the target caps it).
 - **Honest reason.** `--why` says what you will learn or do, in words the approver can judge at a
-  glance.
+  glance: 1 to 500 visible characters, shown on the phone exactly as you send it.
 - **A thread link the broker accepts, or none.** The broker refuses any `--thread` that is not an
   `https://` link, and a refused request never reaches the approver. Pass the PR, issue or other
   https page this work belongs to, if there is one and it holds no secret; otherwise leave
@@ -94,8 +98,9 @@ coord inbox send --target <target> --to <thread id> \
 - Any other result means the line was not stored. `send` never retries and neither do you: no
   second `send`, reworded or not, to the same or another thread or target, and never another route
   (a hand-built `vouch ssh`, ssh, another agent or machine). Stop and say so in your own thread.
-  Exit `1` means the target could not find that thread live; `2` means an argument was refused
-  before anything was asked; vouch's codes below mean the same as for any request.
+  Exit `1` means the target host refused it and stored nothing (it does not receive lines for
+  that alias, or that thread is not live there); `2` means an argument was refused before anything
+  was asked; vouch's codes below mean the same as for any request.
 
 ## What the result means
 
