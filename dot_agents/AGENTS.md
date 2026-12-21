@@ -63,6 +63,11 @@ When `command -v coord` finds `coord`, apply this personal workflow. This is a p
 
 - Use `mise` (https://mise.jdx.dev/configuration.html) for managing the local shell environment.
 - Use `gh` for interacting with GitHub.
+- **1Password in interactive threads:** never run `op` bare for a credential the human already
+  authorized; on a Mac it can hang forever on Touch ID. Read it once with
+  `~/.agents/skills/1password-cli/op-read-once.sh` (15-second limit, no retries) and follow the
+  1password-cli skill: if `op` is missing or times out, ask once through `request_secret`, never
+  in chat; on any refusal or other failure, stop.
 - **Shared documents:** When creating a document meant as a shared reference or collaborative draft (comments, edits, team findability), prefer Google Docs via the `gdocs-artifacts` MCP server (`create_doc` / `read` / `edit`) over Claude artifacts. Reserve Claude artifacts (or T3 `html_render`) for one-off visual explainers or presentations where layout matters more than collaboration or findability.
 
 ## Date and Time Handling

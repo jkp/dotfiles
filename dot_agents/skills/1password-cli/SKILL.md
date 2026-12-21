@@ -1,9 +1,43 @@
 ---
 name: 1password-cli
-description: Working with the 1Password CLI (`op`) on macOS — service accounts, storing tokens an agent can actually read, and `op run` env files. READ THIS FIRST if `op` hangs / times out / produces no output in a Claude session (known issue, known fix — do not debug from scratch), if the macOS keychain returns exit 36 "user interaction is not allowed", or before setting up unattended access to secrets.
+description: Working with the 1Password CLI (`op`) on macOS — reading a credential the human already authorized without hanging on Touch ID, service accounts, storing tokens an agent can actually read, and `op run` env files. READ THIS FIRST before an interactive agent runs `op read`, if `op` hangs / times out / produces no output in a Claude session (known issue, known fix — do not debug from scratch), if the macOS keychain returns exit 36 "user interaction is not allowed", or before setting up unattended access to secrets.
 ---
 
 # 1Password CLI (`op`)
+
+## Interactive agents: one bounded read, then ask once
+
+When an interactive agent (a T3 thread the human is driving) needs a credential
+the human has already authorized, never run `op` bare: on a Mac it can wait
+forever on a Touch ID prompt nobody is watching. Run the bundled helper once:
+
+```bash
+bash ~/.agents/skills/1password-cli/op-read-once.sh op://<vault>/<item>/<field> <dest-file>
+```
+
+It gives `op read` 15 seconds of wall time, kills it and its children if it
+hangs, and never retries. The value goes only to `<dest-file>` (mode 600,
+replaced atomically; prefer `~/.local/state/`), never to argv, stdout, logs or
+chat. Read the file in the command that uses it.
+
+| Exit | Meaning | Do |
+|---|---|---|
+| 0 | written | use the file |
+| 69 | `op` is not installed | ask once (below) |
+| 75 | timed out (likely an unanswered Touch ID prompt) | ask once (below) |
+| 1 | refused, denied or cancelled, not permitted by policy, missing or ambiguous item, unknown error, or a service-account token is set | stop and report; ask nothing |
+
+**Ask once** with the native T3 `request_secret` card in the thread that needs
+the value, never in chat. Name the item (`<vault>/<item>`, not the value), why
+it is needed, and where it will go. Use `delivery: "file"` and write it to the
+same destination in one command: `(umask 077; cat "$file" > <dest-file>)`. If
+the card is declined, times out or fails, stop and report; do not re-prompt.
+
+A refusal is an answer: never prompt after one, and never route around any
+failure — no retry, no other `op` command, no keychain, no container, and no
+service account standing in for the human's own access. Unattended paths
+(services, deploys, `op run` under a service account) keep using the sections
+below, unchanged.
 
 ## `op` hangs forever in agent/daemon sessions on macOS — run it in a container
 
