@@ -163,7 +163,18 @@ retry = true
 {{- if hasKey .nicelyExport .chezmoi.hostname }}
 
 # Exports finished UTC days of privacy-filtered nicely events (.chezmoidata.yaml nicelyExport).
-# Each run resumes after the last day it exported and uploads are create-only, so a run fired late on wake is safe.
+# Each run resumes after the last day it exported and uploads are create-only, so a run fired late on wake is safe;
+# when both fire at once, the exporter's lock makes the second exit 0.
+# nicely-export-early lands the day before the 02:00 UTC dashboard snapshot: cron is local (Europe/London) time, and
+# 01:30 is 00:30 UTC in summer, 01:30 UTC in winter, either way inside the helper's 20-minute timeout. Every slot that
+# meets both is in the hour the clocks change, so it doesn't fire on the spring-forward night (04:45 still does) and
+# fires twice on the fall-back night (the second run finds nothing to export).
+[daemons.nicely-export-early]
+run = "{{ .chezmoi.homeDir }}/.local/bin/export-nicely-events"
+cron = "0 30 1 * * *"
+{{ $onFail }}
+
+# A second chance after a failed or slept-through early run.
 [daemons.nicely-export]
 run = "{{ .chezmoi.homeDir }}/.local/bin/export-nicely-events"
 cron = "0 45 4 * * *"
