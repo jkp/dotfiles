@@ -1,6 +1,6 @@
 ---
 name: 1password-cli
-description: Working with the 1Password CLI (`op`) on macOS — reading a credential the human already authorized without hanging on Touch ID, service accounts, storing tokens an agent can actually read, and `op run` env files. READ THIS FIRST before an interactive agent reads a credential with `op` (bounded helper, ask once on timeout), if `op` hangs / times out / produces no output in an unattended agent or daemon session (known issue, known fix — do not debug from scratch), if the macOS keychain returns exit 36 "user interaction is not allowed", or before setting up unattended access to secrets.
+description: The 1Password CLI (`op`) on macOS. READ THIS FIRST before an interactive agent reads a credential with `op`: use the bounded helper so Touch ID cannot hang it. Also covers unattended agent or daemon sessions where `op` hangs with no output (known issue, known fix; do not debug from scratch), keychain exit 36 "user interaction is not allowed", service accounts, storing tokens an agent can read, and `op run` env files.
 ---
 
 # 1Password CLI (`op`)
@@ -26,11 +26,13 @@ chat. Read the file in the command that uses it.
 | 69 | `op` is not installed | ask once (below) |
 | 75 | timed out (likely an unanswered Touch ID prompt) | ask once (below) |
 | 1 | refused, denied or cancelled, not permitted by policy, missing or ambiguous item, unknown error, or a service-account token is set | stop and report; ask nothing |
+| 64 | bad arguments or destination directory missing | fix the call; this is not a refusal |
 
 **Ask once** with the native T3 `request_secret` card in the thread that needs
 the value, never in chat. Name the item (`<vault>/<item>`, not the value), why
-it is needed, and where it will go. Use `delivery: "file"` and write it to the
-same destination in one command: `(umask 077; rm -f <dest-file>; cat "$file" > <dest-file>)`
+it is needed, and where it will go. Use `delivery: "file"`; the card returns a file
+path (`$file` below). Write it to the same destination in one command:
+`(umask 077; rm -f <dest-file>; cat "$file" > <dest-file>)`
 (`rm` first, so an existing looser file or symlink is not reused). If
 the card is declined, times out or fails, stop and report; do not re-prompt.
 
