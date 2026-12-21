@@ -41,11 +41,13 @@ override_data() { # override_data <on|off|nostore> [onFailureBlock] [hostname] [
     local hosts='{}'
     local host="${3:-testhost}"
     local home_dir="${4:-$store_home}"
+    local mise_data=""
     [[ "$1" == on ]] && hosts="{\"$host\":true}"
     [[ "$1" == nostore ]] && hosts="{\"$host\":false}"
+    # Not inside ${COORD_MISE_DATA:+...}: bash 3.2 (macOS) keeps the backslash a nested } needs there.
+    [[ -n "${COORD_MISE_DATA:-}" ]] && mise_data=",\"miseDataDir\":{\"$host\":$COORD_MISE_DATA}"
     printf '{"chezmoi":{"hostname":"%s","os":"darwin","homeDir":"%s"},"coord":{"hosts":%s,"onFailureBlock":%s%s%s}}' \
-        "$host" "$home_dir" "$hosts" "${2:-false}" "${COORD_STORE:+,\"store\":$COORD_STORE}" \
-        "${COORD_MISE_DATA:+,\"miseDataDir\":{\"$host\":$COORD_MISE_DATA\}}"
+        "$host" "$home_dir" "$hosts" "${2:-false}" "${COORD_STORE:+,\"store\":$COORD_STORE}" "$mise_data"
 }
 render() { # render <on|off|nostore> <template, relative to the source> [onFailureBlock] [source] [hostname] [homeDir] < input
     local src="${4:-$HERE}"
@@ -470,19 +472,37 @@ installer=run_onchange_before_20-install-coord.sh.tmpl
 [[ -z "$(render off "$installer" </dev/null)" ]] || fail "$installer renders on a host without coord"
 render on "$installer" </dev/null >"$WORK/installer-store.sh" || fail "$installer doesn't render on a store host"
 render nostore "$installer" </dev/null >"$WORK/installer-nostore.sh" || fail "$installer doesn't render on a non-store coord host"
+mise_stub() { # mise_stub <path> <log>: a mise that logs "<MISE_DATA_DIR> <args>" and, for install, puts a coord that
+    # prints "<its path> <args>" in mise's data directory, found as mise finds it. FAIL_INSTALL=1: the install fails (no GitHub token);
+    # MISE_STUB_DATA: it lands there instead; FAIL_STORE_INIT=1: coord store init fails.
+    mkdir -p "$(dirname "$1")"
+    {
+        printf '#!/bin/sh\nlog=%q\n' "$2"
+        cat <<'SH'
+printf '%s %s\n' "${MISE_DATA_DIR:-unset}" "$*" >>"$log"
+case "$1" in
+install)
+    [ "${FAIL_INSTALL:-}" != 1 ] || { echo "mise: no GitHub token" >&2; exit 1; }
+    d="${MISE_STUB_DATA:-${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}}/installs/github-jkp-coord/${3#*@}"
+    mkdir -p "$d" && printf '#!/bin/sh\necho "$0 $*"\n' >"$d/coord" && chmod +x "$d/coord" ;;
+x)
+    printf 'store migrated\n'
+    [ "${FAIL_STORE_INIT:-}" != 1 ] ;;
+esac
+SH
+    } >"$1"
+    chmod +x "$1"
+}
 inst_home="$WORK/installer-home"
-mkdir -p "$inst_home/.local/bin"
-# shellcheck disable=SC2016 # stub script body expands $1 and FAIL_STORE_INIT when run
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\nif [ "$1" = x ]; then\n  printf "store migrated\\n"\n  [ "${FAIL_STORE_INIT:-}" != 1 ]\nfi\n' \
-    "$WORK/installer.log" >"$inst_home/.local/bin/mise"
-chmod +x "$inst_home/.local/bin/mise"
+inst_data="$inst_home/.local/share/mise"
+mise_stub "$inst_home/.local/bin/mise" "$WORK/installer.log"
 # Fresh coord host (no github-jkp-coord install dir): skips both mise install and coord store init.
 HOME="$inst_home" bash "$WORK/installer-store.sh" || fail "$installer failed on a fresh store host"
 [[ ! -e "$WORK/installer.log" ]] || fail "$installer ran mise on a fresh store host: $(cat "$WORK/installer.log")"
 # Upgraded store host without ~/.config/coord/config.toml: installs the pin and skips coord store init.
 mkdir -p "$inst_home/.local/share/mise/installs/github-jkp-coord"
 HOME="$inst_home" bash "$WORK/installer-store.sh" || fail "$installer failed on an upgraded store host without config"
-[[ "$(cat "$WORK/installer.log")" == "install -q github:jkp/coord@$PIN" ]] ||
+[[ "$(cat "$WORK/installer.log")" == "$inst_data install -q github:jkp/coord@$PIN" ]] ||
     fail "$installer didn't install only the pinned coord without config: $(cat "$WORK/installer.log")"
 # Upgraded store host with ~/.config/coord/config.toml: installs the pin then runs coord store init in order.
 mkdir -p "$inst_home/.config/coord"
@@ -491,7 +511,7 @@ mkdir -p "$inst_home/.config/coord"
 out="$(HOME="$inst_home" bash "$WORK/installer-store.sh" 2>"$WORK/installer.err")" ||
     fail "$installer failed on an upgraded store host with config"
 [[ -z "$out" ]] || fail "$installer leaked coord store init stdout: $out"
-[[ "$(cat "$WORK/installer.log")" == "install -q github:jkp/coord@$PIN"$'\n'"x github:jkp/coord@$PIN -- coord store init" ]] ||
+[[ "$(cat "$WORK/installer.log")" == "$inst_data install -q github:jkp/coord@$PIN"$'\n'"$inst_data x github:jkp/coord@$PIN -- coord store init" ]] ||
     fail "$installer didn't install and migrate in order on an upgraded store host: $(cat "$WORK/installer.log")"
 if HOME="$inst_home" FAIL_STORE_INIT=1 bash "$WORK/installer-store.sh" 2>/dev/null; then
     fail "$installer didn't abort when coord store init failed"
@@ -499,7 +519,7 @@ fi
 # Upgraded non-store host (coord.hosts.<host> = false): installs the pin and skips coord store init even with config.toml.
 : >"$WORK/installer.log"
 HOME="$inst_home" bash "$WORK/installer-nostore.sh" || fail "$installer failed on an upgraded non-store host"
-[[ "$(cat "$WORK/installer.log")" == "install -q github:jkp/coord@$PIN" ]] ||
+[[ "$(cat "$WORK/installer.log")" == "$inst_data install -q github:jkp/coord@$PIN" ]] ||
     fail "$installer ran coord store init on a non-store host: $(cat "$WORK/installer.log")"
 echo "PASS: an apply installs the pinned coord and migrates store hosts before writing coord's config"
 
@@ -507,12 +527,9 @@ echo "PASS: an apply installs the pinned coord and migrates store hosts before w
 # A decoy coord at the default path proves each consumer picks the configured install. Absolute, then under the home.
 alt_home="$WORK/alt-home"
 decoy="$alt_home/.local/share/mise/installs/github-jkp-coord/$PIN/coord"
-mkdir -p "$(dirname "$decoy")" "$alt_home/.local/bin"
+mkdir -p "$(dirname "$decoy")"
 printf '#!/bin/sh\nprintf "decoy:%%s\\n" "$*" >>"%s"\ncat >/dev/null\n' "$WORK/stub.log" >"$decoy"
 chmod +x "$decoy"
-# shellcheck disable=SC2016 # stub script body expands MISE_DATA_DIR and $* when run
-printf '#!/bin/sh\nprintf "%%s %%s\\n" "${MISE_DATA_DIR:-unset}" "$*" >>"%s"\n' "$WORK/installer.log" >"$alt_home/.local/bin/mise"
-chmod +x "$alt_home/.local/bin/mise"
 for setting in "$WORK/alt-data" alt/mise; do
     data="$setting"
     [[ "$setting" == /* ]] || data="$alt_home/$setting"
@@ -545,15 +562,6 @@ for setting in "$WORK/alt-data" alt/mise; do
     done <"$WORK/alt-commands"
     gh_shim "$alt_home" pr merge 7
     [[ $rc -ne 0 && ! -s "$WORK/stub.log" ]] || fail "the gh shim with coord.miseDataDir $setting fell back to '$(cat "$WORK/stub.log")'"
-    # The installer installs into the configured data directory and keys its fresh-host check on it.
-    render on "$installer" false "$HERE" testhost "$alt_home" </dev/null >"$WORK/installer-alt.sh"
-    rm -rf "$data" && : >"$WORK/installer.log"
-    env -u MISE_DATA_DIR HOME="$alt_home" bash "$WORK/installer-alt.sh" || fail "$installer failed with coord.miseDataDir $setting and no install"
-    [[ ! -s "$WORK/installer.log" ]] || fail "$installer took the default install for $setting: $(cat "$WORK/installer.log")"
-    mkdir -p "$data/installs/github-jkp-coord"
-    env -u MISE_DATA_DIR HOME="$alt_home" bash "$WORK/installer-alt.sh" || fail "$installer failed with coord.miseDataDir $setting"
-    [[ "$(head -1 "$WORK/installer.log")" == "$data install -q github:jkp/coord@$PIN" ]] ||
-        fail "$installer didn't install coord into $data: $(cat "$WORK/installer.log")"
 done
 # A path the hooks, units and job config can't all carry unquoted fails the render rather than ship a broken path.
 # shellcheck disable=SC2016,SC2088 # literal settings, never expanded
@@ -565,7 +573,60 @@ for bad in 'with space' 'a/../b' '../m' 'm/' 'a//b' './m' '$(id)' '`id`' 'a"b' "
     done
 done
 unset COORD_MISE_DATA
-echo "PASS: coord.miseDataDir moves the hooks, the gh shim and the installer to that install, with no fallback to the default"
+echo "PASS: coord.miseDataDir moves the hooks and the gh shim to that install, with no fallback to the default"
+
+# --- Moving coord.miseDataDir, through real applies of the installer, the gh shim and Claude's hooks -----------------
+# A host an apply set up installs into the new, empty directory before the gh shim and hooks move to it, or fails the
+# apply and leaves them on the old one. Wherever the apply's own MISE_DATA_DIR or XDG_DATA_HOME point, coord lands where
+# they look. A fresh host without a GitHub token still applies.
+apply_src="$WORK/apply-src"
+mkdir -p "$apply_src/dot_config/mise/conf.d" "$apply_src/dot_local/share/coord/shims" "$apply_src/dot_claude"
+cp -R "$HERE/.chezmoidata.yaml" "$HERE/.chezmoitemplates" "$HERE/$installer" "$apply_src/"
+cp "$HERE/dot_config/mise/conf.d/coord.toml" "$apply_src/dot_config/mise/conf.d/"
+cp "$HERE/dot_local/share/coord/shims/executable_gh.tmpl" "$apply_src/dot_local/share/coord/shims/"
+cp "$HERE/$claude" "$apply_src/dot_claude/"
+capply() { # capply <home> <miseDataDir or ""> [VAR=value...]: chezmoi apply as non-store coord host testhost; output in $WORK/apply.out
+    local home="$1" data="$2" over
+    shift 2
+    over="{\"chezmoi\":{\"hostname\":\"testhost\",\"homeDir\":\"$home\"},\"coord\":{\"hosts\":{\"testhost\":false}"
+    [[ -z "$data" ]] || over="$over,\"miseDataDir\":{\"testhost\":\"$data\"}"
+    env -u MISE_DATA_DIR -u XDG_DATA_HOME HOME="$home" "$@" "$chezmoi_bin" --source "$apply_src" --config "$WORK/none.toml" \
+        --persistent-state "$home/.state.boltdb" --destination "$home" --no-tty --force --override-data "$over}}" apply \
+        </dev/null >"$WORK/apply.out" 2>&1
+}
+ran() { # ran <home>: the coord the applied gh shim and Claude PreToolUse hook run, one line each
+    HOME="$1" PATH="$WORK/real-gh:$PATH" "$1/.local/share/coord/shims/gh" pr merge 7 </dev/null 2>&1 | head -1
+    printf '%s' "$merge" | env -u COORD_HOOKS_OFF HOME="$1" sh -c "$(python3 -c '
+import json, sys
+hooks = json.load(open(sys.argv[1]))["hooks"]["PreToolUse"]
+print(next(h["command"] for g in hooks for h in g["hooks"] if "coord hook " in h["command"]))' "$1/.claude/settings.json")" 2>&1 | head -1
+}
+expect_ran() { # expect_ran <home> <data dir> <case>
+    local c="$2/installs/github-jkp-coord/$PIN/coord"
+    [[ "$(ran "$1")" == "$c gh -- pr merge 7"$'\n'"$c hook PreToolUse" ]] || fail "$3: the gh shim and hooks run '$(ran "$1")', not $c"
+}
+home="$WORK/apply-home"
+mise_stub "$home/.local/bin/mise" "$WORK/apply.log"
+mkdir -p "$home/.config/coord" && : >"$home/.config/coord/config.toml" # set up by an earlier apply
+capply "$home" "" MISE_DATA_DIR="$WORK/elsewhere" XDG_DATA_HOME="$WORK/elsewhere" || fail "the default apply failed: $(cat "$WORK/apply.out")"
+expect_ran "$home" "$home/.local/share/mise" "the default directory under an inherited MISE_DATA_DIR"
+capply "$home" "$WORK/root-a" || fail "moving to an empty absolute directory failed: $(cat "$WORK/apply.out")"
+expect_ran "$home" "$WORK/root-a" "moving from the default to an empty absolute directory"
+capply "$home" rel/root-b MISE_DATA_DIR="$WORK/elsewhere" || fail "moving to an empty relative directory failed: $(cat "$WORK/apply.out")"
+expect_ran "$home" "$home/rel/root-b" "moving from one configured directory to another"
+[[ ! -e "$WORK/elsewhere" ]] || fail "an inherited MISE_DATA_DIR or XDG_DATA_HOME took coord's install"
+if capply "$home" "$WORK/root-c" FAIL_INSTALL=1; then fail "an apply whose install failed succeeded"; fi
+expect_ran "$home" "$home/rel/root-b" "after a failed install"
+if capply "$home" "$WORK/root-c" MISE_STUB_DATA="$WORK/elsewhere"; then fail "an apply whose install landed elsewhere succeeded"; fi
+grep -q "not at $WORK/root-c/" "$WORK/apply.out" || fail "a misplaced install failed without naming where coord must be: $(cat "$WORK/apply.out")"
+expect_ran "$home" "$home/rel/root-b" "after an install that landed elsewhere"
+capply "$home" "$WORK/root-c" || fail "moving after the failures failed: $(cat "$WORK/apply.out")"
+expect_ran "$home" "$WORK/root-c" "moving once the install works"
+fresh="$WORK/fresh-home"
+mise_stub "$fresh/.local/bin/mise" "$WORK/fresh.log"
+capply "$fresh" "$WORK/fresh-root" FAIL_INSTALL=1 || fail "a fresh host without a token failed to apply: $(cat "$WORK/apply.out")"
+[[ ! -e "$WORK/fresh.log" ]] || fail "a fresh host ran mise: $(cat "$WORK/fresh.log")"
+echo "PASS: moving coord.miseDataDir installs there before the hooks move, or fails the apply; fresh hosts still apply"
 
 # A valid config makes coord try the unroutable TEST-NET fixture address and exit 69 (store unreachable).
 # Invalid config keys or syntax exit 78 (configuration error) before connecting.

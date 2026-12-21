@@ -97,11 +97,35 @@ grep -Fx "t3_path = \"$ALT/opt/t3\"" <<<"$conf" >/dev/null || fail "cockpit-a's 
 conf="$(cz "$current" plain-c cat "$cfg")"
 grep -Fx '[inbox]' <<<"$conf" >/dev/null && fail "a coord host that isn't a cockpit gets [inbox]"
 [ "$(cz "$current" cockpit-a cat "$link")" = /opt/mise/shims/coord ] || fail "the cockpit's ~/.local/bin/coord doesn't point at its configured shim"
-# Without coordShim, the link is coord's shim in the host's coord.miseDataDir.
-shim="$(chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --no-tty --override-data "{\"chezmoi\":{\"hostname\":\"cockpit-d\",\"homeDir\":\"$ALT\"},
-    \"coord\":{\"hosts\":{\"cockpit-d\":false},\"miseDataDir\":{\"cockpit-d\":\"m/data\"}}}" \
-    execute-template '{{ includeTemplate "coord-inbox-shim" . }}' </dev/null)"
-[ "$shim" = "$ALT/m/data/shims/coord" ] || fail "a cockpit without coordShim links $shim, not coord's shim in its coord.miseDataDir"
+
+# A cockpit with coord.miseDataDir and no coordShim: its ~/.local/bin/coord runs the coord installed there, through real
+# mise, in vouch's clean environment (only HOME and a system PATH). A coord host that isn't a cockpit gets no wrapper.
+DIR="$WORK/data-home"
+czd() { # czd <hostname> <chezmoi args>...: hosts whose coord.miseDataDir is m/data, with the home at $DIR
+    local host="$1"
+    shift
+    chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/data.boltdb" \
+        --destination "$DIR" --no-tty \
+        --override-data "{\"chezmoi\":{\"os\":\"linux\",\"hostname\":\"$host\",\"homeDir\":\"$DIR\"},
+            \"coordInbox\":{\"hosts\":{\"cockpit-d\":{\"target\":\"alias-d\"}}},
+            \"coord\":{\"hosts\":{\"cockpit-d\":false,\"plain-d\":false},\"miseDataDir\":{\"cockpit-d\":\"m/data\",\"plain-d\":\"m/data\"}}}" \
+        "$@" </dev/null
+}
+wrapper=.local/share/coord/shims/coord
+mkdir -p "$DIR/.local/bin" "$DIR/.local/share/coord/shims"
+czd plain-d managed --include files | grep -Fx "$wrapper" >/dev/null && fail "a coord host that isn't a cockpit gets $wrapper"
+czd cockpit-d apply --include files,symlinks "$DIR/.local/bin/coord" "$DIR/$wrapper"
+[ "$(readlink "$DIR/.local/bin/coord")" = "$DIR/$wrapper" ] || fail "the cockpit's ~/.local/bin/coord links $(readlink "$DIR/.local/bin/coord")"
+# mise's layout once it installs coord in m/data: the shim is mise itself, and the global config pins the version.
+mise_bin="$(command -v mise)" || fail "no mise to run coord's shim with"
+mkdir -p "$DIR/m/data/shims" "$DIR/m/data/installs/github-jkp-coord/$current" "$DIR/.config/mise/conf.d"
+ln -s "$mise_bin" "$DIR/m/data/shims/coord"
+cp "$HERE/dot_config/mise/conf.d/coord.toml" "$DIR/.config/mise/conf.d/"
+printf '#!/bin/sh\necho "m/data coord: $*"\n' >"$DIR/m/data/installs/github-jkp-coord/$current/coord"
+chmod +x "$DIR/m/data/installs/github-jkp-coord/$current/coord"
+out="$(cd / && env -i HOME="$DIR" PATH=/usr/bin:/bin "$DIR/.local/bin/coord" inbox post x 2>&1)" ||
+    fail "the cockpit's ~/.local/bin/coord failed in a clean environment: $out"
+[ "$out" = "m/data coord: inbox post x" ] || fail "the cockpit's ~/.local/bin/coord in a clean environment ran: $out"
 
 # Never clobber: a file, or a link anywhere but the configured shim, stays unmanaged.
 echo mine >"$link"

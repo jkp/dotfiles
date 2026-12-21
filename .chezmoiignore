@@ -191,6 +191,11 @@ load-pitchfork.sh
                            (ne (output "readlink" $coordLink | trim) (includeTemplate "coord-inbox-shim" .)))) }}
 .local/bin/coord
 {{ end }}
+# coord's clean-environment shim only where that link points to it.
+{{ if or (not (dig "coordInbox" "hosts" .chezmoi.hostname "target" "" .))
+         (ne (includeTemplate "coord-inbox-shim" .) (joinPath .chezmoi.homeDir ".local/share/coord/shims/coord")) }}
+.local/share/coord/shims/coord
+{{ end }}
 
 # vouch only on the hosts listed in .chezmoidata.yaml (vouch.hosts).
 {{ if not (has .chezmoi.hostname .vouch.hosts) }}

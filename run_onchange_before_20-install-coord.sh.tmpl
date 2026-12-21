@@ -7,15 +7,21 @@
 # exact install. On store hosts (coord.hosts.<hostname> = true), also run `coord store init` with the new
 # pin to migrate the shared Dolt store. Reruns whenever the pin changes (coord {{ includeTemplate "coord-pin" . }}).
 set -euo pipefail
-{{- if ne $miseData "$HOME/.local/share/mise" }}
-# coord.miseDataDir: mise installs and runs coord from this host's data directory, where the hooks look for it.
+# mise installs where the hooks, gh shim and daemon look (coord.miseDataDir), whatever MISE_DATA_DIR or
+# XDG_DATA_HOME the apply inherited.
 export MISE_DATA_DIR="{{ $miseData }}"
-{{- end }}
 # A fresh host runs no coord yet and may not have the GitHub token the private release needs; bootstrap's
-# mise install fetches it after the apply.
-[ -d "{{ dir $coordDir }}" ] || exit 0
+# mise install fetches it after the apply. A host an apply already set up (it has coord's config) installs even
+# into an empty data directory, so a failed install stops the apply before the hooks and daemon move to it.
+if [ ! -d "{{ dir $coordDir }}" ] && [ ! -e "$HOME/.config/coord/config.toml" ]; then
+  exit 0
+fi
 cd "$HOME"
 "$HOME/.local/bin/mise" install -q "github:jkp/coord@{{ includeTemplate "coord-pin" . }}"
+if [ ! -x "{{ $coordDir }}/coord" ]; then
+  echo "coord: mise installed coord {{ includeTemplate "coord-pin" . }}, but not at {{ $coordDir }}/coord, where the hooks and daemon run it" >&2
+  exit 1
+fi
 {{- if index .coord.hosts .chezmoi.hostname }}
 if [ -f "$HOME/.config/coord/config.toml" ]; then
   "$HOME/.local/bin/mise" x "github:jkp/coord@{{ includeTemplate "coord-pin" . }}" -- coord store init >&2

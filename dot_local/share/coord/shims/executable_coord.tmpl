@@ -1,0 +1,6 @@
+#!/bin/sh
+# ~/.local/bin/coord's target on a coord inbox cockpit whose mise keeps its data outside the default (coord.miseDataDir)
+# and that names no coordShim (coord-inbox-shim). vouch runs it in a clean environment, where mise's coord shim alone
+# would look for coord in the default data directory; this one tells it, and coord's own mise shims, where to look.
+export MISE_DATA_DIR="{{ includeTemplate "coord-mise-data" (dict "home" "$HOME" "data" .) }}"
+exec "$MISE_DATA_DIR/shims/coord" "$@"
