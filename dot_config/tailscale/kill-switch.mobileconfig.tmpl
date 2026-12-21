@@ -22,6 +22,9 @@
       <key>PayloadUUID</key><string>8A95FFC7-17CE-47A0-93FB-363FD692884D</string>
       <key>PayloadDisplayName</key><string>Tailscale system policies</string>
       <key>ExitNodeID</key><string>auto:any</string>
+      <!-- You may pick any other exit node (another country, orchestra when a site blocks
+           VPNs); one is still required. AllowedSuggestedExitNodes only limits the auto choice. -->
+      <key>ExitNode.AllowOverride</key><true/>
       <key>AllowedSuggestedExitNodes</key>
       <array>
 {{- range $ks.exitNodes }}
