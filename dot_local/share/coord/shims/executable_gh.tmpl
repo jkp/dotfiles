@@ -3,7 +3,7 @@
 # coord gh checks a merge and execs the real gh for everything else. The wrapper names this script, not coord,
 # because mise fails every gh call when a wrapper's target can't run: without coord, only merges are denied.
 # While it runs, mise skips the wrapper, so gh here is the real one.
-c="$HOME/.local/share/mise/installs/github-jkp-coord/{{ includeTemplate "coord-pin" . }}/coord"
+c="{{ includeTemplate "coord-install-dir" (dict "home" "$HOME" "data" .) }}/coord"
 [ -x "$c" ] && exec "$c" gh -- "$@"
 case " $* " in
 *" merge "* | */merge* | *mergePullRequest* | *enablePullRequestAutoMerge*)

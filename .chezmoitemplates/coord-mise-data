@@ -1,0 +1,12 @@
+{{- /* mise's data directory (MISE_DATA_DIR) on this host, where coord is installed and its shims live:
+coord.miseDataDir.<hostname> in .chezmoidata.yaml, under the home unless absolute, default .local/share/mise.
+Called with (dict "home" <home> "data" .): <home> is how the caller writes the home ($HOME in sh, %h in a systemd unit,
+the home directory itself elsewhere), so the default renders exactly as the paths it replaced. Each caller embeds the
+result unquoted or in sh double quotes, a Codex TOML literal, a systemd unit and a TOML string, so a path that is not
+clean or uses anything beyond [A-Za-z0-9._/@+-] fails the render rather than ship a path one of them misreads. */ -}}
+{{- $d := .data -}}
+{{- $p := dig "coord" "miseDataDir" $d.chezmoi.hostname "" $d | toString | default ".local/share/mise" -}}
+{{- if or (not (regexMatch "^[A-Za-z0-9._/@+-]+$" $p)) (ne (clean $p) $p) (regexMatch "(^|/)[.][.]?(/|$)" $p) -}}
+{{-   fail (printf "coord: .chezmoidata.yaml coord.miseDataDir.%s is %q: want a clean path of [A-Za-z0-9._/@+-] (no . or .. parts, no trailing /), under the home or absolute" $d.chezmoi.hostname $p) -}}
+{{- end -}}
+{{- if isAbs $p }}{{ $p }}{{ else }}{{ .home }}/{{ $p }}{{ end -}}

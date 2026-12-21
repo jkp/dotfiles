@@ -36,14 +36,16 @@ mkdir -p "$store_home/.config/beads" "$nostore_home"
 printf '# comment before header\n\n[198.51.100.10:3307]\npassword=super-secret-do-not-leak\n\n[198.51.100.20:3309]\npassword=second-secret-do-not-leak\n' \
     >"$store_home/.config/beads/credentials"
 chmod 600 "$store_home/.config/beads/credentials"
-override_data() { # override_data <on|off|nostore> [onFailureBlock] [hostname] [homeDir]; $COORD_STORE: coord.store JSON
+override_data() { # override_data <on|off|nostore> [onFailureBlock] [hostname] [homeDir]; $COORD_STORE: coord.store JSON;
+    # $COORD_MISE_DATA: this host's coord.miseDataDir, as a JSON string
     local hosts='{}'
     local host="${3:-testhost}"
     local home_dir="${4:-$store_home}"
     [[ "$1" == on ]] && hosts="{\"$host\":true}"
     [[ "$1" == nostore ]] && hosts="{\"$host\":false}"
-    printf '{"chezmoi":{"hostname":"%s","os":"darwin","homeDir":"%s"},"coord":{"hosts":%s,"onFailureBlock":%s%s}}' \
-        "$host" "$home_dir" "$hosts" "${2:-false}" "${COORD_STORE:+,\"store\":$COORD_STORE}"
+    printf '{"chezmoi":{"hostname":"%s","os":"darwin","homeDir":"%s"},"coord":{"hosts":%s,"onFailureBlock":%s%s%s}}' \
+        "$host" "$home_dir" "$hosts" "${2:-false}" "${COORD_STORE:+,\"store\":$COORD_STORE}" \
+        "${COORD_MISE_DATA:+,\"miseDataDir\":{\"$host\":$COORD_MISE_DATA\}}"
 }
 render() { # render <on|off|nostore> <template, relative to the source> [onFailureBlock] [source] [hostname] [homeDir] < input
     local src="${4:-$HERE}"
@@ -190,18 +192,21 @@ PY
 echo "PASS: each harness sends coord exactly the launch, merge, organize, delegate and question calls, and the answers to those questions"
 
 # --- The rendered commands: kill switches, the pinned coord, and the fallback without it ------------------
-python3 - "$WORK" >"$WORK/commands" <<'PY'
+hook_commands() { # hook_commands [prefix]: "<harness>\t<event>\t<command>" from the renders $WORK/<prefix>{c,x,a}-on
+    python3 - "$WORK" "${1:-}" <<'PY'
 import json, pathlib, sys, tomllib
-w = pathlib.Path(sys.argv[1])
-for harness, hooks in (('claude', json.loads((w / 'c-on').read_text())['hooks']),
-                       ('codex', tomllib.loads((w / 'x-on').read_text())['hooks']),
-                       ('antigravity', json.loads((w / 'a-on').read_text())['coord'])):
+w, pre = pathlib.Path(sys.argv[1]), sys.argv[2]
+for harness, hooks in (('claude', json.loads((w / f'{pre}c-on').read_text())['hooks']),
+                       ('codex', tomllib.loads((w / f'{pre}x-on').read_text())['hooks']),
+                       ('antigravity', json.loads((w / f'{pre}a-on').read_text())['coord'])):
     for event, groups in hooks.items():
         for g in groups if isinstance(groups, list) else []:
             for h in g['hooks']:
                 if 'coord hook ' in h['command']:
                     print(f"{harness}\t{event}\t{h['command']}")
 PY
+}
+hook_commands >"$WORK/commands"
 # Each harness hands coord the events it acts on, once each: Stop is the worker hand-back gate (Antigravity has none).
 [[ "$(cut -f1,2 "$WORK/commands" | sort | paste -sd' ')" == "$(printf '%s\t%s\n' antigravity PostToolUse antigravity PreToolUse \
     claude PostToolUse claude PreToolUse claude Stop codex PostToolUse codex PreToolUse codex Stop | paste -sd' ')" ]] \
@@ -497,6 +502,70 @@ HOME="$inst_home" bash "$WORK/installer-nostore.sh" || fail "$installer failed o
 [[ "$(cat "$WORK/installer.log")" == "install -q github:jkp/coord@$PIN" ]] ||
     fail "$installer ran coord store init on a non-store host: $(cat "$WORK/installer.log")"
 echo "PASS: an apply installs the pinned coord and migrates store hosts before writing coord's config"
+
+# --- coord.miseDataDir: a host whose mise keeps its data elsewhere runs and installs coord there, never the default ---
+# A decoy coord at the default path proves each consumer picks the configured install. Absolute, then under the home.
+alt_home="$WORK/alt-home"
+decoy="$alt_home/.local/share/mise/installs/github-jkp-coord/$PIN/coord"
+mkdir -p "$(dirname "$decoy")" "$alt_home/.local/bin"
+printf '#!/bin/sh\nprintf "decoy:%%s\\n" "$*" >>"%s"\ncat >/dev/null\n' "$WORK/stub.log" >"$decoy"
+chmod +x "$decoy"
+# shellcheck disable=SC2016 # stub script body expands MISE_DATA_DIR and $* when run
+printf '#!/bin/sh\nprintf "%%s %%s\\n" "${MISE_DATA_DIR:-unset}" "$*" >>"%s"\n' "$WORK/installer.log" >"$alt_home/.local/bin/mise"
+chmod +x "$alt_home/.local/bin/mise"
+for setting in "$WORK/alt-data" alt/mise; do
+    data="$setting"
+    [[ "$setting" == /* ]] || data="$alt_home/$setting"
+    export COORD_MISE_DATA="\"$setting\""
+    for h in "c- $claude claude-settings.json" "x- $codex codex-config.toml" "a- $antigravity antigravity-hooks.json"; do
+        read -r p tpl fixture <<<"$h"
+        render on "$tpl" false "$HERE" testhost "$alt_home" <"$FIX/$fixture" >"$WORK/alt-${p}on" ||
+            fail "$tpl doesn't render with coord.miseDataDir $setting"
+    done
+    hook_commands alt- >"$WORK/alt-commands"
+    [[ "$(cut -f1,2 "$WORK/alt-commands")" == "$(cut -f1,2 "$WORK/commands")" ]] || fail "coord.miseDataDir $setting changed which hooks render"
+    alt_coord="$data/installs/github-jkp-coord/$PIN/coord"
+    rm -rf "$data" && mkdir -p "$(dirname "$alt_coord")" && cp "$pinned" "$alt_coord"
+    while IFS=$'\t' read -r harness event command; do
+        run "$alt_home" "$command" "$merge"
+        [[ $rc -eq 0 && "$(cat "$WORK/stub.log")" == "pinned:hook $event"$'\n'"$merge" ]] ||
+            fail "$harness $event with coord.miseDataDir $setting ran '$(cat "$WORK/stub.log")', not $alt_coord"
+    done <"$WORK/alt-commands"
+    render on dot_local/share/coord/shims/executable_gh.tmpl false "$HERE" testhost "$alt_home" </dev/null >"$WORK/gh-shim"
+    gh_shim "$alt_home" pr merge 7
+    [[ $rc -eq 0 && "$(head -1 "$WORK/stub.log")" == "pinned:gh -- pr merge 7" ]] ||
+        fail "the gh shim with coord.miseDataDir $setting ran '$(cat "$WORK/stub.log")', not $alt_coord"
+    # Without the configured install the default one never stands in: hooks deny launches, the gh shim denies merges.
+    rm "$alt_coord"
+    while IFS=$'\t' read -r harness event command; do
+        run "$alt_home" "$command" "$merge"
+        [[ ! -s "$WORK/stub.log" ]] || fail "$harness $event with coord.miseDataDir $setting fell back to '$(cat "$WORK/stub.log")'"
+        [[ "$event" != PreToolUse || "$harness" == antigravity || $rc -eq 2 ]] ||
+            fail "$harness without the coord.miseDataDir $setting install didn't block a merge: rc=$rc"
+    done <"$WORK/alt-commands"
+    gh_shim "$alt_home" pr merge 7
+    [[ $rc -ne 0 && ! -s "$WORK/stub.log" ]] || fail "the gh shim with coord.miseDataDir $setting fell back to '$(cat "$WORK/stub.log")'"
+    # The installer installs into the configured data directory and keys its fresh-host check on it.
+    render on "$installer" false "$HERE" testhost "$alt_home" </dev/null >"$WORK/installer-alt.sh"
+    rm -rf "$data" && : >"$WORK/installer.log"
+    env -u MISE_DATA_DIR HOME="$alt_home" bash "$WORK/installer-alt.sh" || fail "$installer failed with coord.miseDataDir $setting and no install"
+    [[ ! -s "$WORK/installer.log" ]] || fail "$installer took the default install for $setting: $(cat "$WORK/installer.log")"
+    mkdir -p "$data/installs/github-jkp-coord"
+    env -u MISE_DATA_DIR HOME="$alt_home" bash "$WORK/installer-alt.sh" || fail "$installer failed with coord.miseDataDir $setting"
+    [[ "$(head -1 "$WORK/installer.log")" == "$data install -q github:jkp/coord@$PIN" ]] ||
+        fail "$installer didn't install coord into $data: $(cat "$WORK/installer.log")"
+done
+# A path the hooks, units and job config can't all carry unquoted fails the render rather than ship a broken path.
+# shellcheck disable=SC2016,SC2088 # literal settings, never expanded
+for bad in 'with space' 'a/../b' '../m' 'm/' 'a//b' './m' '$(id)' '`id`' 'a"b' "a'b" 'a\b' '%h/m' 'a;b' '~/m'; do
+    COORD_MISE_DATA="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$bad")"
+    for tpl in dot_local/share/coord/shims/executable_gh.tmpl "$installer" "$claude"; do
+        if render on "$tpl" <"$FIX/claude-settings.json" >/dev/null 2>"$WORK/bad.err"; then fail "coord.miseDataDir '$bad' rendered $tpl"; fi
+        grep -q 'miseDataDir' "$WORK/bad.err" || fail "coord.miseDataDir '$bad' failed without naming it: $(cat "$WORK/bad.err")"
+    done
+done
+unset COORD_MISE_DATA
+echo "PASS: coord.miseDataDir moves the hooks, the gh shim and the installer to that install, with no fallback to the default"
 
 # A valid config makes coord try the unroutable TEST-NET fixture address and exit 69 (store unreachable).
 # Invalid config keys or syntax exit 78 (configuration error) before connecting.

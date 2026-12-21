@@ -97,6 +97,11 @@ grep -Fx "t3_path = \"$ALT/opt/t3\"" <<<"$conf" >/dev/null || fail "cockpit-a's 
 conf="$(cz "$current" plain-c cat "$cfg")"
 grep -Fx '[inbox]' <<<"$conf" >/dev/null && fail "a coord host that isn't a cockpit gets [inbox]"
 [ "$(cz "$current" cockpit-a cat "$link")" = /opt/mise/shims/coord ] || fail "the cockpit's ~/.local/bin/coord doesn't point at its configured shim"
+# Without coordShim, the link is coord's shim in the host's coord.miseDataDir.
+shim="$(chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --no-tty --override-data "{\"chezmoi\":{\"hostname\":\"cockpit-d\",\"homeDir\":\"$ALT\"},
+    \"coord\":{\"hosts\":{\"cockpit-d\":false},\"miseDataDir\":{\"cockpit-d\":\"m/data\"}}}" \
+    execute-template '{{ includeTemplate "coord-inbox-shim" . }}' </dev/null)"
+[ "$shim" = "$ALT/m/data/shims/coord" ] || fail "a cockpit without coordShim links $shim, not coord's shim in its coord.miseDataDir"
 
 # Never clobber: a file, or a link anywhere but the configured shim, stays unmanaged.
 echo mine >"$link"

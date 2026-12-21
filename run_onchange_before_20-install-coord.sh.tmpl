@@ -1,13 +1,19 @@
 {{- if hasKey .coord.hosts .chezmoi.hostname -}}
+{{- $miseData := includeTemplate "coord-mise-data" (dict "home" "$HOME" "data" .) -}}
+{{- $coordDir := includeTemplate "coord-install-dir" (dict "home" "$HOME" "data" .) -}}
 #!/bin/bash
 # Install the pinned coord before chezmoi writes coord's config or reloads the pitchfork-managed
 # coord-reconciler daemon: coord refuses unknown config keys, and the hooks, gh shim, and daemon run this
 # exact install. On store hosts (coord.hosts.<hostname> = true), also run `coord store init` with the new
 # pin to migrate the shared Dolt store. Reruns whenever the pin changes (coord {{ includeTemplate "coord-pin" . }}).
 set -euo pipefail
+{{- if ne $miseData "$HOME/.local/share/mise" }}
+# coord.miseDataDir: mise installs and runs coord from this host's data directory, where the hooks look for it.
+export MISE_DATA_DIR="{{ $miseData }}"
+{{- end }}
 # A fresh host runs no coord yet and may not have the GitHub token the private release needs; bootstrap's
 # mise install fetches it after the apply.
-[ -d "$HOME/.local/share/mise/installs/github-jkp-coord" ] || exit 0
+[ -d "{{ dir $coordDir }}" ] || exit 0
 cd "$HOME"
 "$HOME/.local/bin/mise" install -q "github:jkp/coord@{{ includeTemplate "coord-pin" . }}"
 {{- if index .coord.hosts .chezmoi.hostname }}
