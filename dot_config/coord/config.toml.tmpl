@@ -1,43 +1,80 @@
-# coord's config, from .chezmoidata.yaml (coord.hosts). coord refuses a whole config
+# coord's config, from .chezmoidata.yaml (coord.hosts and coord.store). coord refuses a whole config
 # with a key it doesn't know, so add keys only after the binary that reads them.
 {{- /* The pin's floor is the first coord that reads this config; below it the render fails. */ -}}
 {{- $pin := includeTemplate "coord-pin" . }}
 {{- if index .coord.hosts .chezmoi.hostname }}
 {{- /* Declared store hosts (coord.hosts.<hostname> = true) read the store address from the
-       first [host:port] INI section header in ~/.config/beads/credentials (provisioned by
-       Ansible) and fail loudly if the file is missing or malformed; neither the address nor
-       any password is stored in this repo. Hosts with false omit [store] and run in
-       GitHub-status fallback mode without reading credentials. */ -}}
-{{-   $credFile := joinPath .chezmoi.homeDir ".config/beads/credentials" }}
+       first [host:port] INI section header in the credentials file (~/.config/beads/credentials,
+       provisioned by Ansible) and fail loudly if the file is missing or malformed; neither the
+       address nor any password is stored in this repo. coord.store in .chezmoidata.yaml can name
+       each part instead; coord then looks the password up under that [host:port], so the render
+       fails unless the file has it. Hosts with false omit [store] and run in GitHub-status
+       fallback mode without reading credentials. */ -}}
+{{-   $store := dig "coord" "store" dict . }}
+{{-   range $key, $_ := $store }}
+{{-     if not (has $key (list "host" "port" "database" "credentials" "users")) }}
+{{-       fail (printf "coord: .chezmoidata.yaml coord.store.%s is not a store setting (passwords stay in the credentials file)" $key) }}
+{{-     end }}
+{{-   end }}
+{{-   $credRef := toString ((get $store "credentials") | default ".config/beads/credentials") }}
+{{-   $credFile := $credRef }}
+{{-   if not (isAbs $credRef) }}
+{{-     $credFile = joinPath .chezmoi.homeDir $credRef }}
+{{-   end }}
 {{-   if not (stat $credFile) }}
 {{-     fail (printf "coord: %s is missing for declared store host %s" $credFile .chezmoi.hostname) }}
 {{-   end }}
-{{-   $found := false }}
 {{-   $section := "" }}
+{{-   $sections := list }}
 {{-   range (splitList "\n" (include $credFile)) }}
 {{-     $line := trim . }}
-{{-     if and (not $found) (hasPrefix "[" $line) }}
-{{-       if not (hasSuffix "]" $line) }}
-{{-         fail (printf "coord: %s has a malformed [host:port] section header" $credFile) }}
-{{-       end }}
-{{-       $found = true }}
-{{-       $section = trimPrefix "[" (trimSuffix "]" $line) | trim }}
+{{-     if and (hasPrefix "[" $line) (hasSuffix "]" $line) }}
+{{-       $sections = append $sections (trimPrefix "[" (trimSuffix "]" $line) | trim) }}
+{{-     else if and (hasPrefix "[" $line) (not $sections) }}
+{{-       fail (printf "coord: %s has a malformed [host:port] section header" $credFile) }}
 {{-     end }}
 {{-   end }}
-{{-   if not $found }}
-{{-     fail (printf "coord: %s has no [host:port] section header" $credFile) }}
+{{-   $host := toString ((get $store "host") | default "") }}
+{{-   $port := toString ((get $store "port") | default "") }}
+{{-   if $host }}
+{{-     $port = $port | default "3307" }}
+{{-     if or (regexMatch "[[:space:]]" $host) (not (regexMatch "^[1-9][0-9]{0,4}$" $port)) (gt (atoi $port) 65535) }}
+{{-       fail "coord: .chezmoidata.yaml coord.store.host must have no spaces and coord.store.port must be 1..65535" }}
+{{-     end }}
+{{-     $section = printf "%s:%s" $host $port }}
+{{-     if contains ":" $host }}
+{{-       $section = printf "[%s]:%s" $host $port }}
+{{-     end }}
+{{-     if not (has $section $sections) }}
+{{-       fail (printf "coord: %s has no [%s] section for coord.store" $credFile $section) }}
+{{-     end }}
+{{-   else }}
+{{-     if $port }}
+{{-       fail "coord: .chezmoidata.yaml coord.store.port needs coord.store.host" }}
+{{-     end }}
+{{-     if not $sections }}
+{{-       fail (printf "coord: %s has no [host:port] section header" $credFile) }}
+{{-     end }}
+{{-     $parts := splitList ":" (first $sections) }}
+{{-     if ne (len $parts) 2 }}
+{{-       fail (printf "coord: %s has a malformed [host:port] section header" $credFile) }}
+{{-     end }}
+{{-     $host = index $parts 0 | trim }}
+{{-     $port = index $parts 1 | trim }}
+{{-     if or (not $host) (regexMatch "[[:space:]]" $host) (not (regexMatch "^[1-9][0-9]{0,4}$" $port)) }}
+{{-       fail (printf "coord: %s has a malformed [host:port] section header (need non-empty host and numeric port 1..65535)" $credFile) }}
+{{-     end }}
+{{-     if gt (atoi $port) 65535 }}
+{{-       fail (printf "coord: %s has a malformed [host:port] section header (port %s out of range 1..65535)" $credFile $port) }}
+{{-     end }}
 {{-   end }}
-{{-   $parts := splitList ":" $section }}
-{{-   if ne (len $parts) 2 }}
-{{-     fail (printf "coord: %s has a malformed [host:port] section header" $credFile) }}
+{{-   $user := dig .chezmoi.hostname (.chezmoi.hostname | replace "-" "_") ((get $store "users") | default dict) | toString }}
+{{-   $database := toString (ternary "coord" (get $store "database") (not (hasKey $store "database"))) }}
+{{-   if not (regexMatch "^[^[:space:]]+$" $user) }}
+{{-     fail (printf "coord: .chezmoidata.yaml coord.store.users.%s must be a user name with no spaces" .chezmoi.hostname) }}
 {{-   end }}
-{{-   $host := index $parts 0 | trim }}
-{{-   $port := index $parts 1 | trim }}
-{{-   if or (not $host) (regexMatch "[[:space:]]" $host) (not (regexMatch "^[1-9][0-9]{0,4}$" $port)) }}
-{{-     fail (printf "coord: %s has a malformed [host:port] section header (need non-empty host and numeric port 1..65535)" $credFile) }}
-{{-   end }}
-{{-   if gt (atoi $port) 65535 }}
-{{-     fail (printf "coord: %s has a malformed [host:port] section header (port %s out of range 1..65535)" $credFile $port) }}
+{{-   if not (regexMatch "^[^[:space:]]+$" $database) }}
+{{-     fail "coord: .chezmoidata.yaml coord.store.database must be a database name with no spaces" }}
 {{-   end }}
 
 [store]
@@ -45,9 +82,9 @@ host = {{ $host | quote }}
 {{- if ne $port "3307" }}
 port = {{ $port }}
 {{- end }}
-user = {{ .chezmoi.hostname | replace "-" "_" | quote }}
-database = "coord"
-credentials = "~/.config/beads/credentials"
+user = {{ $user | quote }}
+database = {{ $database | quote }}
+credentials = {{ if isAbs $credRef }}{{ $credRef | quote }}{{ else }}{{ printf "~/%s" $credRef | quote }}{{ end }}
 {{- end }}
 
 [hook]

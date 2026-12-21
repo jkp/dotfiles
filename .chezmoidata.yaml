@@ -143,6 +143,21 @@ coord:
   # delegate_task and t3_thread_launch, in both Claude and Codex. Off switch:
   # `coord disable` / `coord enable` (no apply or restart).
   onFailureBlock: true
+  # Where the store hosts' [store] points. Every key is optional; unset ones keep the defaults.
+  # host and port: the store's address (port defaults to 3307 and needs host). Unset: the first
+  #   [host:port] section of the credentials file.
+  # database: default coord.
+  # credentials: the INI file holding the password under [host:port], relative to home or absolute.
+  #   Default .config/beads/credentials. The render fails if it is missing or lacks that section.
+  # users: <hostname>: store user, so a renamed host keeps its identity. Default: hostname with - as _.
+  # Never put a password here: the render refuses any other key.
+  # store:
+  #   host: 198.51.100.10
+  #   port: 3307
+  #   database: coord
+  #   credentials: .config/beads/credentials
+  #   users:
+  #     new-hostname: old_hostname
 
 # Tailscale as the VPN kill switch, on these Macs: a configuration profile forces
 # an exit node chosen from exitNodes (Mullvad, by node ID from `tailscale status

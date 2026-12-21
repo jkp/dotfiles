@@ -36,14 +36,14 @@ mkdir -p "$store_home/.config/beads" "$nostore_home"
 printf '# comment before header\n\n[198.51.100.10:3307]\npassword=super-secret-do-not-leak\n\n[198.51.100.20:3309]\npassword=second-secret-do-not-leak\n' \
     >"$store_home/.config/beads/credentials"
 chmod 600 "$store_home/.config/beads/credentials"
-override_data() { # override_data <on|off|nostore> [onFailureBlock] [hostname] [homeDir]
+override_data() { # override_data <on|off|nostore> [onFailureBlock] [hostname] [homeDir]; $COORD_STORE: coord.store JSON
     local hosts='{}'
     local host="${3:-testhost}"
     local home_dir="${4:-$store_home}"
     [[ "$1" == on ]] && hosts="{\"$host\":true}"
     [[ "$1" == nostore ]] && hosts="{\"$host\":false}"
-    printf '{"chezmoi":{"hostname":"%s","os":"darwin","homeDir":"%s"},"coord":{"hosts":%s,"onFailureBlock":%s}}' \
-        "$host" "$home_dir" "$hosts" "${2:-false}"
+    printf '{"chezmoi":{"hostname":"%s","os":"darwin","homeDir":"%s"},"coord":{"hosts":%s,"onFailureBlock":%s%s}}' \
+        "$host" "$home_dir" "$hosts" "${2:-false}" "${COORD_STORE:+,\"store\":$COORD_STORE}"
 }
 render() { # render <on|off|nostore> <template, relative to the source> [onFailureBlock] [source] [hostname] [homeDir] < input
     local src="${4:-$HERE}"
@@ -363,6 +363,58 @@ for bad_cred in \
 done
 echo "PASS: every coord host gets coord, others don't, and [store] fails closed on store hosts and is omitted on no-store hosts"
 
+# coord.store in the data overrides each part of [store]: a renamed host keeps its old store user, the store moves
+# to another address, port and database, and the password comes from another file. The default credentials file
+# and its first section are decoys: nothing may fall back to them.
+moved_home="$WORK/moved-home"
+mkdir -p "$moved_home/.config/beads" "$moved_home/vault"
+cp "$store_home/.config/beads/credentials" "$moved_home/.config/beads/credentials"
+printf '[198.51.100.10:3307]\npassword=decoy-secret-do-not-leak\n\n[203.0.113.5:3310]\npassword=moved-secret-do-not-leak\n' \
+    >"$moved_home/vault/coord.ini"
+chmod 600 "$moved_home/vault/coord.ini"
+moved='{"host":"203.0.113.5","port":3310,"database":"coord_lab","credentials":"vault/coord.ini","users":{"worker-dev-02":"worker_dev_01"}}'
+COORD_STORE="$moved" render on "$cfg" false "$HERE" "worker-dev-02" "$moved_home" </dev/null >"$WORK/config-moved.toml" \
+    || fail "a host with coord.store overrides didn't render"
+COORD_STORE="${moved/vault\/coord.ini/$moved_home/vault/coord.ini}" render on "$cfg" false "$HERE" "worker-dev-02" "$moved_home" \
+    </dev/null >"$WORK/config-moved-abs.toml" || fail "an absolute coord.store.credentials didn't render"
+COORD_STORE='{"users":{"other-host":"someone"}}' render on "$cfg" false "$HERE" "worker-dev-02" "$store_home" \
+    </dev/null >"$WORK/config-other-user.toml" || fail "another host's coord.store.users entry broke the render"
+COORD_STORE="$moved" render nostore "$cfg" false "$HERE" "testhost" "$nostore_home" </dev/null >"$WORK/config-moved-nostore.toml" \
+    || fail "coord.store made a no-store host fail to render"
+cmp -s "$WORK/config-moved-nostore.toml" "$WORK/config-nostore-absent.toml" \
+    || fail "coord.store changed a no-store host's config"
+python3 - "$WORK" "$moved_home" <<'PY' || fail "[store] doesn't follow coord.store"
+import pathlib, sys, tomllib
+w, home = pathlib.Path(sys.argv[1]), sys.argv[2]
+moved = tomllib.loads((w / 'config-moved.toml').read_text())['store']
+assert moved == {'host': '203.0.113.5', 'port': 3310, 'user': 'worker_dev_01', 'database': 'coord_lab',
+                 'credentials': '~/vault/coord.ini'}, moved
+absolute = tomllib.loads((w / 'config-moved-abs.toml').read_text())['store']
+assert absolute == dict(moved, credentials=f'{home}/vault/coord.ini'), absolute
+other = tomllib.loads((w / 'config-other-user.toml').read_text())['store']
+assert other['user'] == 'worker_dev_02' and other['host'] == '198.51.100.10', other
+for name in ('config-moved.toml', 'config-moved-abs.toml'):
+    assert 'secret' not in (w / name).read_text(), f'credentials leaked into {name}'
+PY
+store_fail() { # store_fail <case> <coord.store JSON> <homeDir> <stderr pattern>: the render must fail and name the cause
+    if COORD_STORE="$2" render on "$cfg" false "$HERE" "worker-dev-02" "$3" </dev/null >/dev/null 2>"$WORK/store-$1.err"; then
+        fail "coord.store case '$1' rendered a config"
+    fi
+    grep -q "coord:.*$4" "$WORK/store-$1.err" || fail "coord.store case '$1' must report $4: $(cat "$WORK/store-$1.err")"
+    if grep -q 'secret' "$WORK/store-$1.err"; then fail "coord.store case '$1' leaked a secret into its error"; fi
+}
+# The moved store's address isn't in the default credentials file: the render must not quietly use its first section.
+store_fail no-section '{"host":"203.0.113.5","port":3310}' "$store_home" 'no \[203.0.113.5:3310\]'
+store_fail no-section-port '{"host":"198.51.100.10","port":3311}' "$store_home" 'no \[198.51.100.10:3311\]'
+# A named credentials file that is missing fails even when the default one exists.
+store_fail missing-file '{"credentials":"vault/coord.ini"}' "$store_home" 'vault/coord.ini is missing'
+store_fail port-alone '{"port":3310}' "$moved_home" 'coord.store.port needs coord.store.host'
+store_fail secret-key '{"password":"data-secret-do-not-leak"}' "$moved_home" 'coord.store.password'
+store_fail bad-port '{"host":"203.0.113.5","port":70000}' "$moved_home" 'coord.store.port'
+store_fail bad-user '{"users":{"worker-dev-02":"two words"}}' "$moved_home" 'coord.store.users'
+store_fail bad-database '{"database":""}' "$moved_home" 'coord.store.database'
+echo "PASS: coord.store overrides the store host, port, database, user and credentials file, with no fallback"
+
 # The hooks run the pinned coord, so a pin below the v2 floor, or none, fails the render instead of shipping.
 pin_render() { # pin_render <name> <pin file content, or - for none>
     local src="$WORK/pin-$1"
@@ -450,13 +502,14 @@ echo "PASS: an apply installs the pinned coord and migrates store hosts before w
 # Invalid config keys or syntax exit 78 (configuration error) before connecting.
 if [[ -n "${COORD_BIN:-}" ]]; then
     coord_bin="$(command -v "$COORD_BIN")" || fail "COORD_BIN not found: $COORD_BIN"
-    for pair in "$store_home config-store.toml" "$port_home config-port.toml"; do
+    for pair in "$store_home config-store.toml" "$port_home config-port.toml" "$moved_home config-moved.toml" \
+        "$moved_home config-moved-abs.toml"; do
         read -r home_dir cfg_name <<<"$pair"
         rc=0
         HOME="$home_dir" COORD_CONFIG="$WORK/$cfg_name" "$coord_bin" store init 2>"$WORK/e2e.err" || rc=$?
         [[ $rc -eq 69 ]] || fail "coord did not load $cfg_name (exit $rc): $(cat "$WORK/e2e.err")"
     done
-    echo "PASS: $("$coord_bin" --version) loads the rendered configs (default and custom port)"
+    echo "PASS: $("$coord_bin" --version) loads the rendered configs (default, custom port and coord.store)"
 
     empty_path="$WORK/empty-path"
     mkdir -p "$empty_path"
