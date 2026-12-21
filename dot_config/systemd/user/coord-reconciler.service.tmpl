@@ -4,11 +4,16 @@
 [Unit]
 Description=coord reconciler (wakes and reaps this host's initiatives)
 
+{{ $miseData := includeTemplate "coord-mise-data" (dict "home" "%h" "data" .) -}}
 [Service]
 Type=simple
-ExecStart=%h/.local/share/mise/installs/github-jkp-coord/{{ includeTemplate "coord-pin" . }}/coord reconcile
+ExecStart={{ includeTemplate "coord-install-dir" (dict "home" "%h" "data" .) }}/coord reconcile
 # It runs t3 and gh: the PATH tkol's pitchfork supervisor gives its jobs.
-Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH={{ $miseData }}/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+{{- if ne $miseData "%h/.local/share/mise" }}
+# coord.miseDataDir: mise's shims find their tools in this host's data directory.
+Environment=MISE_DATA_DIR={{ $miseData }}
+{{- end }}
 Restart=always
 RestartSec=30
 

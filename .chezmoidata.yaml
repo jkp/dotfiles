@@ -63,7 +63,9 @@ coordInbox:
   minCoord: "0.4.21"
   hosts:
     # <hostname>: target is the vouch alias that reaches it; t3 and coordShim are paths, relative ones under
-    # its home (defaults .t3/bin/t3 and .local/share/mise/shims/coord).
+    # its home (defaults .t3/bin/t3 and .local/share/mise/shims/coord; with coord.miseDataDir,
+    # .local/share/coord/shims/coord, which runs that directory's coord shim with MISE_DATA_DIR set). Without a
+    # coordShim, setting or clearing coord.miseDataDir moves an existing link between these two.
     tkol:
       target: tkol
       t3: .t3/bin/t3
@@ -143,6 +145,12 @@ coord:
   # delegate_task and t3_thread_launch, in both Claude and Codex. Off switch:
   # `coord disable` / `coord enable` (no apply or restart).
   onFailureBlock: true
+  # miseDataDir, by hostname: mise's data directory (MISE_DATA_DIR) on that host, relative to home or absolute.
+  #   Default .local/share/mise. The installer installs coord there, and the hooks, gh shim and coord-reconciler
+  #   run that install and its shims, never the default's. Changing it on a set-up host installs into the new
+  #   directory before they move, or fails the apply. Letters, digits and ._/@+- only, or the render fails.
+  # miseDataDir:
+  #   some-host: /opt/mise
   # Where the store hosts' [store] points. Every key is optional; unset ones keep the defaults.
   # host and port: the store's address (port defaults to 3307 and needs host). Unset: the first
   #   [host:port] section of the credentials file.

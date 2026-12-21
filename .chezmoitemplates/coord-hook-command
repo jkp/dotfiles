@@ -1,12 +1,12 @@
-{{- /* Run by every harness as coord's hook: "<harness> <event> <coord pin>". It runs the pinned coord, which answers
+{{- /* Run by every harness as coord's hook: "<harness> <event> <coord-install-dir, with $HOME>". It runs the pinned coord, which answers
 a missing or broken config itself. Without it, a PreToolUse call that mentions a launch or a merge is denied and the rest
 pass (coord v2 design 5.1). grep reads the whole payload, so the harness never writes into a closed pipe. Single-quote and backslash free (Codex's TOML literal and trust hash), so Antigravity's deny
 builds its double quote with awk. The literal "coord hook " is how this template and the v1 one find coord's entries, so
 applying either over the other replaces them (rollback, design 7.6). */ -}}
 {{- $words := splitList " " . -}}
-{{- $harness := index $words 0 }}{{ $event := index $words 1 }}{{ $pin := index $words 2 -}}
+{{- $harness := index $words 0 }}{{ $event := index $words 1 }}{{ $dir := index $words 2 -}}
 {{- $reason := "coord is missing at its pinned path, so launches and merges are denied until it is restored: run mise install." -}}
-if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${COORD_HOOKS_OFF:-}" = 1 ]; then exec cat >/dev/null; fi; c="$HOME/.local/share/mise/installs/github-jkp-coord/{{ $pin }}"; [ -x "$c"/coord ] && exec "$c"/coord hook {{ $event }};
+if [ -e "$HOME/.config/coord/hooks-off" ] || [ "${COORD_HOOKS_OFF:-}" = 1 ]; then exec cat >/dev/null; fi; c="{{ $dir }}"; [ -x "$c"/coord ] && exec "$c"/coord hook {{ $event }};
 {{- if eq $event "PreToolUse" }} if grep -E "pull_request_merge|t3_thread_launch|create_threads" >/dev/null; then
 {{- if eq $harness "antigravity" }} q=$(awk -v f=%c "BEGIN{printf(f,34)}"); echo "{${q}decision${q}:${q}deny${q},${q}reason${q}:${q}{{ $reason }}${q}}"; exit 0;
 {{- else }} echo "{{ $reason }}" >&2; exit 2;{{ end }} fi;{{ end }} exec cat >/dev/null

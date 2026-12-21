@@ -1,0 +1,3 @@
+{{- /* The pinned coord's mise install directory, which holds the coord the hooks, gh shim and coord-reconciler run.
+Called as coord-mise-data is, with (dict "home" <home> "data" .). */ -}}
+{{- includeTemplate "coord-mise-data" . }}/installs/github-jkp-coord/{{ includeTemplate "coord-pin" .data -}}

@@ -40,7 +40,7 @@
 {{-   end -}}
 {{- end -}}
 {{- $on := hasKey .coord.hosts .chezmoi.hostname -}}
-{{- $pin := includeTemplate "coord-pin" . -}}
+{{- $coordDir := includeTemplate "coord-install-dir" (dict "home" "$HOME" "data" .) -}}
 {{- $sections := list -}}
 {{- $trust := list -}}
 {{- $legacy := list -}}
@@ -56,7 +56,7 @@
 {{- $legacy = append $legacy (list (printf "[hooks.state.%q]" (printf "%s/.codex/config.toml:user_prompt_submit:0:0" $.chezmoi.destDir)) "sha256:c2ce7a3b03f5d88cabc43fdac42e48d425531d5af96260500f4c56247917eb61") -}}
 {{- range list (list "PreToolUse" "pre_tool_use" $preMatcher) (list "PostToolUse" "post_tool_use" $postMatcher) (list "Stop" "stop" "") -}}
 {{-   $event := index . 0 }}{{ $label := index . 1 }}{{ $m := index . 2 -}}
-{{-   $h := dict "type" "command" "command" (includeTemplate "coord-hook-command" (printf "codex %s %s" $event $pin)) "timeout" 5 "async" false -}}
+{{-   $h := dict "type" "command" "command" (includeTemplate "coord-hook-command" (printf "codex %s %s" $event $coordDir)) "timeout" 5 "async" false -}}
 {{-   if and $.coord.onFailureBlock (eq $event "PreToolUse") }}{{ $_ := set $h "onFailure" "block" }}{{ end -}}
 {{-   $sec := printf "[[hooks.%s]]\n" $event -}}
 {{-   if $m }}{{ $sec = printf "%smatcher = %q\n" $sec $m }}{{ end -}}

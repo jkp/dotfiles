@@ -206,11 +206,16 @@ env = { PATH = "{{ .chezmoi.homeDir }}/.local/bin:/opt/homebrew/bin:/usr/local/b
 
 # coord's one long-running process (coord v2 design 2.6): every 5 minutes it closes the
 # initiative of an owner thread that was archived. It runs the pinned coord.
+{{- $miseData := includeTemplate "coord-mise-data" (dict "home" .chezmoi.homeDir "data" .) }}
 [daemons.coord-reconciler]
-run = "{{ .chezmoi.homeDir }}/.local/share/mise/installs/github-jkp-coord/{{ includeTemplate "coord-pin" . }}/coord reconcile"
+run = "{{ includeTemplate "coord-install-dir" (dict "home" .chezmoi.homeDir "data" .) }}/coord reconcile"
 boot_start = true
 retry = true
 {{ $onFail }}
+{{- if ne $miseData (joinPath .chezmoi.homeDir ".local/share/mise") }}
+# coord.miseDataDir: the launch agent's PATH, with this host's mise shims, which find their tools in its data directory.
+env = { PATH = "{{ $miseData }}/shims:{{ .chezmoi.homeDir }}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", MISE_DATA_DIR = "{{ $miseData }}" }
+{{- end }}
 {{- end }}
 {{- if has "tart-runners" $jobs }}
 

@@ -1,4 +1,8 @@
-{{- /* The coord mise shim a coord inbox cockpit's ~/.local/bin/coord links to: coordInbox.hosts.<hostname>.coordShim
-in .chezmoidata.yaml, under the home unless absolute. */ -}}
-{{- $p := dig "coordInbox" "hosts" .chezmoi.hostname "coordShim" "" . | default ".local/share/mise/shims/coord" -}}
+{{- /* The coord shim a coord inbox cockpit's ~/.local/bin/coord links to: coordInbox.hosts.<hostname>.coordShim
+in .chezmoidata.yaml, under the home unless absolute. By default, mise's coord shim; with coord.miseDataDir set, that
+shim needs MISE_DATA_DIR in vouch's clean environment, so the default is ~/.local/share/coord/shims/coord, which sets it. */ -}}
+{{- $miseData := includeTemplate "coord-mise-data" (dict "home" .chezmoi.homeDir "data" .) -}}
+{{- $shim := printf "%s/shims/coord" $miseData -}}
+{{- if ne $miseData (joinPath .chezmoi.homeDir ".local/share/mise") }}{{ $shim = joinPath .chezmoi.homeDir ".local/share/coord/shims/coord" }}{{ end -}}
+{{- $p := dig "coordInbox" "hosts" .chezmoi.hostname "coordShim" "" . | default $shim -}}
 {{- if isAbs $p }}{{ $p }}{{ else }}{{ joinPath .chezmoi.homeDir $p }}{{ end -}}
