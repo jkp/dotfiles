@@ -1,5 +1,18 @@
 # Resolver brief
 
+Before closing an initiative, the coordinator:
+
+- **Collects** every `Unclear: <path>:<symbol>: <why>` line written under
+  the initiative: its own replies and every thread it or its delegates
+  spawned (delegates, gates, their children, recursively), read with
+  `t3_thread_read` so other hosts and providers count. It reads
+  intermediate replies, not just final reports, and deduplicates by
+  `<path>:<symbol>`.
+- **Resolves** any that remain: one resolver (`delegate_task`, worktree;
+  one per repo if the notes span repos) as the last slice, briefed below.
+  Gate and merge its PR like any other slice.
+- **Records** the outcome in the close handoff's `Unclear follow-up:` line.
+
 Fill in the repository and notes; keep the steps and reply as written.
 
 ---
