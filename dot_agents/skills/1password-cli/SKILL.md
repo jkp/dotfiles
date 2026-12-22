@@ -1,11 +1,82 @@
 ---
 name: 1password-cli
-description: Working with the 1Password CLI (`op`) on macOS — service accounts, storing tokens an agent can actually read, and `op run` env files. READ THIS FIRST if `op` hangs / times out / produces no output in a Claude session (known issue, known fix — do not debug from scratch), if the macOS keychain returns exit 36 "user interaction is not allowed", or before setting up unattended access to secrets.
+description: The 1Password CLI (`op`) on macOS. READ THIS FIRST before an interactive agent reads a credential with `op`: pipe it through the bounded helper so Touch ID cannot hang it and no copy is kept. Also covers unattended agent or daemon sessions where `op` hangs with no output (known issue, known fix; do not debug from scratch), keychain exit 36 "user interaction is not allowed", service accounts, storing tokens an agent can read, and `op run` env files.
 ---
 
 # 1Password CLI (`op`)
 
-## `op` hangs forever in agent/daemon sessions on macOS — run it in a container
+## Interactive agents: one bounded read straight into the command that needs it
+
+When an interactive agent (a T3 Code thread the human is driving) needs a
+credential the human has already authorized, never run `op` bare: on a Mac it
+can wait forever on a Touch ID prompt nobody is watching. Never save the value
+to a file either. Pipe it into the one command that uses it, with the bundled
+helper:
+
+```bash
+bash ~/.agents/skills/1password-cli/pipe-secret.sh op op://<vault>/<item>/<field> -- <command> [args...]
+```
+
+The helper runs `op read` once, with a 15-second wall limit. A hung `op` and its
+children are killed at the limit, and there are no retries. The value is read
+into memory, never onto disk. `<command>` runs only after a complete, successful
+read, and gets the value on stdin only, never in argv or the environment. The
+helper prints nothing of it. `<command>` must read the secret from stdin and
+must not echo it. If no command can take the secret on stdin, stop and say so.
+Never fall back to argv, an environment variable or a file.
+
+| Exit | Meaning | Do |
+|---|---|---|
+| 0 | `<command>` ran with the value and succeeded | done |
+| 69 | `op` is not installed | ask once (below) |
+| 75 | `op` timed out (likely an unanswered Touch ID prompt); `<command>` did not run | ask once (below) |
+| 1 | refused, denied or cancelled; not permitted by policy; missing or ambiguous item; unknown error; a service-account token is set; or `<command>` failed (whatever its own exit status) | stop and report; ask nothing |
+| 130 | interrupted; `op` or `<command>` was stopped | stop |
+| 64 | bad arguments | fix the call; this is not a refusal |
+
+**Ask once** with T3 Code's `request_secret` tool, which shows the human a
+private input card in the thread that needs the value. Never ask in chat. Name
+the item (`<vault>/<item>`, never the value), why it is needed, and what will use
+it.
+- If a T3 tool consumes it, keep the default delivery: the tool returns a
+  one-use `secretRef`. Pass the ref to that tool directly.
+- If a shell command consumes it, use `delivery: "file"`. Pass the one file
+  path the card returns, as is, to the helper:
+
+  ```bash
+  bash ~/.agents/skills/1password-cli/pipe-secret.sh file <path> -- <command> [args...]
+  ```
+
+  The helper accepts only a fresh T3 request file directly inside T3 Code's
+  own request directory, `${T3CODE_HOME:-~/.t3}/userdata/secrets/files`,
+  resolved through symlinks. The file needs a 32-hex-character name, mode 600
+  and a single link, must be at most 60 minutes old, and must sit in a mode-700
+  directory, all owned by you. Any other path or layout is refused, and the
+  file is neither read nor deleted (exit 1): stop. The helper opens the file,
+  checks it is still the one it checked, and deletes it before `<command>`
+  starts, so no copy remains whether `<command>` succeeds, fails or is
+  interrupted. Never `cat`, copy or `rm` the file yourself.
+- If the card is declined, times out or fails, stop and report. Never prompt
+  again, and never prompt after exit 1 or 130.
+
+**Retention outside our control.** T3 keeps an answered value in its own store
+(`~/.t3/userdata/secrets`) until a tool consumes the `secretRef` or the file is
+delivered, and drops it after 24 hours either way. If the file path can't be
+handed to the helper, the file stays until T3's hourly sweep removes it, up to
+about 25 hours later. Say so when you stop. Neither T3 nor 1Password promises
+anything about its own caches, logs or daemon memory. `<command>` keeps
+whatever it does with the value.
+
+A refusal is an answer: never prompt after one, and never route around any
+failure. That means no retry, no other `op` command, no keychain, no container,
+and no service account standing in for the human's own access. Unattended paths
+(services, deploys, `op run` under a service account) keep using the sections
+below, unchanged.
+
+## `op` hangs forever in unattended agent/daemon sessions on macOS — run it in a container
+
+This is for unattended paths that already run under a service account. It is
+not a fallback for an interactive read that timed out: use the section above.
 
 **Symptom:** any `op` command needing the network or its daemon (`op whoami`,
 `op vault list`, `op read`, `op run`, `op item ...`) hangs indefinitely when run
@@ -28,7 +99,7 @@ To resolve a whole env file in one pass (a drop-in for `op run --env-file`), fee
 `NAME={{ op://... }}` lines to `op inject` inside the container and export the
 `NAME=value` lines it returns. A working implementation lives at
 `network-config/scripts/op-run-compat.sh` — it probes the native CLI first and
-falls back automatically, so it is safe to use interactively too.
+falls back to the service-account container, so keep it to unattended deploys.
 
 **Already ruled out — do not re-test:**
 - an invalid token hangs identically, so it blocks *before* authentication
