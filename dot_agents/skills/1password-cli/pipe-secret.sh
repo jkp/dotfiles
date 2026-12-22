@@ -92,8 +92,13 @@ read_op() { # read_op <ref> <command...>
     consume "$@"
 }
 
-# file_id <path> [stat flags]: the device and inode a path names.
-file_id() { stat "${@:2}" -c %d:%i "$1" 2>/dev/null || stat "${@:2}" -f %d:%i "$1"; }
+# same_file <path> <&fd: true when the open descriptor (fstat) and the path
+# (lstat, not followed) are the same regular file by device and inode. One
+# process does both; macOS stat on /dev/fd/N reports a different device.
+same_file() {
+    perl -e 'my @fd = stat STDIN; my @path = lstat $ARGV[0];
+        exit !(@fd && @path && -f _ && $fd[0] == $path[0] && $fd[1] == $path[1])' "$1"
+}
 
 read_request_file() { # read_request_file <file> <command...>
     local file=$1 name=${1##*/} req_dir dir uid
@@ -117,10 +122,8 @@ read_request_file() { # read_request_file <file> <command...>
 
     exec 3<"$file" || stop "could not open $file"
     # Delete only the file that was opened, not one swapped in since the checks.
-    local opened
-    opened=$(file_id /dev/fd/3 -L)
-    [[ -n $opened && $opened == "$(file_id "$file")" ]] ||
-        stop "$file changed while it was opened; it was not used or deleted"
+    same_file "$file" <&3 ||
+        stop "$file changed while it was opened (or perl could not check it); it was not used or deleted"
     rm -f -- "$file" || stop "could not delete $file, so it was not used"
     consume "$@"
 }
