@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Hand a credential the human already authorized to one command's stdin, and
+# leave no copy of it behind. SKILL.md says what each exit status means.
+#
+#   bash pipe-secret.sh op   op://<vault>/<item>/<field> -- <command> [args...]
+#   bash pipe-secret.sh file <T3 request_secret file>    -- <command> [args...]
+#
+# op:   one `op read` with a 15-second wall limit (on macOS it can wait forever
+#       on an unseen Touch ID prompt). The value is read into memory through a
+#       FIFO, never written to disk, and <command> runs only after a complete,
+#       successful read. No retries.
+# file: the file T3 wrote for `delivery: "file"`. It must look fresh and private;
+#       it is opened, deleted, and only then given to <command>, so it is gone
+#       whatever <command> does. Anything else is left untouched.
+#
+# The value never goes to argv, the environment, stdout or stderr.
+set -u
+TIMEOUT_SECONDS=15
+REQUEST_MAX_AGE_MINUTES=60
+
+usage() {
+    echo "usage: pipe-secret.sh op op://<vault>/<item>/<field> -- <command> [args...]" >&2
+    echo "       pipe-secret.sh file <request-file> -- <command> [args...]" >&2
+    exit 64
+}
+stop() { echo "pipe-secret: $*. Stop; do not retry, prompt or route around it." >&2; exit 1; }
+
+# Runs "$@" with stdin from fd 3 in the background, so an interrupt reaches the
+# trap; a failing command stops here and never maps to a prompt status.
+consume() {
+    "$@" <&3 3<&- &
+    consumer=$!
+    exec 3<&-
+    trap 'kill -TERM "$consumer" 2>/dev/null; exit 130' INT TERM HUP
+    wait "$consumer"
+    local rc=$?
+    (( rc == 0 )) || stop "$1 failed (exit $rc) after receiving the secret"
+}
+
+read_op() { # read_op <ref> <command...>
+    local ref=$1; shift
+    # This is the human's own authorized read; an ambient service-account or
+    # Connect token would read as a different identity.
+    [[ -z ${OP_SERVICE_ACCOUNT_TOKEN:-}${OP_CONNECT_TOKEN:-} ]] ||
+        stop "a service-account or Connect token is set; this reads only as the signed-in user"
+    command -v op >/dev/null 2>&1 || {
+        echo "pipe-secret: unavailable: the 1Password CLI (op) is not installed" >&2
+        exit 69
+    }
+
+    # Holds only a FIFO: the value passes through the kernel, never the disk.
+    work=$(umask 077 && mktemp -d) || stop "could not make a private FIFO"
+    trap 'rm -rf "$work"' EXIT
+    mkfifo "$work/value" || stop "could not make a private FIFO"
+
+    SECONDS=0
+    # Own process group, so a hung op and its children die together.
+    set -m
+    op read --no-newline "$ref" >"$work/value" </dev/null &
+    pid=$!
+    set +m
+    stop_op() { kill -TERM -- "-$pid" 2>/dev/null; sleep 1; kill -KILL -- "-$pid" 2>/dev/null; }
+    trap 'stop_op; exit 130' INT TERM HUP
+
+    local value=
+    # One second of the budget is kept for stopping op.
+    IFS= read -r -d '' -t $(( TIMEOUT_SECONDS - 1 )) value <"$work/value"
+    while kill -0 "$pid" 2>/dev/null && (( SECONDS < TIMEOUT_SECONDS - 1 )); do sleep 0.2; done
+    if kill -0 "$pid" 2>/dev/null || (( SECONDS >= TIMEOUT_SECONDS - 1 )); then
+        value=
+        stop_op; wait "$pid" 2>/dev/null
+        echo "pipe-secret: timed out after ${TIMEOUT_SECONDS}s (likely an unanswered Touch ID prompt); op was stopped and nothing was used" >&2
+        exit 75
+    fi
+    local rc=0
+    wait "$pid" || rc=$?
+    (( rc == 0 )) || { value=; stop "op failed (exit $rc): refused, denied, not permitted, missing or ambiguous item, or unknown; nothing was used"; }
+    trap - INT TERM HUP
+
+    # printf is a builtin: the value goes down the pipe without reaching argv.
+    exec 3< <(printf %s "$value")
+    value=
+    consume "$@"
+}
+
+read_request_file() { # read_request_file <file> <command...>
+    local file=$1 name=${1##*/} dir uid
+    shift
+    dir=$(dirname -- "$file")
+    uid=$(id -u)
+    # Only the fresh, private, single-link file T3 wrote (32 hex chars, mode
+    # 600, in a mode-700 directory, both ours) may be read and deleted.
+    [[ ${#name} -eq 32 && $name != *[!0-9a-f]* ]] &&
+        [[ -n $(find "$file" -maxdepth 0 -type f -user "$uid" -perm 600 -links 1 \
+            -mmin -"$REQUEST_MAX_AGE_MINUTES" 2>/dev/null) ]] &&
+        [[ -n $(find "$dir" -maxdepth 0 -type d -user "$uid" -perm 700 2>/dev/null) ]] ||
+        stop "$file is not a fresh private T3 request file; it was not read or deleted"
+
+    exec 3<"$file" || stop "could not open $file"
+    rm -f -- "$file" || stop "could not delete $file, so it was not used"
+    consume "$@"
+}
+
+[[ $# -ge 4 && $3 == -- ]] || usage
+case $1 in
+    op) [[ $2 == op://* ]] || usage; read_op "$2" "${@:4}" ;;
+    file) read_request_file "$2" "${@:4}" ;;
+    *) usage ;;
+esac

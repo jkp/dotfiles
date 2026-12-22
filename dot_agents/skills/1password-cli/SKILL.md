@@ -1,44 +1,72 @@
 ---
 name: 1password-cli
-description: The 1Password CLI (`op`) on macOS. READ THIS FIRST before an interactive agent reads a credential with `op`: use the bounded helper so Touch ID cannot hang it. Also covers unattended agent or daemon sessions where `op` hangs with no output (known issue, known fix; do not debug from scratch), keychain exit 36 "user interaction is not allowed", service accounts, storing tokens an agent can read, and `op run` env files.
+description: The 1Password CLI (`op`) on macOS. READ THIS FIRST before an interactive agent reads a credential with `op`: pipe it through the bounded helper so Touch ID cannot hang it and no copy is kept. Also covers unattended agent or daemon sessions where `op` hangs with no output (known issue, known fix; do not debug from scratch), keychain exit 36 "user interaction is not allowed", service accounts, storing tokens an agent can read, and `op run` env files.
 ---
 
 # 1Password CLI (`op`)
 
-## Interactive agents: one bounded read, then ask once
+## Interactive agents: one bounded read straight into the command that needs it
 
-When an interactive agent (a T3 Code thread the human is driving) needs a credential
-the human has already authorized, never run `op` bare: on a Mac it can wait
-forever on a Touch ID prompt nobody is watching. Run the bundled helper once:
+When an interactive agent (a T3 Code thread the human is driving) needs a
+credential the human has already authorized, never run `op` bare: on a Mac it
+can wait forever on a Touch ID prompt nobody is watching. Never save the value
+to a file either. Pipe it into the one command that uses it, with the bundled
+helper:
 
 ```bash
-bash ~/.agents/skills/1password-cli/op-read-once.sh op://<vault>/<item>/<field> <dest-file>
+bash ~/.agents/skills/1password-cli/pipe-secret.sh op op://<vault>/<item>/<field> -- <command> [args...]
 ```
 
-It gives `op read` 15 seconds of wall time, kills it and its children if it
-hangs, and never retries. The value goes only to `<dest-file>` (mode 600,
-replaced atomically; prefer `~/.local/state/`), never to argv, stdout, logs or
-chat. Read the file in the command that uses it.
+The helper runs `op read` once, with a 15-second wall limit. A hung `op` and its
+children are killed at the limit, and there are no retries. The value is read
+into memory, never onto disk. `<command>` runs only after a complete, successful
+read, and gets the value on stdin only, never in argv or the environment. The
+helper prints nothing of it. `<command>` must read the secret from stdin and
+must not echo it. If no command can take the secret on stdin, stop and say so.
+Never fall back to argv, an environment variable or a file.
 
 | Exit | Meaning | Do |
 |---|---|---|
-| 0 | written | use the file |
+| 0 | `<command>` ran with the value and succeeded | done |
 | 69 | `op` is not installed | ask once (below) |
-| 75 | timed out (likely an unanswered Touch ID prompt) | ask once (below) |
-| 1 | refused, denied or cancelled, not permitted by policy, missing or ambiguous item, unknown error, or a service-account token is set | stop and report; ask nothing |
-| 64 | bad arguments or destination directory missing | fix the call; this is not a refusal |
+| 75 | `op` timed out (likely an unanswered Touch ID prompt); `<command>` did not run | ask once (below) |
+| 1 | refused, denied or cancelled; not permitted by policy; missing or ambiguous item; unknown error; a service-account token is set; or `<command>` failed (whatever its own exit status) | stop and report; ask nothing |
+| 130 | interrupted; `op` or `<command>` was stopped | stop |
+| 64 | bad arguments | fix the call; this is not a refusal |
 
-**Ask once** with the native T3 `request_secret` card in the thread that needs
-the value, never in chat. Name the item (`<vault>/<item>`, not the value), why
-it is needed, and where it will go. Use `delivery: "file"`; the card returns a file
-path (`$file` below). Write it to the same destination in one command:
-`(umask 077; rm -f <dest-file>; cat "$file" > <dest-file>)`
-(`rm` first, so an existing looser file or symlink is not reused). If
-the card is declined, times out or fails, stop and report; do not re-prompt.
+**Ask once** with T3 Code's `request_secret` tool, which shows the human a
+private input card in the thread that needs the value. Never ask in chat. Name
+the item (`<vault>/<item>`, never the value), why it is needed, and what will use
+it.
+- If a T3 tool consumes it, keep the default delivery: the tool returns a
+  one-use `secretRef`. Pass the ref to that tool directly.
+- If a shell command consumes it, use `delivery: "file"`. Pass the one file
+  path the card returns, as is, to the helper:
+
+  ```bash
+  bash ~/.agents/skills/1password-cli/pipe-secret.sh file <path> -- <command> [args...]
+  ```
+
+  The helper checks that the path is a fresh T3 request file: a 32-hex-character
+  name, mode 600, a single link, at most 60 minutes old, in a mode-700 directory,
+  all owned by you. It then opens the file and deletes it before `<command>`
+  starts, so no copy remains, whether `<command>` succeeds, fails or is
+  interrupted. Any other path is neither read nor deleted (exit 1): stop. Never
+  `cat`, copy or `rm` the file yourself.
+- If the card is declined, times out or fails, stop and report. Never prompt
+  again, and never prompt after exit 1 or 130.
+
+**Retention outside our control.** T3 keeps an answered value in its own store
+(`~/.t3/userdata/secrets`) until a tool consumes the `secretRef` or the file is
+delivered, and drops it after 24 hours either way. If the file path can't be
+handed to the helper, the file stays until T3's hourly sweep removes it, up to
+about 25 hours later. Say so when you stop. Neither T3 nor 1Password promises
+anything about its own caches, logs or daemon memory. `<command>` keeps
+whatever it does with the value.
 
 A refusal is an answer: never prompt after one, and never route around any
-failure — no retry, no other `op` command, no keychain, no container, and no
-service account standing in for the human's own access. Unattended paths
+failure. That means no retry, no other `op` command, no keychain, no container,
+and no service account standing in for the human's own access. Unattended paths
 (services, deploys, `op run` under a service account) keep using the sections
 below, unchanged.
 
