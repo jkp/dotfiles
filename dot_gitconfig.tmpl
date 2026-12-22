@@ -49,6 +49,10 @@
 
 [supertest]
     agentHandle = jamie
+{{- if hasKey .nicelyExport .chezmoi.hostname }}
+    # Opts this pilot host into the Moon report hook's nicely export (.chezmoidata.yaml nicelyExport).
+    devNicelyHost = {{ .chezmoi.hostname }}
+{{- end }}
 {{- if lookPath "gh" }}
 
 [credential "https://github.com"]

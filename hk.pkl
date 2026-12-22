@@ -37,7 +37,7 @@ hooks {
                 check = "bash tests/t3-placement-hosts.sh"
             }
             ["nicely-export"] {
-                glob = List(".chezmoidata.yaml", ".chezmoiignore", "dot_config/systemd/user/nicely-export.*", "dot_config/pitchfork-jobs/**", "dot_local/bin/executable_export-nicely-events.tmpl", "run_onchange_after_nicely-export-timer.sh.tmpl", "tests/nicely-export.sh")
+                glob = List(".chezmoidata.yaml", ".chezmoiignore", "dot_config/systemd/user/nicely-export.*", "dot_config/pitchfork-jobs/**", "dot_gitconfig.tmpl", "dot_local/bin/executable_export-nicely-events.tmpl", "run_onchange_after_nicely-export-timer.sh.tmpl", "tests/nicely-export.sh")
                 check = "bash tests/nicely-export.sh"
             }
             ["nicely-retire"] {

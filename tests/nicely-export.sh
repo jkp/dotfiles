@@ -2,7 +2,8 @@
 # shellcheck disable=SC2016 # the stubs and sed pattern below are literal text, expanded by the stubs or never
 # The nicely event export (.chezmoidata.yaml nicelyExport) reaches only its listed hosts: tkol as a
 # pitchfork job, orchestra as a user systemd timer. Its helper fails loudly without the exporter and
-# never lets the exporter's stdout (records, under --dry-run) reach a scheduler log.
+# never lets the exporter's stdout (records, under --dry-run) reach a scheduler log. Only those hosts' global
+# git config opts them into Supertest's Moon report hook export (supertest.devNicelyHost).
 #
 #   ./tests/nicely-export.sh
 set -euo pipefail
@@ -26,6 +27,12 @@ cz() { # cz <os> <hostname> -- <chezmoi args>
 bin=.local/bin/export-nicely-events
 units=".config/systemd/user/nicely-export.service .config/systemd/user/nicely-export.timer"
 enabler=nicely-export-timer.sh
+gitcfg() { # gitcfg <os> <hostname> <key>: the key's value in the host's effective global git config
+    local h="$WORK/git-$2"
+    mkdir -p "$h"
+    cz "$1" "$2" -- cat "$WORK/home/.gitconfig" >"$h/.gitconfig"
+    HOME="$h" GIT_CONFIG_GLOBAL="$h/.gitconfig" GIT_CONFIG_NOSYSTEM=1 git config --global --get "$3" || [ $? -eq 1 ]
+}
 pitchfork_jobs() { cz "$1" "$2" -- execute-template "$(cat "$HERE/dot_config/pitchfork-jobs/config.toml.tmpl")"; }
 
 # Both hosts get a helper that parses; tkol schedules it under pitchfork and has no systemd units.
@@ -34,6 +41,10 @@ for host in "darwin tkol" "linux orchestra"; do
     cz $host -- managed --include files | grep -qx "$bin" || fail "$host doesn't get $bin"
     # shellcheck disable=SC2086
     cz $host -- cat "$WORK/home/$bin" | bash -n || fail "$host's helper isn't valid bash"
+    # shellcheck disable=SC2086
+    [ "$(gitcfg $host supertest.devNicelyHost)" = "${host#* }" ] || fail "$host's git config doesn't opt it into the hook export"
+    # shellcheck disable=SC2086
+    [ "$(gitcfg $host supertest.agentHandle)" = jamie ] || fail "$host's git config loses supertest.agentHandle"
 done
 for job in nicely-export nicely-export-early; do
     pitchfork_jobs darwin tkol | grep -A1 "^\[daemons\.$job\]" |
@@ -57,6 +68,8 @@ for machine in "linux supertest-dev-01" "linux some-box" "darwin some-mac"; do
     if cz "$1" "$2" -- managed --include files | grep -qxE "$bin|${units// /|}"; then fail "$machine gets the export"; fi
     [ -z "$(cz "$1" "$2" -- execute-template "$(cat "$HERE/run_onchange_after_$enabler.tmpl")")" ] || fail "$machine enables the timer"
     if pitchfork_jobs "$1" "$2" | grep -q nicely-export; then fail "$machine runs the pitchfork job"; fi
+    [ -z "$(gitcfg "$1" "$2" supertest.devNicelyHost)" ] || fail "$machine's git config opts it into the hook export"
+    [ "$(gitcfg "$1" "$2" supertest.agentHandle)" = jamie ] || fail "$machine's git config loses supertest.agentHandle"
 done
 
 # Run this OS's helper (its real timeout: GNU timeout on Linux, Homebrew's gtimeout on macOS) against a
