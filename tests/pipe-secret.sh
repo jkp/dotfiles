@@ -1,8 +1,11 @@
 #!/bin/bash
-# The 1password-cli skill's pipe-secret.sh against a fake op and fake request
-# files like those T3 Code's request_secret tool writes for `delivery: "file"`: the value reaches only the consumer's stdin, a failed, hung or
-# interrupted read never runs the consumer, nothing is left on disk, and only a
-# fresh request file is ever deleted.
+# Runs the 1password-cli skill's pipe-secret.sh against a fake op, and against
+# fake files like those T3 Code's request_secret tool writes for
+# `delivery: "file"`. It checks that:
+# - the value reaches only the consumer's stdin;
+# - a failed, hung or interrupted read never runs the consumer;
+# - nothing is left on disk;
+# - only a fresh file directly in T3's request directory is ever deleted.
 #
 #   ./tests/pipe-secret.sh
 set -euo pipefail
