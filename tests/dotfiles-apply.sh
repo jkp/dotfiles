@@ -95,36 +95,44 @@ run
 echo "PASS: an unreachable origin is retried quietly for an hour, then alerts once, and a fix clears the failure"
 
 # The supervisor restart an apply asks for stops the job doing the run, so it runs on its own, after the run
-# has applied and recorded the commit. One that fails alerts on the next run and is retried, and once it
-# succeeds the failure is cleared, in coord too.
+# has applied the commit. coord gets the applied commit only from the first run after the restart succeeds.
+# One that fails alerts on the next run and is retried, and once it succeeds the failure is cleared, in coord too.
 restarted() { for _ in $(seq 50); do [ -e "$state/restart-pitchfork" ] && [ ! -e "$state/restart-pitchfork.failed" ] || break; sleep 0.1; done; }
+unreported() { ! grep -q "^coord fleet report --applied" "$WORK/log" || fail "$1 reported the commit applied before the supervisor restart succeeded"; }
 commit restart
 touch "$WORK/restart"
+prior="$(cat "$state/reported")"
 run
+unreported "the run that left a restart"
 rm "$WORK/restart"
 restarted
-[[ $status -eq 0 && "$(cat "$WORK/restart.log" 2>/dev/null)" == "restart applied $(tip) reported $(tip)" && ! -e "$state/restart-pitchfork" ]] ||
-    fail "the supervisor restart didn't run once, after the commit was applied and recorded: $(cat "$WORK/restart.log" "$state/restart-pitchfork.log" 2>&1)"
+[[ $status -eq 0 && "$(cat "$WORK/restart.log" 2>/dev/null)" == "restart applied $(tip) reported $prior" && ! -e "$state/restart-pitchfork" ]] ||
+    fail "the supervisor restart didn't run once, after the commit was applied and before it was recorded: $(cat "$WORK/restart.log" "$state/restart-pitchfork.log" 2>&1)"
+run
+[[ $status -eq 0 ]] && grep -qx "coord fleet report --applied dotfiles=$(tip)" "$WORK/log" || fail "the run after a restart succeeded didn't record the commit"
 commit restart-broken
 touch "$WORK/restart" "$WORK/restart-broken"
 run
+unreported "the run that left a failing restart"
 rm "$WORK/restart"
 restarted
 run
 [[ $status -eq 1 ]] && grep -q "bootstrap failed" "$state/failed.log" && grep -q "^coord fleet report --failed dotfiles=pitchfork-" "$WORK/log" ||
     fail "a failed supervisor restart didn't alert and record the failure in coord"
 run
+unreported "a run retrying a failed restart"
 restarted
 run
 [[ $status -eq 0 ]] && ! grep -q "^t3" "$WORK/log" || fail "a supervisor restart that keeps failing alerted again"
 rm "$WORK/restart-broken"
 restarted
 run
+unreported "a run retrying a restart that then succeeds"
 restarted
 run
 [[ $status -eq 0 && ! -e "$state/restart-pitchfork" && ! -e "$state/failed" ]] && grep -qx "coord fleet report --applied dotfiles=$(tip)" "$WORK/log" ||
     fail "a supervisor restart that succeeded on retry didn't clear its failure, in coord too"
-echo "PASS: a supervisor restart runs once the run is done, and one that fails alerts once and is retried"
+echo "PASS: a supervisor restart runs once the run is done, the commit is recorded once it succeeds, and one that fails alerts once and is retried"
 
 # A run while another holds the lock leaves it alone; --wait applies once it's free.
 commit four
