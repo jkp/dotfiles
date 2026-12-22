@@ -10,9 +10,9 @@
 # notifies) and asks T3 Code, the local agent server, to start a thread that fixes it through
 # a dotfiles PR. Each host starts at most one such thread per 6 hours. Later runs with the
 # same error retry quietly. A fetch that fails is retried quietly for an hour, then alerts the same way.
-# An apply that changes the pitchfork supervisor leaves its restart to run once the run is done: the
-# restart stops every pitchfork job, this one included. coord gets the applied commit from the first run after
-# the restart succeeds.
+# An apply that changes the pitchfork supervisor writes its restart script to restart-pitchfork, which a
+# detached process runs once this run exits: the restart stops every pitchfork job, this one included.
+# coord gets the applied commit from the first run after the restart succeeds.
 # State: ~/.local/state/dotfiles-apply (applied: the last commit applied; reported: the last one coord
 # recorded; failed: why the last run failed).
 set -uo pipefail
