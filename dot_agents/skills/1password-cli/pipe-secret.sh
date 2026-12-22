@@ -9,9 +9,11 @@
 #       on an unseen Touch ID prompt). The value is read into memory through a
 #       FIFO, never written to disk, and <command> runs only after a complete,
 #       successful read. No retries.
-# file: the file T3 Code's request_secret tool wrote for `delivery: "file"`. It must look fresh and private;
-#       it is opened, deleted, and only then given to <command>, so it is gone
-#       whatever <command> does. Anything else is left untouched.
+# file: the file T3 Code's request_secret tool wrote for `delivery: "file"`,
+#       directly in ${T3CODE_HOME:-~/.t3}/userdata/secrets/files. It must be
+#       fresh and private; it is opened, deleted, and only then given to
+#       <command>, so it is gone whatever <command> does. Any other path or
+#       layout is refused and left untouched.
 #
 # The value never goes to argv, the environment, stdout or stderr.
 set -u
@@ -90,20 +92,35 @@ read_op() { # read_op <ref> <command...>
     consume "$@"
 }
 
+# file_id <path> [stat flags]: the device and inode a path names.
+file_id() { stat "${@:2}" -c %d:%i "$1" 2>/dev/null || stat "${@:2}" -f %d:%i "$1"; }
+
 read_request_file() { # read_request_file <file> <command...>
-    local file=$1 name=${1##*/} dir uid
+    local file=$1 name=${1##*/} req_dir dir uid
     shift
-    dir=$(dirname -- "$file")
+    # Only T3 Code's own request directory, resolved through any symlinks. Any
+    # other layout fails closed.
+    req_dir=$(cd -P -- "${T3CODE_HOME:-${HOME:-}/.t3}/userdata/secrets/files" 2>/dev/null && pwd -P) ||
+        stop "no T3 Code request directory at ${T3CODE_HOME:-~/.t3}/userdata/secrets/files; this layout is not supported, and $file was not read or deleted"
+    dir=$(cd -P -- "$(dirname -- "$file")" 2>/dev/null && pwd -P)
+    [[ -n $dir && $dir == "$req_dir" ]] ||
+        stop "$file is not directly in T3 Code's request directory; it was not read or deleted"
+    file=$req_dir/$name
     uid=$(id -u)
     # Only the fresh, private, single-link file T3 wrote (32 hex chars, mode
     # 600, in a mode-700 directory, both ours) may be read and deleted.
     [[ ${#name} -eq 32 && $name != *[!0-9a-f]* ]] &&
         [[ -n $(find "$file" -maxdepth 0 -type f -user "$uid" -perm 600 -links 1 \
             -mmin -"$REQUEST_MAX_AGE_MINUTES" 2>/dev/null) ]] &&
-        [[ -n $(find "$dir" -maxdepth 0 -type d -user "$uid" -perm 700 2>/dev/null) ]] ||
+        [[ -n $(find "$req_dir" -maxdepth 0 -type d -user "$uid" -perm 700 2>/dev/null) ]] ||
         stop "$file is not a fresh private T3 request file; it was not read or deleted"
 
     exec 3<"$file" || stop "could not open $file"
+    # Delete only the file that was opened, not one swapped in since the checks.
+    local opened
+    opened=$(file_id /dev/fd/3 -L)
+    [[ -n $opened && $opened == "$(file_id "$file")" ]] ||
+        stop "$file changed while it was opened; it was not used or deleted"
     rm -f -- "$file" || stop "could not delete $file, so it was not used"
     consume "$@"
 }

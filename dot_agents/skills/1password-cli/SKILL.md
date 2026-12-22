@@ -47,12 +47,15 @@ it.
   bash ~/.agents/skills/1password-cli/pipe-secret.sh file <path> -- <command> [args...]
   ```
 
-  The helper checks that the path is a fresh T3 request file: a 32-hex-character
-  name, mode 600, a single link, at most 60 minutes old, in a mode-700 directory,
-  all owned by you. It then opens the file and deletes it before `<command>`
-  starts, so no copy remains, whether `<command>` succeeds, fails or is
-  interrupted. Any other path is neither read nor deleted (exit 1): stop. Never
-  `cat`, copy or `rm` the file yourself.
+  The helper accepts only a fresh T3 request file directly inside T3 Code's
+  own request directory, `${T3CODE_HOME:-~/.t3}/userdata/secrets/files`,
+  resolved through symlinks. The file needs a 32-hex-character name, mode 600
+  and a single link, must be at most 60 minutes old, and must sit in a mode-700
+  directory, all owned by you. Any other path or layout is refused, and the
+  file is neither read nor deleted (exit 1): stop. The helper opens the file,
+  checks it is still the one it checked, and deletes it before `<command>`
+  starts, so no copy remains whether `<command>` succeeds, fails or is
+  interrupted. Never `cat`, copy or `rm` the file yourself.
 - If the card is declined, times out or fails, stop and report. Never prompt
   again, and never prompt after exit 1 or 130.
 

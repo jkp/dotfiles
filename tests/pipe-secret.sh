@@ -48,7 +48,7 @@ helper() {
     local vars=()
     while [[ $1 != -- ]]; do vars+=("$1"); shift; done; shift
     rc=0; SECONDS=0
-    env -i PATH="$WORK/bin:/usr/bin:/bin" TMPDIR="$WORK/tmp" LOG="$WORK/log" WORK="$WORK" \
+    env -i PATH="$WORK/bin:/usr/bin:/bin" HOME="$WORK/home" TMPDIR="$WORK/tmp" LOG="$WORK/log" WORK="$WORK" \
         ${vars[@]+"${vars[@]}"} bash "$HELPER" "$@" \
         > "$WORK/stdout" 2> "$WORK/stderr" || rc=$?
     elapsed=$SECONDS
@@ -73,7 +73,7 @@ assert_stopped() { # assert_stopped <case> <pid-file>...
 # appears, and leaves its status in $rc.
 interrupt() {
     local ready=$1; shift 2
-    env -i PATH="$WORK/bin:/usr/bin:/bin" TMPDIR="$WORK/tmp" LOG="$WORK/log" WORK="$WORK" \
+    env -i PATH="$WORK/bin:/usr/bin:/bin" HOME="$WORK/home" TMPDIR="$WORK/tmp" LOG="$WORK/log" WORK="$WORK" \
         MODE=hang CONSUMER_EXIT=hang bash "$HELPER" "$@" \
         > "$WORK/stdout" 2> "$WORK/stderr" &
     local h=$!
@@ -139,10 +139,12 @@ reset_case; helper MODE=ok OP_SERVICE_ACCOUNT_TOKEN=ambient -- op "$REF" -- cons
 echo "PASS: an ambient service-account token stops the read"
 
 # ---- file: a T3 request_secret file, piped to one consumer, then gone ----
-REQ="$WORK/secrets/files"
+# T3 Code's request directory under the dummy HOME (its default T3CODE_HOME).
+REQ="$WORK/home/.t3/userdata/secrets/files"
 mkdir -p "$REQ"; chmod 700 "$REQ"
 NAME=0123456789abcdef0123456789abcdef
-request_file() { (umask 077; printf %s "$SECRET" > "$REQ/$NAME"); }
+fake_file() { (umask 077; printf %s "$SECRET" > "$1"); }
+request_file() { fake_file "$REQ/$NAME"; }
 
 reset_case; request_file; helper -- file "$REQ/$NAME" -- consumer
 [[ $rc -eq 0 ]] || fail "file success exited $rc: $(cat "$WORK/stderr")"
@@ -185,3 +187,20 @@ rm -f "$REQ"/*
 request_file; chmod 755 "$REQ"; refused "shared directory" "$REQ/$NAME"
 chmod 700 "$REQ"; rm -f "$REQ"/*
 echo "PASS: symlinks, other names, wider modes, stale files and shared directories are left alone"
+
+# A valid-looking file anywhere but directly in T3's request directory is
+# someone else's: never read, used or deleted.
+OTHER="$WORK/other"
+mkdir -p "$OTHER"; chmod 700 "$OTHER"
+fake_file "$OTHER/$NAME"; refused "another private directory" "$OTHER/$NAME"
+ln -s "$OTHER" "$REQ/linked"; refused "a symlinked directory inside the request directory" "$REQ/linked/$NAME"
+rm "$REQ/linked"; rm -f "$OTHER"/*
+mkdir -m 700 "$REQ/nested"; fake_file "$REQ/nested/$NAME"
+refused "a subdirectory of the request directory" "$REQ/nested/$NAME"
+rm -rf "$REQ/nested"
+request_file; reset_case; helper T3CODE_HOME="$WORK/elsewhere" -- file "$REQ/$NAME" -- consumer
+[[ $rc -ne 0 ]] && ! prompts $rc || fail "another T3CODE_HOME exited $rc"
+! consumer_ran || fail "another T3CODE_HOME ran the consumer"
+[[ -e "$REQ/$NAME" ]] || fail "another T3CODE_HOME deleted a file outside its request directory"
+rm -f "$REQ"/*
+echo "PASS: only direct children of T3's own request directory are ever read or deleted"
