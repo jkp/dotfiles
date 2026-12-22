@@ -1,6 +1,6 @@
 #!/bin/bash
-# The 1password-cli skill's pipe-secret.sh against a fake op and fake T3
-# request files: the value reaches only the consumer's stdin, a failed, hung or
+# The 1password-cli skill's pipe-secret.sh against a fake op and fake request
+# files like those T3 Code's request_secret tool writes for `delivery: "file"`: the value reaches only the consumer's stdin, a failed, hung or
 # interrupted read never runs the consumer, nothing is left on disk, and only a
 # fresh request file is ever deleted.
 #
@@ -41,7 +41,7 @@ exit "${CONSUMER_EXIT:-0}"
 EOF
 chmod +x "$WORK/bin/op" "$WORK/bin/consumer"
 
-reset() { rm -f "$WORK"/*.pid "$WORK/consumer.ctx" "$WORK/consumer.stdin"; : > "$WORK/log"; }
+reset_case() { rm -f "$WORK"/*.pid "$WORK/consumer.ctx" "$WORK/consumer.stdin"; : > "$WORK/log"; }
 # helper [VAR=value...] -- args...: runs the helper; status in $rc, output in
 # $WORK/stdout and $WORK/stderr, wall time in $elapsed.
 helper() {
@@ -53,7 +53,7 @@ helper() {
         > "$WORK/stdout" 2> "$WORK/stderr" || rc=$?
     elapsed=$SECONDS
 }
-# A status the skill says to answer with a request_secret card.
+# A status the skill says to answer by asking the human for the secret.
 prompts() { [[ $1 -eq 69 || $1 -eq 75 ]]; }
 calls() { wc -l < "$WORK/log" | tr -d ' '; }
 consumer_ran() { [[ -e "$WORK/consumer.ctx" ]]; }
@@ -85,28 +85,28 @@ interrupt() {
 # ---- op: one bounded read, piped to one consumer ----
 REF=op://Vault/Item/token
 
-reset; helper MODE=ok -- op "$REF" -- consumer --flag
+reset_case; helper MODE=ok -- op "$REF" -- consumer --flag
 [[ $rc -eq 0 ]] || fail "op success exited $rc: $(cat "$WORK/stderr")"
 assert_received "op success"; assert_undisclosed "op success"
 [[ $(calls) -eq 1 ]] || fail "op success: op ran $(calls) times"
 echo "PASS: op success pipes the value to the consumer's stdin and leaves nothing behind"
 
 for exit in 1 69 75; do
-    reset; helper MODE=ok CONSUMER_EXIT=$exit -- op "$REF" -- consumer
+    reset_case; helper MODE=ok CONSUMER_EXIT=$exit -- op "$REF" -- consumer
     [[ $rc -ne 0 ]] && ! prompts $rc || fail "consumer exit $exit became helper exit $rc"
     [[ $(calls) -eq 1 ]] || fail "consumer exit $exit: op ran $(calls) times"
     assert_undisclosed "consumer exit $exit"
 done
 echo "PASS: a failing consumer stops without a prompt status or a retry"
 
-reset; helper MODE=refuse -- op "$REF" -- consumer
+reset_case; helper MODE=refuse -- op "$REF" -- consumer
 [[ $rc -ne 0 ]] && ! prompts $rc || fail "refusal exited $rc"
 ! consumer_ran || fail "refusal ran the consumer with a partial value"
 [[ $(calls) -eq 1 ]] || fail "refusal: op ran $(calls) times"
 assert_undisclosed refusal
 echo "PASS: refusal stops without running the consumer, retrying or prompting"
 
-reset; helper MODE=hang -- op "$REF" -- consumer
+reset_case; helper MODE=hang -- op "$REF" -- consumer
 [[ $rc -eq 75 ]] || fail "hang exited $rc, not the timeout status"
 # The 15s budget is the requirement; 3s covers whole-second clocks and process startup.
 (( elapsed < 18 )) || fail "hang took ${elapsed}s, over the 15s budget"
@@ -116,13 +116,13 @@ assert_stopped hang op child
 assert_undisclosed hang
 echo "PASS: a hung op is killed with its children inside 15s, never retried, consumer never run"
 
-reset; interrupt op -- op "$REF" -- consumer
+reset_case; interrupt op -- op "$REF" -- consumer
 [[ $rc -ne 0 ]] && ! prompts $rc || fail "interrupted read exited $rc"
 ! consumer_ran || fail "interrupted read ran the consumer"
 assert_stopped "interrupted read" op child; assert_undisclosed "interrupted read"
 echo "PASS: interrupting the read stops op and never runs the consumer"
 
-reset
+reset_case
 env -i PATH="$WORK/nobin:/usr/bin:/bin" bash -c 'command -v op' >/dev/null &&
     echo "SKIP: op is installed on this host, can't test it missing" || {
     rc=0
@@ -132,7 +132,7 @@ env -i PATH="$WORK/nobin:/usr/bin:/bin" bash -c 'command -v op' >/dev/null &&
     echo "PASS: a missing op reports unavailable"
 }
 
-reset; helper MODE=ok OP_SERVICE_ACCOUNT_TOKEN=ambient -- op "$REF" -- consumer
+reset_case; helper MODE=ok OP_SERVICE_ACCOUNT_TOKEN=ambient -- op "$REF" -- consumer
 [[ $rc -ne 0 ]] && ! prompts $rc || fail "ambient token exited $rc"
 [[ $(calls) -eq 0 ]] || fail "ambient token: op ran anyway"
 ! consumer_ran || fail "ambient token ran the consumer"
@@ -144,21 +144,21 @@ mkdir -p "$REQ"; chmod 700 "$REQ"
 NAME=0123456789abcdef0123456789abcdef
 request_file() { (umask 077; printf %s "$SECRET" > "$REQ/$NAME"); }
 
-reset; request_file; helper -- file "$REQ/$NAME" -- consumer
+reset_case; request_file; helper -- file "$REQ/$NAME" -- consumer
 [[ $rc -eq 0 ]] || fail "file success exited $rc: $(cat "$WORK/stderr")"
 assert_received "file success"; assert_undisclosed "file success"
 [[ ! -e "$REQ/$NAME" ]] || fail "file success left the request file"
 echo "PASS: a request file goes to the consumer's stdin and is deleted"
 
 for exit in 1 69 75; do
-    reset; request_file; helper CONSUMER_EXIT=$exit -- file "$REQ/$NAME" -- consumer
+    reset_case; request_file; helper CONSUMER_EXIT=$exit -- file "$REQ/$NAME" -- consumer
     [[ $rc -ne 0 ]] && ! prompts $rc || fail "file consumer exit $exit became helper exit $rc"
     [[ ! -e "$REQ/$NAME" ]] || fail "file consumer exit $exit left the request file"
     assert_undisclosed "file consumer exit $exit"
 done
 echo "PASS: a failing consumer still deletes the request file and never asks for a prompt"
 
-reset; request_file; interrupt consumer -- file "$REQ/$NAME" -- consumer
+reset_case; request_file; interrupt consumer -- file "$REQ/$NAME" -- consumer
 [[ $rc -ne 0 ]] && ! prompts $rc || fail "interrupted file exited $rc"
 [[ ! -e "$REQ/$NAME" ]] || fail "interrupt left the request file"
 assert_stopped "interrupted file" consumer; assert_undisclosed "interrupted file"
@@ -166,7 +166,7 @@ echo "PASS: interrupting the consumer stops it, with the request file already go
 
 # Files that are not a fresh request file are never read, used or deleted.
 refused() { # refused <case> <path>
-    reset; helper -- file "$2" -- consumer
+    reset_case; helper -- file "$2" -- consumer
     [[ $rc -ne 0 ]] && ! prompts $rc || fail "$1 exited $rc"
     ! consumer_ran || fail "$1 ran the consumer"
     [[ -e "$2" ]] || fail "$1 was deleted"

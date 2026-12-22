@@ -9,12 +9,13 @@
 #       on an unseen Touch ID prompt). The value is read into memory through a
 #       FIFO, never written to disk, and <command> runs only after a complete,
 #       successful read. No retries.
-# file: the file T3 wrote for `delivery: "file"`. It must look fresh and private;
+# file: the file T3 Code's request_secret tool wrote for `delivery: "file"`. It must look fresh and private;
 #       it is opened, deleted, and only then given to <command>, so it is gone
 #       whatever <command> does. Anything else is left untouched.
 #
 # The value never goes to argv, the environment, stdout or stderr.
 set -u
+set +x # xtrace would print the value
 TIMEOUT_SECONDS=15
 REQUEST_MAX_AGE_MINUTES=60
 
@@ -26,7 +27,8 @@ usage() {
 stop() { echo "pipe-secret: $*. Stop; do not retry, prompt or route around it." >&2; exit 1; }
 
 # Runs "$@" with stdin from fd 3 in the background, so an interrupt reaches the
-# trap; a failing command stops here and never maps to a prompt status.
+# trap. A failing command exits 1 here, never 69 or 75, the statuses that ask
+# the human for the secret.
 consume() {
     "$@" <&3 3<&- &
     consumer=$!
@@ -49,24 +51,25 @@ read_op() { # read_op <ref> <command...>
     }
 
     # Holds only a FIFO: the value passes through the kernel, never the disk.
-    work=$(umask 077 && mktemp -d) || stop "could not make a private FIFO"
-    trap 'rm -rf "$work"' EXIT
-    mkfifo "$work/value" || stop "could not make a private FIFO"
+    fifo_dir=$(umask 077 && mktemp -d) || stop "could not make a private FIFO"
+    trap 'rm -rf "$fifo_dir"' EXIT
+    mkfifo "$fifo_dir/value" || stop "could not make a private FIFO"
 
     SECONDS=0
     # Own process group, so a hung op and its children die together.
     set -m
-    op read --no-newline "$ref" >"$work/value" </dev/null &
+    op read --no-newline "$ref" >"$fifo_dir/value" </dev/null &
     pid=$!
     set +m
     stop_op() { kill -TERM -- "-$pid" 2>/dev/null; sleep 1; kill -KILL -- "-$pid" 2>/dev/null; }
     trap 'stop_op; exit 130' INT TERM HUP
 
-    local value=
+    local value= rest=
+    exec 4<"$fifo_dir/value"
     # One second of the budget is kept for stopping op.
-    IFS= read -r -d '' -t $(( TIMEOUT_SECONDS - 1 )) value <"$work/value"
+    IFS= read -r -d '' -t $(( TIMEOUT_SECONDS - 1 )) -u 4 value
     while kill -0 "$pid" 2>/dev/null && (( SECONDS < TIMEOUT_SECONDS - 1 )); do sleep 0.2; done
-    if kill -0 "$pid" 2>/dev/null || (( SECONDS >= TIMEOUT_SECONDS - 1 )); then
+    if kill -0 "$pid" 2>/dev/null; then
         value=
         stop_op; wait "$pid" 2>/dev/null
         echo "pipe-secret: timed out after ${TIMEOUT_SECONDS}s (likely an unanswered Touch ID prompt); op was stopped and nothing was used" >&2
@@ -75,6 +78,10 @@ read_op() { # read_op <ref> <command...>
     local rc=0
     wait "$pid" || rc=$?
     (( rc == 0 )) || { value=; stop "op failed (exit $rc): refused, denied, not permitted, missing or ambiguous item, or unknown; nothing was used"; }
+    # op exited 0, so all it wrote is in the pipe: collect what a timed-out read missed.
+    IFS= read -r -d '' -t 1 -u 4 rest
+    value+=$rest rest=
+    exec 4<&-
     trap - INT TERM HUP
 
     # printf is a builtin: the value goes down the pipe without reaching argv.
