@@ -6,6 +6,7 @@ gitleaks = "latest"
 # Constraint: an explicit backend keeps a mise registry update from switching it.
 "aqua:jdx/hk" = "latest"
 pkl = "latest"
+uv = "latest"
 
 [tasks.bootstrap]
 description = "Bootstrap environment"
