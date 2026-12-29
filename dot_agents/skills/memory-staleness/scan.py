@@ -1,18 +1,8 @@
 #!/usr/bin/env python3
+# Constraint: uv run reads this inline script metadata.
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Find memories that tell you to use something the repository no longer has.
-
-Reports; never edits. Whether a stale memory should be corrected or retired is
-a judgement about whether its lesson survived, and the candidate new location
-for a moved file is a guess that is right only when the file name is distinctive.
-
-Scope is deliberately narrow, from validating a real memory directory by hand:
-only instructional memories (``feedback_``, ``reference_``) are checked, because
-a ``project_`` or ``incident_`` memory naming a deleted path is recording what
-was true at the time.
-"""
 
 from __future__ import annotations
 
@@ -38,15 +28,12 @@ PLACEHOLDER = re.compile(r"[<>{}$]")
 PATHY = re.compile(r"^[\w.\-*]+(?:/[\w.\-*]+)+/?$")
 TASKY = re.compile(r"^([a-z0-9][a-z0-9\-]*)?:([a-z0-9][a-z0-9\-]*)$")
 
-# Directories a checkout generates rather than tracks. Their absence from git
-# proves nothing, so a memory naming one is never reported.
 GENERATED = {
     "node_modules", ".venv", "venv", ".review", "test-results", "dist", "build",
     "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".next", "coverage",
 }
 GENERATED_PREFIXES = (".moon/cache",)
 
-# File names too common to identify where a moved file went.
 GENERIC_NAMES = {
     "__init__.py", "__main__.py", "main.py", "app.py", "config.py", "utils.py",
     "conftest.py", "setup.py", "stack.py", "index.ts", "index.tsx", "index.js",
@@ -54,10 +41,6 @@ GENERIC_NAMES = {
     "package.json", "moon.yml", "mod.rs", "lib.rs", "Dockerfile",
 }
 
-# A command can outlive its tool and name no path at all. These cannot run
-# without a file in the repository, so that file's absence is the evidence.
-# `make` is still installed on most machines, so asking whether it is on PATH
-# misses the most common stale instruction there is.
 COMMAND_EVIDENCE = {
     "make": (("Makefile", "GNUmakefile", "makefile"), (".mk",), "Makefile"),
     "overmind": (("Procfile",), (), "Procfile"),
@@ -89,11 +72,6 @@ REPO_FIELD = re.compile(r"^\s*repo:\s*(\S+)\s*$", re.M)
 
 
 def declared_repo(text: str) -> str | None:
-    """The repository a memory says it describes, if it names one.
-
-    Set ``repo:`` under a memory's metadata when it documents a different
-    repository; its paths are relative to that tree and would all read as gone.
-    """
 
     front = FRONTMATTER.match(text)
     found = REPO_FIELD.search(front.group(1)) if front else None
@@ -110,22 +88,12 @@ def memory_kind(filename: str) -> str | None:
     return None
 
 
-# --- project directory encoding ---------------------------------------------
-
 
 def encode_project_dir(path: Path) -> str:
-    """How Claude names a project's directory under ``~/.claude/projects``."""
     return re.sub(r"[^A-Za-z0-9]", "-", str(path))
 
 
 def decode_project_dir(name: str) -> Path | None:
-    """Recover the directory an encoded project name refers to.
-
-    The encoding replaces every separator and every non-alphanumeric character
-    with ``-``, so ``handyshed-sunnyfield`` and ``handyshed/sunnyfield`` encode
-    identically. The filesystem is the only thing that can tell them apart, so
-    this walks it and returns the decoding that exists, or ``None``.
-    """
 
     tokens = name.split("-")
     if tokens and tokens[0] == "":
@@ -156,8 +124,6 @@ def decode_project_dir(name: str) -> Path | None:
     return walk(Path("/"), 0)
 
 
-# --- the repository ----------------------------------------------------------
-
 
 def _git(repo: Path, *args: str) -> str | None:
     result = subprocess.run(
@@ -167,7 +133,6 @@ def _git(repo: Path, *args: str) -> str | None:
 
 
 class RepoIndex:
-    """What a repository tracks, answered once so every claim is a lookup."""
 
     def __init__(self, repo: Path, moon_tasks: set[str] | None = None) -> None:
         self.repo = repo
@@ -201,11 +166,6 @@ class RepoIndex:
         self.moon_names = {t.split(":")[1] for t in self.moon_tasks}
 
     def _resolve_ref(self) -> tuple[str, str]:
-        """Prefer the upstream default branch: memory should match what ships.
-
-        A checkout may sit on any branch; ``origin/main`` is what is true now.
-        With no upstream, the working tree is the only truth there is.
-        """
 
         head = _git(self.repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
         if head and head.strip():
@@ -245,19 +205,8 @@ class RepoIndex:
         return False
 
     def is_ignored(self, claim: str) -> bool:
-        """Whether the repository's own ignore rules cover this path.
-
-        Git answers this for paths that do not exist, which is exactly the case:
-        a memory naming runtime state the fixed list of generated names never
-        heard of, such as a tool's scratch directory.
-        """
 
         if claim not in self._ignored:
-            # Only the repository's committed `.gitignore` files count. A clone's
-            # `.git/info/exclude` and the user's global excludes are local, and
-            # honouring them makes one memory stale on one machine and fine on
-            # the next. `-v` names the rule that decided, so the source can be
-            # checked; a `!` rule un-ignores and is not a match.
             result = subprocess.run(
                 ["git", "-C", str(self.repo), "-c", "core.excludesFile=/dev/null",
                  "check-ignore", "-v", "--no-index", claim],
@@ -276,7 +225,6 @@ class RepoIndex:
         return self._ignored[claim]
 
     def was_ever_tracked(self, claim: str) -> bool:
-        """Whether this path was ever a file in any branch of the history."""
 
         return bool((_git(self.repo, "log", "--all", "--format=%H", "-1", "--", claim) or "").strip())
 
@@ -294,8 +242,6 @@ class RepoIndex:
         )
 
 
-# --- claims ------------------------------------------------------------------
-
 
 def _command_word(span: str) -> str | None:
     words = span.split()
@@ -309,7 +255,6 @@ def _is_generated(path: str) -> bool:
 
 
 def check_span(span: str, index: RepoIndex, stats: Stats) -> tuple[str, str, str | None] | None:
-    """Return ``(kind, reason, candidate)`` when a span names something gone."""
 
     span = span.strip()
     if PLACEHOLDER.search(span):
@@ -332,24 +277,20 @@ def check_span(span: str, index: RepoIndex, stats: Stats) -> tuple[str, str, str
             stats.checked["task"] += 1
             return None if name in index.moon_names else ("task", "no moon project has this task", None)
         if project not in index.moon_projects:
-            return None  # `status:ready` is a label; `twopane:w-80` is a class
+            return None
         stats.checked["task"] += 1
         return None if span in index.moon_tasks else ("task", f"moon project `{project}` has no such task", None)
 
     if PATHY.match(span) and not _is_generated(span):
         parts = span.rstrip("/").split("/")
         if len(parts) == 2 and "." not in parts[1] and not span.endswith("/") and "*" not in span:
-            # Two segments with no extension is how identifiers are spelled —
-            # `actions/checkout`, `tools/call`, `owner/repo` — and also how some
-            # real files are named. History separates them: an identifier was
-            # never a file here, a deleted file was.
             if index.has_path(span) or index.is_ignored(span) or not index.was_ever_tracked(span):
                 return None
             stats.checked["path"] += 1
             return "path", "not in the repo (it was a file in its history)", index.candidate(span)
         first = parts[0]
         if first not in index.dir_names:
-            return None  # `origin/main`, `roles/x.admin`, `owner/repo`: not paths here
+            return None
         if index.is_ignored(span):
             return None
         stats.checked["path"] += 1
@@ -388,8 +329,6 @@ def scan_memory_dir(
     return findings
 
 
-# --- targets -----------------------------------------------------------------
-
 
 def repo_for(memory: Path) -> Path | None:
     decoded = decode_project_dir(memory.parent.name)
@@ -400,11 +339,6 @@ def repo_for(memory: Path) -> Path | None:
 
 
 def current_memory_dir() -> Path | None:
-    """The memory directory Claude uses for the repository you are in.
-
-    A linked worktree shares its main checkout's memory, so resolve through
-    the common git directory rather than the worktree's own top level.
-    """
 
     common = _git(Path.cwd(), "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:
@@ -416,8 +350,6 @@ def current_memory_dir() -> Path | None:
 def all_memory_dirs() -> list[Path]:
     return sorted(p for p in PROJECTS.glob("*/memory") if p.is_dir())
 
-
-# --- output ------------------------------------------------------------------
 
 
 def run(memory: Path, repo: Path) -> dict:
@@ -462,7 +394,7 @@ def render(report: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description="Find memories that tell you to use something the repository no longer has.")
     parser.add_argument("--memory", type=Path, help="a memory directory to scan")
     parser.add_argument("--repo", type=Path, help="the repository it describes")
     parser.add_argument("--all", action="store_true", help="every project memory on this machine")

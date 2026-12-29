@@ -1,9 +1,4 @@
 #!/bin/bash
-# run_before_00-fetch-age-key: fetches the age key from 1Password, and fails
-# loudly when it can't, so the user never sees chezmoi's decrypt error.
-# `op` is a stub; the real one is never called.
-#
-#   ./tests/fetch-age-key.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -15,12 +10,10 @@ chezmoi --source "$HERE" --config "$WORK/none.toml" execute-template \
     --override-data '{"chezmoi":{"os":"darwin"}}' \
     < "$HERE/run_before_00-fetch-age-key.sh.tmpl" > "$WORK/fetch.sh"
 
-# The personal 1Password account from .chezmoidata.yaml; op otherwise uses whichever account it last used.
 OP_PERSONAL="$(sed -n 's/^onePasswordAccount: *"\([a-z0-9.-]*\)".*/\1/p' "$HERE/.chezmoidata.yaml")"
 [[ -n "$OP_PERSONAL" ]] || fail ".chezmoidata.yaml names no onePasswordAccount"
 export OP_PERSONAL
 KEY="$WORK/home/.config/chezmoi/key.txt"
-# op stub: `op read` prints $OP_KEY, or fails when it's unset.
 mkdir -p "$WORK/op-bin"
 cat > "$WORK/op-bin/op" <<'SH'
 #!/bin/sh
@@ -30,7 +23,6 @@ echo "op stub: not signed in" >&2; exit 1
 SH
 chmod +x "$WORK/op-bin/op"
 
-# run <with-op|without-op> [VAR=value...]: status in $rc, stderr in $WORK/err
 run() {
     local path=/usr/bin:/bin
     [[ "$1" == with-op ]] && path="$WORK/op-bin:$path"

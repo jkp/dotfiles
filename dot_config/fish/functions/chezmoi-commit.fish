@@ -4,7 +4,6 @@ function chezmoi-commit
     set -l managed_files (chezmoi managed | sort)
     set -l untracked (comm -23 (printf '%s\n' $disk_files | psub) (printf '%s\n' $managed_files | psub))
     
-    # Handle untracked files one by one
     for file in $untracked
         echo "Untracked: $file"
         read -P "(a)dd / (i)gnore / (s)kip? " choice
@@ -19,10 +18,8 @@ function chezmoi-commit
         end
     end
     
-    # Handle modified files
     chezmoi re-add
     
-    # Commit if there are changes
     if test -n "$(git -C ~/.local/share/chezmoi status --porcelain)"
         git -C ~/.local/share/chezmoi add -A
         if git -C ~/.local/share/chezmoi commit

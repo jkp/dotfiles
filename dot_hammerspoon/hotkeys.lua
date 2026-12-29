@@ -1,22 +1,11 @@
--- Hotkey usage stats.
---
--- Wraps hs.hotkey.bind so every binding is registered and every press is
--- counted. Bindings that are never pressed show up with a count of 0, and
--- counts for bindings that have since been removed are kept and flagged
--- [unbound] — so dead keys become visible instead of quietly rotting.
---
--- Require this BEFORE anything that binds hotkeys.
---   hs -c 'require("hotkeys").report()'
-
 local M = {}
 
 local KEY <const> = "hotkey_stats"
 local FLUSH_INTERVAL <const> = 300
 
-local stats = hs.settings.get(KEY) or {} -- label -> { n = presses, last = epoch }
-local bound = {}                         -- labels registered this session
+local stats = hs.settings.get(KEY) or {}
+local bound = {}
 
----stable label for a binding: modifiers lowercased and sorted, then the key
 ---@param mods string|string[]
 ---@param key string
 ---@return string
@@ -31,8 +20,6 @@ end
 
 local original_bind <const> = hs.hotkey.bind
 
--- hs.hotkey.bind(mods, key, [message,] pressedfn, [releasedfn, repeatfn]) —
--- wrap the first function argument, whichever position the message pushes it to
 hs.hotkey.bind = function(mods, key, ...)
     local id = label(mods, key)
     bound[id] = true
@@ -54,17 +41,14 @@ hs.hotkey.bind = function(mods, key, ...)
     return original_bind(mods, key, table.unpack(args, 1, args.n))
 end
 
----write counts to settings so they survive a reload
 function M.flush()
     hs.settings.set(KEY, stats)
 end
 
----raw counts, keyed by label
 function M.stats()
     return stats
 end
 
----usage report, least-used first
 ---@return string
 function M.report()
     local rows = {}

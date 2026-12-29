@@ -28,8 +28,6 @@ with tempfile.TemporaryDirectory() as tmp:
         tool = bin_dir / name
         tool.write_text('#!/bin/sh\n' + body + '\n')
         tool.chmod(0o755)
-    # A verity dev shell exports its worktree supervisor's state dir.
-    # The wake-up runs mise by its fixed path, never whatever pitchfork is on PATH.
     kick_home = root / 'kick-home'
     (kick_home / '.local/bin').mkdir(parents=True)
     mise = kick_home / '.local/bin/mise'
@@ -45,7 +43,6 @@ with tempfile.TemporaryDirectory() as tmp:
     assert result.returncode == 0, result.stderr
     db = sqlite3.connect(root / 'backup-exclusions/queue.sqlite3')
     assert db.execute('select count(*) from jobs').fetchone()[0] == 1
-    # Each enqueue wakes the worker through the job supervisor, never verity's.
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline and len((root / 'kicks').read_text().splitlines() if (root / 'kicks').exists() else []) < 2:
         time.sleep(0.1)

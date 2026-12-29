@@ -1,5 +1,4 @@
 {{ if and (eq .chezmoi.os "darwin") (eq .chezmoi.hostname "tkol") }}
-# Temporary pin until https://github.com/AsimovMac/asimov/pull/148 is released.
 [".local/share/asimov"]
 type = "archive"
 url = "https://github.com/jkp/asimov/archive/14ff3e6ec830192e65ec2d9a618b8fe6bb0e1582.tar.gz"

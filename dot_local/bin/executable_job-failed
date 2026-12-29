@@ -1,11 +1,7 @@
 #!/bin/bash
-# on_fail hook for ~/.config/pitchfork-jobs: a notification that stays until
-# dismissed. Hammerspoon posts it; osascript is the fallback when it can't.
 set -uo pipefail
-# The name comes from config and is spliced into Lua or AppleScript, so keep only safe characters.
 job="$(printf '%s' "${PITCHFORK_DAEMON_ID:-unknown}" | sed 's|^global/||' | tr -cd 'A-Za-z0-9._/-')"
 code="$(printf '%s' "${PITCHFORK_EXIT_CODE:-}" | tr -cd '0-9')"
-# A job's last line says why it failed. Log text is untrusted too: printable ASCII, no quotes or backslashes.
 why="$(pitchfork logs "${PITCHFORK_DAEMON_ID:-}" -n 1 --raw --no-timestamp 2>/dev/null |
     LC_ALL=C tr -cd ' -~' | tr -d '"\\' | sed 's/^ *//' | cut -c1-160)"
 title="Scheduled job failed: $job"

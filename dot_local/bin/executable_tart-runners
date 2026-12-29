@@ -3,7 +3,6 @@ set +x
 set -euo pipefail
 umask 077
 
-# Rebuild when the runner pin changes (GitHub's update window is 30 days), or for macOS/CLT updates.
 runner_version=2.339.0
 runner_sha=663c02b9a236af59c56083952e19e0e8a92db6118f6dd6bb57f65bb40085d1a0
 vanilla=${TART_RUNNERS_VANILLA_IMAGE:-ghcr.io/cirruslabs/macos-sequoia-vanilla@sha256:57a83b1b52f928f5b11b0963927178fd6c4cac52c315279f227c27cc5ab81587}
@@ -13,7 +12,6 @@ cpus=${TART_RUNNERS_CPUS:-4}
 memory=${TART_RUNNERS_MEMORY_MB:-8192}
 boot_timeout=${TART_RUNNERS_BOOT_TIMEOUT:-180}
 exec_timeout=${TART_RUNNERS_EXEC_TIMEOUT:-120}
-# Tart's VM storage. A set but empty or relative TART_HOME leaves it unknown, which disables orphan reports.
 if [[ -z "${TART_HOME+set}" ]]; then
   vms_dir=$HOME/.tart/vms
 elif [[ "$TART_HOME" == /* ]]; then
@@ -21,7 +19,6 @@ elif [[ "$TART_HOME" == /* ]]; then
 else
   vms_dir=''
 fi
-# Job VM names as run_job makes them: prefix, repository, epoch, supervisor PID, random.
 job_vm_pattern="^${runner_prefix}[A-Za-z0-9._-]+-[0-9]+-[0-9]+-[0-9]+\$"
 
 log() { printf 'tart-runners: %s\n' "$*" >&2; }
@@ -57,21 +54,18 @@ stop_vm() {
 
 delete_vm() {
   local names
-  # A loaded host can take more than 10s to delete a VM. With kill grace, shutdown cleanup is stop 15s, delete
-  # 33s, list 13s and deregistration 12s: 73s, inside pitchfork's 90s stop budget even with a delete in flight.
+  # Constraint: pitchfork kills a job 90s into a stop; shutdown cleanup with kill grace is stop 15s, delete 33s,
+  # list 13s and deregistration 12s, 73s in all.
   if "${limit[@]}" 30 tart delete "$1" >/dev/null 2>&1; then return 0; fi
   names=$(local_vms) || return
   ! grep -Fx -- "$1" >/dev/null <<<"$names" || return 1
   report_orphan "$1"
 }
 
-# A delete killed after removing the disk image leaves a directory that Tart no longer lists. Name it for a person
-# to remove: deleting VM storage automatically is not worth the guards it would need.
 report_orphan() {
   local name=$1 dir="$vms_dir/$1"
   [[ -n "$vms_dir" && "$name" =~ $job_vm_pattern && "$name" != "$image" && "$name" != "$image"-* ]] || return 0
   [[ -d "$dir" && ! -L "$dir" && ! -e "$dir/disk.img" ]] || return 0
-  # A report is advice: failing to write it must not fail the delete and hold the VM slot.
   log "orphaned VM directory $dir; remove it by hand" || true
 }
 
@@ -172,7 +166,6 @@ start_vm() {
   boot_vm "$@"
 }
 
-# Succeeds, after logging why, once a boot wait begun at $2 must stop: the VM died or the deadline passed.
 boot_wait_over() {
   local missing=$1 start=$2 status=0
   if ! kill -0 "$run_pid" 2>/dev/null; then
@@ -194,7 +187,6 @@ wait_for_agent() {
   done
 }
 
-# Run a command in the guest. On failure, log its exit status (124 means the time limit killed it) and output.
 guest_exec() {
   exec_status=0
   exec_output=$("${limit[@]}" "$exec_timeout" tart exec "$vm" "$@" 2>&1 </dev/null) || exec_status=$?
@@ -206,28 +198,24 @@ guest_exec_retry() {
   guest_exec "$@" || { pause 2; guest_exec "$@"; }
 }
 
-# Succeeds when the guest persistently disables sshd. macOS 15 prints "disabled", older releases "true".
+# Constraint: macOS 15 prints "disabled" for a disabled service, older releases "true".
 sshd_disabled() {
   guest_exec sudo -n launchctl print-disabled system &&
     grep -Eq '^[[:space:]]*"com\.openssh\.sshd"[[:space:]]*=>[[:space:]]*(disabled|true)[[:space:]]*$' <<<"$exec_output"
 }
 
-# Succeeds only when the guest itself reports no TCP listener on port 22, IPv4 or IPv6. sshd is launchd
-# socket-activated, so launchd is the listener until the bootout. A failed read can print just a diagnostic and
-# still exit 0, so only a printed table (its header row) or no output at all (no TCP sockets: netstat prints its
-# header only above a row) counts as closed.
+# Constraint: a failed netstat read can print only a diagnostic and still exit 0, and netstat prints its header
+# only above a row, so only a table or no output at all counts as closed.
 sshd_not_listening() {
   guest_exec netstat -anp tcp || return
   [[ "$(awk 'NF {printed = 1} $1 == "Proto" {table = 1} $NF == "LISTEN" && $4 ~ /\.22$/ {open = 1}
     END {print (!open && (table || !printed)) ? "closed" : "unproven"}' <<<"$exec_output")" == closed ]]
 }
 
-# Stop sshd, then prove it from its state rather than from launchctl's replies: disabled at boot and not listening.
 disable_sshd() {
   local attempt
   guest_exec_retry sudo -n launchctl disable system/com.openssh.sshd || die 'could not disable guest SSH'
   for attempt in 1 2 3 4 5; do
-    # Unloading an already unloaded service fails, and a lost reply hides a success; the checks below decide.
     guest_exec sudo -n launchctl bootout system/com.openssh.sshd || true
     pause 2
     sshd_disabled || { log "$vm guest sshd is not persistently disabled (attempt $attempt)"; continue; }
@@ -239,7 +227,6 @@ disable_sshd() {
 
 shutdown_vm() {
   local deadline
-  # A guest shutdown can close the command connection before its exit status arrives.
   "$@" || true
   deadline=$((SECONDS + 90))
   while kill -0 "$run_pid" 2>/dev/null; do
@@ -267,7 +254,6 @@ build_image() {
   mkdir -p "$cache"
   candidate=$archive
   if [[ ! -f "$archive" ]]; then
-    # Download beside the cache entry so publishing the verified archive is atomic.
     download=$(mktemp "$cache/.runner.XXXXXXXX")
     "${limit[@]}" 310 curl --disable -fsSL --connect-timeout 10 --max-time 300 -o "$download" \
       "https://github.com/actions/runner/releases/download/v$runner_version/${archive##*/}" &
@@ -299,8 +285,7 @@ build_image() {
     pause 1
   done
 
-  # Read the whole script before running any of it, then run it with stdin at EOF: a guest command
-  # that reads stdin (the Homebrew installer) would otherwise swallow the rest of a `bash -s` script.
+  # Constraint: a guest command that reads stdin (the Homebrew installer) would swallow the rest of a `bash -s` script.
   # shellcheck disable=SC2016 # Expanded in the guest.
   "${limit[@]}" 2700 ssh "${ssh_opts[@]}" "admin@$guest_ip" 'script=$(cat) && [ -n "$script" ] && exec /bin/bash -c "$script" </dev/null' <<'PROVISION' &
 set -euo pipefail
@@ -323,7 +308,6 @@ for profile in "$HOME/.zprofile" "$HOME/.bash_profile"; do
   printf '\n%s\n%s\n' 'eval "$(/opt/homebrew/bin/brew shellenv)"' 'export HOMEBREW_NO_AUTO_UPDATE=1' >> "$profile"
 done
 export PATH="$PATH:/opt/homebrew/bin" HOMEBREW_NO_AUTO_UPDATE=1
-# shortcut: the tap ships an unversioned formula. Pin a verified release if an update breaks VM builds.
 brew install openai/tools/tart-guest-agent
 
 install_service() {
@@ -352,7 +336,6 @@ PLIST
 install_service daemon LaunchDaemons /var/empty
 install_service agent LaunchAgents "$HOME"
 
-# Softnet DHCP advertises its gateway as DNS, but job VMs block that address.
 export PATH="$PATH:/usr/sbin:/sbin"
 device=$(route -n get default | awk '$1 == "interface:" {print $2; exit}')
 [[ -n "$device" ]]
@@ -377,7 +360,6 @@ PROVISION
   rm -f "$SSH_ASKPASS"
   unset SSH_ASKPASS SSH_ASKPASS_REQUIRE
 
-  # The RPC LaunchAgent starts at GUI login on the next boot.
   boot_vm
   wait_for_agent || die 'the built image could not run commands via Tart'
   disable_sshd
@@ -411,7 +393,7 @@ set_backoff() {
   elif [[ "$http_code" == 429 ]]; then
     deadline=$((now + 60))
   fi
-  if [[ "$remaining" == 0 && "$reset" =~ ^[0-9]{1,10}$ ]] && (( 10#$reset > deadline )); then
+  if [[ "$remaining" == 0 && "$reset" =~ ^[0-9]{1,10}$ ]] && (( $((10#$reset)) > deadline )); then
     deadline=$((10#$reset))
   fi
   if (( deadline == now )) && [[ "$http_code" == 403 ]]; then
@@ -486,7 +468,6 @@ queued_job() {
 
 has_demand() {
   local repo=$1 path="/repos/$1/actions/runs" state page id ids more
-  # A run can already be in progress while another of its jobs is queued.
   for state in queued in_progress; do
     page=1
     while :; do
@@ -512,23 +493,20 @@ run_job() {
     '{name:$name, runner_group_id:$group, labels:$labels, work_folder:"_work"}') || return
   runner_repo=$repo
   github POST "/repos/$repo/actions/runners/generate-jitconfig" '' --data "$payload" || return
-  # Pipe the response to jq. Bash can use a temporary file for here-strings.
+  # Constraint: bash can write a here-string to a temporary file, so the response goes through a pipe.
   runner_id=$(printf '%s' "$response" | jq -er '.runner.id | select(type == "number")' 2>/dev/null) || return
   jit=$(printf '%s' "$response" | jq -er '.encoded_jit_config | select(type == "string" and length > 0)' 2>/dev/null) || return
   unset response
   vm=$name
-  # Softnet chooses the gateway at boot. @host follows that address.
   PATH="$softnet_dir:$PATH" start_vm "$image" --net-softnet-block=@host,224.0.0.0/4 || return
   wait_for_agent || return
-  # A freshly booted guest can drop or stall an exec (agent errors, a swapping host), and the write is
-  # idempotent, so retry once and log why each failed.
   for attempt in 1 2; do
     status=0
     # shellcheck disable=SC2016 # Expanded in the guest.
     output=$(printf '%s' "$jit" | "${limit[@]}" "$exec_timeout" tart exec -i "$vm" bash -c 'umask 077; cat > "$HOME/.jit"' 2>&1) ||
       status=$?
     [[ "$status" != 0 ]] || break
-    # The output could echo the JIT, so log only a fixed cause derived from it.
+    # Constraint: the output could echo the JIT config, a credential.
     case "$status:$output" in
       124:*) cause='timed out' ;;
       *[Nn]ot' running'*) cause='VM not running' ;;
@@ -598,8 +576,6 @@ startup_sweep() {
       stop_vm "$name"
       delete_vm "$name" || { log "could not delete leftover VM $name"; return 1; }
     done <<<"$names"
-    # Re-read the listing: a VM restored while the leftovers above were deleted is no longer an orphan. Reports
-    # are advice, so a failed re-read skips them rather than holding up startup.
     if [[ -n "$vms_dir" ]] && names=$(local_vms); then
       for dir in "$vms_dir/$runner_prefix"*; do
         name=${dir##*/}
@@ -621,7 +597,7 @@ root_protected() {
     metadata=$(stat -c '%u %a' "$1" 2>/dev/null) || return
   fi
   read -r owner mode <<<"$metadata"
-  [[ "$owner" == 0 && "$mode" =~ ^[0-7]{3,6}$ ]] && (( (8#$mode & 022) == 0 ))
+  [[ "$owner" == 0 && "$mode" =~ ^[0-7]{3,6}$ ]] && (( ($((8#$mode)) & 022) == 0 ))
 }
 
 softnet_ready() {
@@ -690,7 +666,6 @@ poll() {
 supervise() {
   local service=${TART_RUNNERS_KEYCHAIN_SERVICE:-tart-runners.github-pat}
   local account=${TART_RUNNERS_KEYCHAIN_ACCOUNT:-github}
-  # Update Softnet by repeating the verified manual installation with the new release checksum.
   local softnet=${TART_RUNNERS_SOFTNET:-/usr/local/libexec/tart-runners/softnet} softnet_dir
   softnet_dir=${softnet%/*}
   local runner_labels=${TART_RUNNERS_LABELS:-'["self-hosted","macOS","ARM64","jkp-personal"]'}

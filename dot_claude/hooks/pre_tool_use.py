@@ -1,4 +1,5 @@
 #!/usr/bin/env -S uv run --script
+# Constraint: uv run reads this inline script metadata.
 # /// script
 # requires-python = ">=3.8"
 # ///
@@ -30,7 +31,6 @@ _UNSET = object()
 
 
 def _run_git(args, cwd=None, git_dir=None, work_tree=None):
-    """Run a bounded git subprocess against the target repo; return stripped stdout or None."""
     if cwd is None and git_dir is None:
         return None
     cmd = ['git']
@@ -55,7 +55,6 @@ def _git_identity(cwd=None, git_dir=None, work_tree=None):
 
 
 def _is_opted_out(cwd, git_dir, work_tree):
-    """Honor `.claude-allow-main-push` only on a worktree belonging to the SAME target git repo."""
     target_id = _git_identity(cwd, git_dir, work_tree)
     if target_id is None:
         return False
@@ -80,7 +79,6 @@ def _is_opted_out(cwd, git_dir, work_tree):
 
 
 def _scan_cmd_subst(s, idx):
-    """Scan `$(...)` starting at `$`; return (inner, next_idx, ok)."""
     n, start, i, depth, q = len(s), idx + 2, idx + 2, 1, None
     while i < n and depth > 0:
         ch = s[i]
@@ -104,7 +102,6 @@ def _scan_cmd_subst(s, idx):
 
 
 def _scan_backtick(s, idx, in_dq):
-    """Scan `` `...` `` starting at opening backtick; return (inner, next_idx, ok)."""
     n, i, out = len(s), idx + 1, []
     esc = ('\\', '`', '$', '"') if in_dq else ('\\', '`', '$')
     while i < n:
@@ -121,7 +118,6 @@ def _scan_backtick(s, idx, in_dq):
 
 
 def _tokenize(command):
-    """POSIX-style scanner joining adjacent quoted/unquoted chunks and capturing `$(...)`/backtick bodies."""
     tokens, n, i, ok = [], len(command), 0, True
     while i < n:
         ch = command[i]
@@ -257,7 +253,6 @@ def _norm_branch(ref):
 
 
 def _is_refspec_safe(rs, has_exp, branch, delete_mode=False):
-    """Return True only when refspec is proven not to target main/master."""
     if not rs or rs in (':', '+:') or '*' in rs:
         return False
     if delete_mode:
@@ -285,7 +280,6 @@ def _is_refspec_safe(rs, has_exp, branch, delete_mode=False):
 
 
 def _bare_push_safe(remote_arg, cwd, git_dir, work_tree):
-    """Return True only when a bare `git push` / `git push <remote>` cannot hit main/master."""
     branch = _run_git(['rev-parse', '--abbrev-ref', 'HEAD'], cwd, git_dir, work_tree)
     if not branch or branch in PROTECTED or branch == 'HEAD':
         return False
@@ -306,11 +300,10 @@ def _bare_push_safe(remote_arg, cwd, git_dir, work_tree):
     if default in ('simple', 'upstream', 'tracking'):
         merge = _run_git(['config', '--get', f'branch.{branch}.merge'], cwd, git_dir, work_tree)
         return not (merge and _norm_branch(merge) in PROTECTED)
-    return False  # `matching` or unknown -> fail closed
+    return False
 
 
 def _check_git_push(words, cwd, env_gd, env_wt, env_cfg_override=False, from_xargs=False):
-    """Return True if `words` is a `git ... push` (or risky alias/override) that must be BLOCKED."""
     if not words or words[0][1] or os.path.basename(words[0][0]) != 'git':
         return False
 
@@ -356,7 +349,7 @@ def _check_git_push(words, cwd, env_gd, env_wt, env_cfg_override=False, from_xar
             subcmd, i = t, i + 1
             break
 
-    # Git applies all -C flags before resolving relative --git-dir / --work-tree paths.
+    # Constraint: git applies every -C before it resolves a relative --git-dir or --work-tree.
     eff_dir = cwd
     for ct, ce, cti in c_args:
         eff_dir = None if ct is None else _resolve_path(eff_dir, ct, ce, cti)
@@ -410,7 +403,6 @@ def _check_git_push(words, cwd, env_gd, env_wt, env_cfg_override=False, from_xar
 
 
 def _strip_segment(words, cwd):
-    """Strip redirections, keywords, env assignments, and `env` wrapper; return segment metadata."""
     cleaned, stdin_redir, i = [], False, 0
     while i < len(words):
         if words[i][3]:
@@ -494,7 +486,6 @@ def _apply_dir_cmd(cmd, args, cwd, oldpwd, dirstack):
 
 
 def check_protected_push(command, base_cwd=_UNSET, _depth=0):
-    """Return True if ANY `git push` in `command` targets main/master without a verified opt-out."""
     if _depth > 5:
         return True
     cwd = Path.cwd() if base_cwd is _UNSET else (None if base_cwd is None else Path(base_cwd))
@@ -519,7 +510,6 @@ def check_protected_push(command, base_cwd=_UNSET, _depth=0):
     for words, op in segments:
         in_pipe = after_pipe or (op == '|')
         if words:
-            # Inspect every `$(...)` and backtick command substitution in this segment first.
             for w in words:
                 for sub in w[4]:
                     if check_protected_push(sub, base_cwd=cwd, _depth=_depth + 1):
@@ -557,7 +547,6 @@ def check_protected_push(command, base_cwd=_UNSET, _depth=0):
                     if _check_git_push(cleaned, seg_cwd, env_gd, env_wt, env_cfg_override=env_cfg):
                         return True
                 else:
-                    # Wrapped git or shell -c invocations (timeout, gtimeout, sudo, nice, mise exec --, xargs, ...).
                     from_xargs = (base_cmd == 'xargs' and (after_pipe or stdin_redir))
                     wrap_cfg = env_cfg
                     for idx in range(1, len(cleaned)):
@@ -606,7 +595,6 @@ def has_no_verify_flag(command):
 
 
 def is_env_file_access(tool_name, tool_input):
-    """Check if any tool is trying to access .env files containing sensitive data."""
     if tool_name in ['Read', 'Edit', 'MultiEdit', 'Write']:
         file_path = tool_input.get('file_path', '')
         return '.env' in file_path and not file_path.endswith('.env.sample')

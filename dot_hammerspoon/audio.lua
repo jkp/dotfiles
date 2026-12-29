@@ -1,18 +1,13 @@
--- Audio control module: Spotify and HQP (JPlay) integration
 local M = {}
 
--- State (persisted via hs.settings)
 local mode = hs.settings.get("audioMode") or "spotify"
 
--- HQP endpoint
 local HQP_BASE = "http://orchestra.home:9100"
 
--- Debug logging for failed commands
 local function logError(context, output, status)
     print(string.format("[audio] %s failed - status: %s, output: %s", context, tostring(status), tostring(output)))
 end
 
--- PATH setup for commands that need mise-managed tools
 local PATH = "$HOME/.local/share/mise/shims:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 local function execWithPath(cmd)
     return hs.execute(string.format("PATH=%s %s", PATH, cmd), false)
@@ -24,7 +19,6 @@ local transportIcons = {
     prev = "⏮",
 }
 
--- Spotify transport
 local function spotifyTransport(cmd)
     local applescriptCmd = {
         play = 'tell application "Spotify" to playpause',
@@ -37,7 +31,6 @@ local function spotifyTransport(cmd)
     end
 end
 
--- HQP transport
 local function hqpTransport(cmd)
     local _, status = execWithPath("jplay-ctl " .. cmd)
     if status then
@@ -47,7 +40,6 @@ local function hqpTransport(cmd)
     end
 end
 
--- Spotify volume
 local function spotifyVolumeUp()
     local script = [[
         tell application "Spotify"
@@ -80,7 +72,6 @@ local function spotifyVolumeDown()
     end
 end
 
--- HQP volume
 local function hqpVolumeUp()
     local _, status = hs.execute("curl -s -X POST " .. HQP_BASE .. "/volume/up", false)
     if status then
@@ -99,7 +90,6 @@ local function hqpVolumeDown()
     end
 end
 
--- Spotify device chooser
 local function showSpotifyDevices()
     local output, status = execWithPath("spotify-ctl devices")
     if not status then
@@ -107,7 +97,6 @@ local function showSpotifyDevices()
         hs.alert.show("Spotify not available", 1)
         return
     end
-    -- Check if output looks like JSON before attempting decode
     if not output or not output:match("^%s*[{%[]") then
         logError("spotify-ctl devices (invalid JSON)", output, status)
         hs.alert.show("Spotify error - check console", 1)
@@ -137,7 +126,6 @@ local function showSpotifyDevices()
     chooser:show()
 end
 
--- HQP profile chooser
 local function showHqpProfiles()
     local output, status = hs.execute("curl -s " .. HQP_BASE .. "/profiles", false)
     if not status then
@@ -150,7 +138,6 @@ local function showHqpProfiles()
         }):send()
         return
     end
-    -- Check if output looks like JSON before attempting decode
     if not output or not output:match("^%s*[{%[]") then
         logError("HQP profiles (invalid JSON)", output, status)
         local lastLine = output and output:match("[^\n]+$") or "No response"
@@ -190,7 +177,6 @@ local function showHqpProfiles()
     chooser:show()
 end
 
--- Spotify-specific actions
 local function spotifyToggleLike()
     local output, status = execWithPath("spotify-ctl toggle-like")
     if not status then
@@ -198,7 +184,6 @@ local function spotifyToggleLike()
         hs.alert.show("Spotify not available", 1)
         return
     end
-    -- Check if output looks like JSON before attempting decode
     if not output or not output:match("^%s*[{%[]") then
         logError("spotify-ctl toggle-like (invalid JSON)", output, status)
         hs.alert.show("Spotify error - check console", 1)
@@ -226,7 +211,6 @@ local function spotifySearch()
     end)
 end
 
--- HQP like
 local function hqpToggleLike()
     local _, status = execWithPath("jplay-ctl toggle-like")
     if status then
@@ -236,7 +220,6 @@ local function hqpToggleLike()
     end
 end
 
--- HQP search
 local function hqpSearch()
     local _, status = execWithPath("jplay-ctl search")
     if not status then
@@ -244,7 +227,6 @@ local function hqpSearch()
     end
 end
 
--- Unified handlers (route based on mode)
 function M.play()
     if mode == "spotify" then spotifyTransport("play") else hqpTransport("play") end
 end

@@ -6,7 +6,6 @@ export DEBIAN_FRONTEND=noninteractive
 export DOTFILES_SOURCE=/dotfiles
 export BOOTSTRAP_TEST=1
 
-# Leftovers from configs main no longer manages; .chezmoiremove should delete them.
 dropped=(aerospace wezterm karabiner)
 for d in "${dropped[@]}"; do mkdir -p "$HOME/.config/$d" && touch "$HOME/.config/$d/leftover"; done
 
@@ -19,7 +18,6 @@ bash /dotfiles/bootstrap.sh
 
 echo
 echo "🧪 Verifying mise global tools installed..."
-# Run in fish shell where mise is activated via config
 fish -c '
 set -l failed 0
 set -l tools bat zoxide fd rg jq nvim

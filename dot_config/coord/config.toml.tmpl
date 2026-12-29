@@ -1,15 +1,6 @@
-# coord's config, from .chezmoidata.yaml (coord.hosts and coord.store). coord refuses a whole config
-# with a key it doesn't know, so add keys only after the binary that reads them.
-{{- /* The pin's floor is the first coord that reads this config; below it the render fails. */ -}}
+# Constraint: coord refuses a whole config with a key it doesn't know, so add a key only once the pinned coord reads it.
 {{- $pin := includeTemplate "coord-pin" . }}
 {{- if index .coord.hosts .chezmoi.hostname }}
-{{- /* Declared store hosts (coord.hosts.<hostname> = true) read the store address from the
-       first [host:port] INI section header in the credentials file (~/.config/beads/credentials,
-       provisioned by Ansible) and fail loudly if the file is missing or malformed; neither the
-       address nor any password is stored in this repo. coord.store in .chezmoidata.yaml can name
-       each part instead; coord then looks the password up under that [host:port], so the render
-       fails unless the file has it. Hosts with false omit [store] and run in GitHub-status
-       fallback mode without reading credentials. */ -}}
 {{-   $store := dig "coord" "store" dict . }}
 {{-   range $key, $_ := $store }}
 {{-     if not (has $key (list "host" "port" "database" "credentials" "users")) }}
@@ -89,13 +80,11 @@ credentials = {{ if isAbs $credRef }}{{ $credRef | quote }}{{ else }}{{ printf "
 
 [hook]
 budget_ms = 3000
-{{- /* coordInbox.minCoord is the first coord that reads [inbox]; older ones reject the whole config. */}}
 {{- $inboxTarget := dig "coordInbox" "hosts" .chezmoi.hostname "target" "" . }}
 {{- $inboxMin := dig "coordInbox" "minCoord" "" . | toString }}
 {{- if and $inboxTarget $inboxMin (semverCompare (printf ">= %s" $inboxMin) $pin) }}
 {{-   $t3 := dig "coordInbox" "hosts" .chezmoi.hostname "t3" "" . | default ".t3/bin/t3" }}
 
-# This host is a coord inbox cockpit (.chezmoidata.yaml coordInbox): the vouch target that reaches it, and its t3.
 [inbox]
 target = {{ $inboxTarget | quote }}
 t3_path = {{ if isAbs $t3 }}{{ $t3 | quote }}{{ else }}{{ joinPath .chezmoi.homeDir $t3 | quote }}{{ end }}
@@ -105,8 +94,6 @@ t3_path = {{ if isAbs $t3 }}{{ $t3 | quote }}{{ else }}{{ joinPath .chezmoi.home
 rules = "~/.agents/skills/jamie-merge-gate/rules.md"
 status_context = "merge-gate"
 
-# Wildcard defaults: every repository is gated without per-repo setup.
-# Exact <owner>/<name> overrides <owner>/*, which overrides *.
 [repos."*"]
 verify = "auto"
 status = false
@@ -115,8 +102,6 @@ status = false
 verify = "auto"
 status = true
 
-# Overrides for repositories whose verification or review comes from CI checks,
-# or team repositories with custom status/verify rules.
 [repos."jkp/dotfiles"]
 verify = "check:test,test-macos"
 
@@ -124,9 +109,8 @@ verify = "check:test,test-macos"
 verify = "check:ci-ok"
 
 [repos."supertest-ai/network-config"]
-{{- /* coord after 0.4.14 (jkp/coord#117) reads attest-independent; 0.4.14 rejects the whole config over it. */}}
 {{- if semverCompare "> 0.4.14" $pin }}
-# Its AGENTS.md wants the review recorded by a thread other than the PR author (supertest-ai/network-config#252).
+# Constraint: network-config's AGENTS.md wants the review recorded by a thread other than the PR author.
 review = "attest-independent"
 {{- end }}
 verify = "check:Validate Ansible"

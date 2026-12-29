@@ -1,8 +1,4 @@
 #!/bin/bash
-# An interactive fish start shows the previous drift summary at once and
-# refreshes it in the background, so startup never waits on the scan.
-#
-#   ./tests/chezmoi-drift.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -11,7 +7,6 @@ trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 command -v fish >/dev/null || { echo "SKIP: needs fish"; exit 0; }
 
-# A slow stand-in for the real scan, autoloaded by the foreground/background fish.
 mkdir -p "$WORK/config/fish/functions" "$WORK/cache"
 printf 'function chezmoi-check; touch "%s/ran"; sleep 2; echo "fresh $argv"; end\n' "$WORK" \
     > "$WORK/config/fish/functions/chezmoi-check.fish"
@@ -19,9 +14,7 @@ printf 'function chezmoi-check; touch "%s/ran"; sleep 2; echo "fresh $argv"; end
 DRIFT_SCRIPT="source '$HERE/dot_config/fish/conf.d/chezmoi-drift.fish'"
 
 start_tty_shell() {
-    # CI=true takes the foreground path; this tests the interactive-TTY path.
-    # Capture fish output via a file so script(1) PTY echo (e.g. ^D on EOF) doesn't pollute it,
-    # while stdin stays attached to the PTY.
+    # Constraint: script(1) echoes PTY input (^D on EOF) into its own output.
     local out_file="$WORK/tty.out"
     : > "$out_file"
     local probe="$DRIFT_SCRIPT >'$out_file' 2>&1"
@@ -37,7 +30,6 @@ start_tty_shell() {
 }
 
 start_notty_shell() {
-    # Interactive by flag, but stdin is not a TTY (e.g. T3 Code's `fish -ilc` PATH probe).
     env -u CI XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache" \
         fish --no-config -i -c "$DRIFT_SCRIPT" </dev/null 2>&1
 }
@@ -50,7 +42,6 @@ wait_for_cache() {
     fail "cache never became '$1': $(cat "$WORK/cache/chezmoi-check" 2>/dev/null)"
 }
 
-# 1. Interactive shell with a real TTY: instant cached output + background refresh.
 start=$SECONDS
 out="$(start_tty_shell)" || fail "fish failed to start on TTY: $out"
 (( SECONDS - start < 2 )) || fail "first start waited on the scan"
@@ -67,7 +58,6 @@ wait_for_cache "fresh -q"
 ! compgen -G "$WORK/cache/chezmoi-check.*" >/dev/null || fail "left temp files: $(ls "$WORK/cache")"
 echo 'PASS: interactive TTY startup shows the last summary instantly and refreshes it in the background'
 
-# 2. Interactive shell without a TTY: silent and does not spawn a refresh.
 echo 'cached banner' > "$WORK/cache/chezmoi-check"
 rm -f "$WORK/ran"
 out="$(start_notty_shell)" || fail "no-TTY interactive fish failed: $out"
@@ -78,7 +68,6 @@ sleep 0.3
 ! compgen -G "$WORK/cache/chezmoi-check.*" >/dev/null || fail "no-TTY interactive start left temp files"
 echo 'PASS: interactive shell without a TTY stays silent and skips refresh'
 
-# 3. CI=true: runs foreground chezmoi-check -q even without a TTY or interactive mode.
 rm -f "$WORK/ran"
 out="$(CI=true XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache" \
     fish --no-config -c "set -p fish_function_path '$WORK/config/fish/functions'; $DRIFT_SCRIPT" </dev/null 2>&1)" \

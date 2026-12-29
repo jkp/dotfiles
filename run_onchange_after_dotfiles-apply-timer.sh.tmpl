@@ -1,9 +1,9 @@
 {{- if and (eq .chezmoi.os "linux") (hasKey .coord.hosts .chezmoi.hostname) -}}
+{{- /* Constraint: the kernel reads the shebang below, so it must open the rendered script. */ -}}
 #!/bin/bash
-# Starts the dotfiles-apply timer under user systemd, again when its units change:
+# Constraint: chezmoi reruns this script only when its rendered text changes, so these lines carry what reruns it:
 # {{ include "dot_config/systemd/user/dotfiles-apply.service" | sha256sum }}
 # {{ include "dot_config/systemd/user/dotfiles-apply.timer" | sha256sum }}
-# Linger keeps it running after logout.
 set -euo pipefail
 systemctl --user daemon-reload
 systemctl --user enable --now dotfiles-apply.timer

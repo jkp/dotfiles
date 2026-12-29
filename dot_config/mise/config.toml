@@ -1,20 +1,10 @@
-# Global mise configuration (synced via chezmoi)
-#
-# Config split:
-#   config.toml       - Common tools for all machines (this file, chezmoi-managed)
-#   config.local.toml - Machine-specific tools (ignored by chezmoi, mise-managed)
-#
-# Usage:
-#   - Add universal tools here with pinned versions for reproducibility
-#   - After bootstrap, use `mise use <tool>` to add machine-specific tools
-#   - Machine-specific tools go in config.local.toml automatically
 [tools]
 bat = "0.26.0"
-chezmoi = "2.74.2"  # dotfiles-apply runs the pin from the commit it applies
+chezmoi = "2.74.2"
 fd = "10.3.0"
-jj = "0.47.1"  # aqua:jj-vcs/jj (prebuilt); Homebrew's builds llvm on old macOS
+jj = "0.47.1"
 jq = "1.8.1"
-"aqua:restic/restic" = "0.20.0"  # accounts-backup
+"aqua:restic/restic" = "0.20.0"
 "aqua:neovim/neovim" = "0.11.5"
 rg = "15.1.0"
 uv = "latest"
@@ -27,12 +17,6 @@ run = "repomix --style plain --output-show-line-numbers -o code.llm.txt"
 [settings]
 experimental = true
 idiomatic_version_file_enable_tools = []
-# gh keeps its token in the macOS keychain, which mise's gh_cli_tokens can't
-# read; without it GitHub-hosted tools hit the 60/hour anonymous rate limit, and
-# private ones (jkp/coord) fail with 403.
+# Constraint: gh keeps its token in the macOS keychain, which mise's own gh token lookup can't read.
 github.credential_command = 'gh auth token --hostname "$MISE_CREDENTIAL_HOST"'
-# T3 Code spawns provider processes inside fresh worktrees under ~/.t3/worktrees,
-# and runs some threads in the project's main checkout under ~/Development;
-# without trusting both roots, mise shims exit 1 on any repo that ships mise.toml.
-# Only clone repos you'd run code from into ~/Development.
 trusted_config_paths = ["~/.t3/worktrees", "~/Development"]

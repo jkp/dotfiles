@@ -1,15 +1,10 @@
 #!/bin/bash
-# docker-image-use: records which image each container starts from, so we can
-# learn which tagged images are actually used before pruning any of them.
-#
-#   ./tests/docker-image-use.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$HERE/dot_local/bin/executable_docker-image-use"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
-# Run watch for $1 seconds; fails if it exits on its own instead of waiting to reconnect.
 watch_for() {
   "$BIN" watch > "$WORK/out" 2>&1 & local pid=$!
   sleep "$1"; kill -0 "$pid" 2>/dev/null || return 1
@@ -17,7 +12,6 @@ watch_for() {
 }
 
 mkdir "$WORK/bin"
-# docker events emits two starts then drops (as when Colima stops); image ls lists three images.
 cat > "$WORK/bin/docker" <<STUB
 #!/bin/sh
 echo "docker \$*" >> "$WORK/calls"

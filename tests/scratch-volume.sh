@@ -1,9 +1,4 @@
 #!/bin/bash
-# scratch-volume create: makes the encrypted Scratch volume in the Data
-# volume's container, keeps Time Machine and Spotlight off it, and does
-# nothing when it already exists. A failed step stops it.
-#
-#   ./tests/scratch-volume.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$HERE/dot_local/bin/executable_scratch-volume"
@@ -12,7 +7,6 @@ trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 
 mkdir "$WORK/bin"
-# Stand-ins record "<tool> <args>"; $WORK/fails lists "<tool> <first arg>" to fail.
 for tool in diskutil tmutil mdutil; do
   cat > "$WORK/bin/$tool" <<STUB
 #!/bin/sh

@@ -1,4 +1,3 @@
--- Utility functions module
 local M = {}
 
 function M.newTerminal()

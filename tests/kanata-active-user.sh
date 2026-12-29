@@ -1,7 +1,4 @@
 #!/bin/bash
-# kanata-active-user runs kanata only while the given user owns the console.
-#
-#   ./tests/kanata-active-user.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -10,7 +7,6 @@ WORK="$(mktemp -d)"
 trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 
-# Fake stat answers the console owner from a file; fake kanata records its life.
 mkdir "$WORK/bin"
 printf '#!/bin/bash\ncat "%s/console"\n' "$WORK" > "$WORK/bin/stat"
 printf '#!/bin/bash\necho "$*" > "%s/args"\ntrap "echo term > %s/killed; exit 0" TERM\nwhile :; do sleep 0.1; done\n' \

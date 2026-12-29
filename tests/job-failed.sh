@@ -1,9 +1,4 @@
 #!/bin/bash
-# job-failed: a scheduled job's on_fail hook posts a notification that names
-# the job, its exit code and where its logs are, through Hammerspoon, falling
-# back to osascript when Hammerspoon can't post.
-#
-#   ./tests/job-failed.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -27,7 +22,6 @@ done
 [ ! -e "$WORK/osascript.calls" ] || fail "fell back although Hammerspoon posted"
 echo "PASS: names the job, exit code and logs, and stays until dismissed"
 
-# A job name is config text, but it's spliced into Lua and AppleScript.
 : > "$WORK/hs.calls"
 hook 'global/x"); os.execute("touch /tmp/pwned' '1; rm' || fail "hook failed on an odd name"
 grep -q '[");]' <<<"$(sed 's/hs.notify.new({title="//; s/", informativeText="/ /; s/", withdrawAfter=0}):send()$//' "$WORK/hs.calls")" &&
@@ -40,7 +34,6 @@ grep -qF 'Scheduled job failed: worktree-reap' "$WORK/osascript.calls" || fail "
 echo "PASS: falls back to osascript when Hammerspoon can't post"
 rm "$WORK/hs.fails"
 
-# The job's last log line says why it failed, in the notification itself.
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/pitchfork.calls"\nprintf "%%s\\n" "$LAST_LINE"\n' "$WORK" > "$WORK/bin/pitchfork"
 : > "$WORK/hs.calls"
 LAST_LINE='Could not remove: screen-prompt' hook global/worktree-reap 1 || fail "hook failed with a reason"

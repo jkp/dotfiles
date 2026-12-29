@@ -1,8 +1,4 @@
 #!/bin/bash
-# A supervised nicely server moves to a new pin at its next idle moment, never by a restart
-# that would drop busy tasks' grants. Stubs stand in for mise and systemctl.
-#
-#   ./tests/nicely-retire.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,9 +13,8 @@ chezmoi --source "$HERE" --config "$WORK/none.toml" execute-template \
     --override-data "{\"chezmoi\":{\"os\":\"linux\",\"hostname\":\"$host\"}}" <"$SCRIPT" >"$WORK/hook.sh"
 
 mkdir "$WORK/bin" "$WORK/apply-run"
-run_dir="$WORK/run"  # the user manager's runtime dir, where the unit's server listens
+run_dir="$WORK/run"
 sock="$run_dir/nicely-$(id -u)/nicely.sock"
-# `mise x ... -- nicely retire` records which socket dir it would use and exits $RETIRE_RC.
 cat >"$WORK/bin/mise" <<STUB
 #!/bin/bash
 [[ \$1 == x ]] || exit 0
@@ -38,10 +33,9 @@ chmod +x "$WORK/bin/"*
 mkdir -p "$(dirname "$sock")"
 python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$sock"
 
-run() { # run <retire exit code>; sets rc and out
+run() {
     rm -f "$WORK/restarts" "$WORK/client-env"
     rc=0
-    # An apply over non-interactive ssh: its runtime dir isn't the manager's, and NICELY_SOCK points elsewhere.
     out="$(PATH="$WORK/bin:$PATH" RETIRE_RC="$1" XDG_RUNTIME_DIR="$WORK/apply-run" NICELY_SOCK="$WORK/other.sock" \
         bash "$WORK/hook.sh" 2>&1)" || rc=$?
 }

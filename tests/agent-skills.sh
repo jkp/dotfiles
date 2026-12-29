@@ -1,13 +1,11 @@
 #!/bin/bash
-# Personal agent skills and plugins: skills are portable and Claude-linked; the
-# modify_ templates add plugin entries without disturbing app-written config.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 printf '[data]\nfixture = true\n[warnings]\nconfigFileTemplateHasChanged = false\n' > "$WORK/none.toml"
-render() { # render <template-file> < input
+render() {
     chezmoi --source "$HERE" --config "$WORK/none.toml" execute-template --with-stdin "$(cat "$1")"
 }
 
@@ -15,7 +13,6 @@ skills="$HERE/dot_agents/skills"
 links="$HERE/dot_claude/skills"
 [[ -d "$skills" ]] || fail "no dot_agents/skills"
 
-# Every personal skill is linked for Claude, and every link has a skill.
 for d in "$skills"/*/; do
     n="$(basename "$d")"
     [[ -f "$d/SKILL.md" ]] || fail "$n has no SKILL.md"
@@ -26,20 +23,15 @@ for l in "$links"/symlink_*; do
     [[ -d "$skills/$(basename "$l" | sed 's/^symlink_//')" ]] || fail "dangling Claude link $l"
 done
 
-# Skill contents are copied verbatim: no chezmoi attribute in a skill path.
 skill_paths="$(cd "$skills" && find . -mindepth 1)"
 if grep -E '/(dot_|private_|executable_|exact_|encrypted_|readonly_|empty_|literal_|create_|modify_|remove_|run_|symlink_|external_|once_|onchange_|\.chezmoi)|\.(tmpl|literal|age|asc)$' <<<"$skill_paths"; then
     fail "unexpected chezmoi attribute in a skill path"
 fi
-# The coordinator skill's ceiling (coord v2 design 10.2): raise it only with Jamie's approval.
 lines=$(( $(wc -l <"$skills/personal-coordinator/SKILL.md") ))
 (( lines <= 200 )) || fail "personal-coordinator/SKILL.md is $lines lines, over its 200-line ceiling"
 
-# Portable and publishable: no home paths in the skills.
 if grep -rnE '/Users/|/home/' "$skills"; then fail "home path in a skill"; fi
 
-# One personal instructions file for both agents. Codex doesn't expand @imports,
-# so it must be self-contained, and any ~/.agents file it points at must exist.
 agents_md="$HERE/dot_agents/AGENTS.md"
 [[ -f "$agents_md" ]] || fail "no dot_agents/AGENTS.md"
 [[ "$(cat "$HERE/dot_claude/symlink_CLAUDE.md" 2>/dev/null)" == "../.agents/AGENTS.md" ]] || fail "~/.claude/CLAUDE.md must link to AGENTS.md"
@@ -49,7 +41,6 @@ for p in $(grep -oE '~/\.agents/[A-Za-z0-9_./-]+[A-Za-z0-9_]' "$agents_md"); do
     [[ -e "$HERE/dot_agents/${p#\~/.agents/}" ]] || fail "AGENTS.md points at missing $p"
 done
 
-# Antigravity coord skill symlinks resolve to the shared ~/.agents/skills SKILL.md after apply.
 agy_src="$HERE/private_dot_t3/private_userdata/private_providers/private_antigravity/private_ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config"
 agy_dst=".t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/config"
 coord_skills=()
@@ -80,7 +71,6 @@ for gone in .claude/instructions .claude/docs; do
     grep -qx "$gone" "$HERE/.chezmoiremove" || fail "$gone must be in .chezmoiremove"
 done
 
-# Third-party skills come from upstream for both agents.
 installer="$HERE/run_onchange_after_install-agent-skills.sh.tmpl"
 render "$installer" < /dev/null > "$WORK/install.sh"
 bash -n "$WORK/install.sh"
@@ -89,10 +79,8 @@ for repo in t3dotgg/tstack vercel-labs/skills mwunsch/termscope mattpocock/skill
 done
 grep -q 'skills supertest-ai/nicely configuring-tasks' "$WORK/install.sh" || fail "installer misses nicely's configuring-tasks skill"
 grep -q 'command -v nicely.*configuring-tasks' "$agents_md" || fail "AGENTS.md must send heavy commands through nicely where it is installed"
-# Agent shells don't activate mise's env, so NICELY is unset there even on nicely hosts.
 if grep -q 'NICELY=1' "$agents_md"; then fail "AGENTS.md keys the nicely rule on NICELY=1, which agent shells never see"; fi
 
-# Claude settings: entries added, other keys kept, already-correct input untouched.
 claude="$HERE/dot_claude/modify_private_settings.json"
 render "$claude" < /dev/null > "$WORK/empty.json"
 printf '{"model":"opus","enabledPlugins":{"x@y":false},"permissions":{"allow":["Bash(ls)"]}}' > "$WORK/in.json"
@@ -116,7 +104,6 @@ for name in ('empty.json', 'merged.json'):
     assert all(n.startswith(('plugin:small-business:', 'plugin:engineering:')) for n in denied), name
 PY
 
-# Codex config: tables appended once, existing text byte-for-byte preserved.
 codex="$HERE/dot_codex/modify_private_config.toml"
 render "$codex" < /dev/null > "$WORK/empty.toml"
 [[ "$(head -c1 "$WORK/empty.toml")" == "[" ]] || fail "new Codex config starts with a blank line"
@@ -141,8 +128,6 @@ off = tomllib.loads((w / 'off-out.toml').read_text())
 assert off['plugins']['ponytail@ponytail']['enabled'] is False, 'a deliberate disable must stick'
 PY
 
-# chezmoi must manage settings.json despite the .claude/*.json ignore, and keep
-# both config files private (the apps write them 0600).
 managed="$(chezmoi --source "$HERE" --config "$WORK/none.toml" managed --path-style source-relative)"
 grep -qx 'dot_claude/modify_private_settings.json' <<<"$managed" || fail "Claude settings.json not managed as private"
 grep -qx 'dot_codex/modify_private_config.toml' <<<"$managed" || fail "Codex config.toml not managed as private"

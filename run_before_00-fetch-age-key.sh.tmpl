@@ -1,14 +1,12 @@
 {{- if eq .chezmoi.os "darwin" -}}
+{{- /* Constraint: the kernel reads the shebang below, so it must open the rendered script. */ -}}
 #!/bin/sh
-# Fetch the age key from 1Password if it's missing or over an hour old.
-# chezmoi can't decrypt *.age files without it, so fail here with a clear
-# message rather than let chezmoi fail with a decrypt error.
 case " $CHEZMOI_ARGS " in *" --exclude=encrypted "*) exit 0 ;; esac
 export OP_ACCOUNT={{ .onePasswordAccount | quote }}
 
 KEY_FILE="$HOME/.config/chezmoi/key.txt"
 [ -s "$KEY_FILE" ] && [ -z "$(find "$KEY_FILE" -mmin +60)" ] && exit 0
-# An unattended apply (dotfiles-apply) never asks 1Password: it would put up a prompt nobody answers.
+# Constraint: 1Password puts up a prompt that nobody answers in an unattended apply.
 if [ -n "${DOTFILES_APPLY:-}" ]; then
     [ -s "$KEY_FILE" ] && exit 0
     echo "error: no age key at $KEY_FILE; run chezmoi apply by hand once to fetch it" >&2

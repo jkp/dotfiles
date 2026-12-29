@@ -1,17 +1,12 @@
 {{- if and (eq .chezmoi.os "darwin") (has .chezmoi.hostname .tailscaleKillSwitch.hosts) -}}
+{{- /* Constraint: the kernel reads the shebang below, so it must open the rendered script. */ -}}
 #!/bin/bash
-# Keep the Tailscale kill-switch profile installed (~/.config/tailscale/kill-switch.mobileconfig).
-# macOS only installs a profile after you approve it in System Settings, so until the
-# installed policies match, this opens it there on every interactive apply.
-# The same policies written to user defaults (Tailscale's no-MDM test method) are
-# removed once the profile holds them, as Tailscale asks before managing by profile.
 set -euo pipefail
 profile="$HOME/.config/tailscale/kill-switch.mobileconfig"
 managed="/Library/Managed Preferences/io.tailscale.ipn.macsys.plist"
 userprefs="$HOME/Library/Preferences/io.tailscale.ipn.macsys.plist"
 keys=(ExitNodeID ExitNode.AllowOverride AllowedSuggestedExitNodes AlwaysOn.Enabled AlwaysOn.OverrideWithReason ReconnectAfter)
 
-# Installed when every policy key in the managed preferences equals the profile's.
 installed() {
   /usr/bin/python3 -I - "$profile" "$managed" "${keys[@]}" <<'PY'
 import plistlib, sys

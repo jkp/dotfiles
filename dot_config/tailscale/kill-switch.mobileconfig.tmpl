@@ -28,7 +28,7 @@
       <key>AllowedSuggestedExitNodes</key>
       <array>
 {{- range $ks.exitNodes }}
-        <string>{{ . }}</string>
+        <string>{{ .id }}</string>
 {{- end }}
       </array>
       <key>AlwaysOn.Enabled</key><true/>

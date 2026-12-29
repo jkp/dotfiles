@@ -1,9 +1,4 @@
 #!/bin/bash
-# Reap merged worktrees with the repository's own reaper, after fast-forwarding
-# the checkout to origin/main so the reaper is never stale code.
-# Run daily by the pitchfork worktree-reap job.
-#
-#   worktree-reap [checkout]   # default ~/Work/tinyteam/verity
 set -uo pipefail
 
 checkout="${1:-$HOME/Work/tinyteam/verity}"
@@ -19,16 +14,11 @@ git -C "$checkout" fetch --quiet origin main || { echo "Fetch failed; not reapin
 git -C "$checkout" merge --ff-only --quiet origin/main || { echo "main cannot fast-forward to origin/main; not reaping." >&2; exit 1; }
 echo "Reaper at $(git -C "$checkout" log -1 --format='%h %s')"
 
-# Idle agent sessions hold no process, so recent git use is what keeps them.
 out="$(mktemp)"
 trap 'rmdir "$lock"; rm -f "$out"' EXIT
 cd "$checkout" && bash scripts/worktree/reap.sh --execute --idle-days 3 2>&1 | tee "$out"
 status=${PIPESTATUS[0]}
 
-# Worktrees idle a day keep their checkout but give back their dependencies:
-# the checkout's own setup:slim removes them, refuses while anything uses them,
-# and marks the worktree for bootstrap again. Idle, as the reaper tells it: the
-# newest HEAD reflog entry or index write.
 slimmed=0
 while IFS= read -r wt; do
   [ -f "$wt/scripts/setup/slim.sh" ] || continue
@@ -37,7 +27,6 @@ while IFS= read -r wt; do
   index="$(git -C "$wt" rev-parse --git-path index 2>/dev/null)"
   [ ! -f "$index" ] || { m="$(stat -f %m "$index")"; (( m > last )) && last=$m; }
   (( last > 0 && $(date +%s) - last >= 86400 )) || continue
-  # slim keeps the root's and its own tooling's venvs; anything else means work to do.
   find "$wt" -maxdepth 5 \( -name .git -prune \) -o -type d \( -name node_modules -o -name .venv \) -prune -print 2>/dev/null |
     grep -qvE "^$wt/(\.venv|tools/(repo-scripts|devtools)/\.venv)$" || continue
   if why="$(cd "$wt" && bash scripts/setup/slim.sh --offline 2>&1)"; then
@@ -49,7 +38,6 @@ done < <(git -C "$checkout" worktree list --porcelain | sed -n 's/^worktree //p'
 echo "Slimmed $slimmed idle worktree(s)"
 
 df -h "$HOME" | tail -1
-# The failure notification shows the last line.
 failed="$(sed -n 's/.*rm\.sh failed for //p' "$out" | tr '\n' ' ' | sed 's/ $//')"
 [ -z "$failed" ] || echo "Could not remove: $failed"
 exit "$status"

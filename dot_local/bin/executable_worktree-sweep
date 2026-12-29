@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""Archive, then remove, idle git worktrees that no T3 thread owns.
-
-T3 Code is the agent app; each of its threads may own a worktree, which T3
-removes itself once the thread is settled (finished). This covers the
-repositories T3 knows about (project roots and their tracked folders), and the
-worktrees agents and tools made there outside any thread. Each removed worktree's commits, uncommitted and untracked files are
-first saved as refs/archive/worktrees/<name>-<date>-<sha>, so
-`git worktree add <dir> <ref>` brings it back. Ignored files are not kept.
-
-    worktree-sweep [--execute] [--idle-days N]
-"""
 import argparse
 import datetime
 import json
@@ -31,7 +20,6 @@ def git(cwd, *args, env=None, check=True):
 
 
 def t3_state(db):
-    """Repository roots T3 knows, and thread worktree paths: path -> settled."""
     roots = set()
     for root, tracked in db.execute(
             'SELECT workspace_root, tracked_folders_json FROM projection_projects WHERE deleted_at IS NULL'):
@@ -54,7 +42,7 @@ def t3_state(db):
 
 
 def open_paths():
-    lsof = shutil.which('lsof') or '/usr/sbin/lsof'  # macOS keeps it in /usr/sbin, off most PATHs
+    lsof = shutil.which('lsof') or '/usr/sbin/lsof'
     out = subprocess.run([lsof, '-nP', '-a', '-u', str(os.getuid()), '-F0n'],
                          capture_output=True, timeout=60).stdout
     return [os.fsdecode(f[1:]) for f in out.replace(b'\0\n', b'\0').split(b'\0') if f.startswith(b'n/')]
@@ -82,7 +70,6 @@ def last_used(path):
 
 
 def archive(repo, path, branch):
-    """Save HEAD plus every non-ignored file in the worktree under refs/archive/."""
     head = git(path, 'rev-parse', 'HEAD')
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, GIT_INDEX_FILE=os.path.join(tmp, 'index'))
@@ -93,11 +80,10 @@ def archive(repo, path, branch):
                  f'archive: worktree {path}\nbranch: {branch or "(detached)"}')
     base = f'refs/archive/worktrees/{Path(path).name}-{datetime.date.today()}-{head[:8]}'
     ref, n = base, 1
-    # Same folder name, day and commit in two places: number the later ones, never overwrite.
     while subprocess.run(['git', '-C', repo, 'rev-parse', '-q', '--verify', ref], capture_output=True).returncode == 0:
         n += 1
         ref = f'{base}-{n}'
-    git(repo, 'update-ref', ref, commit, '')  # '' as old value: fails rather than overwrite
+    git(repo, 'update-ref', ref, commit, '')  # Constraint: '' as the old value makes git refuse to overwrite
     if git(repo, 'rev-parse', f'{ref}^{{tree}}') != tree:
         raise RuntimeError(f'archive of {path} did not record its files')
     return ref
@@ -138,7 +124,7 @@ def main():
         checkouts = {os.path.realpath(repo)} | {os.path.realpath(e['worktree']) for e in entries}
         alive |= checkouts
         open_prs = []
-        if git(repo, 'remote'):  # with no remote there is nowhere a pull request could be
+        if git(repo, 'remote'):
             gh = shutil.which('gh')
             prs = gh and subprocess.run([gh, 'pr', 'list', '--state', 'open', '--limit', '500',
                                          '--json', 'headRefName,headRefOid'], cwd=repo, capture_output=True, text=True)
@@ -150,8 +136,7 @@ def main():
         pr_branches = {p['headRefName'] for p in open_prs}
         candidates += [(repo, e, checkouts, pr_heads, pr_branches) for e in entries]
 
-    # Deepest first, across repositories: a worktree is removed only once nothing
-    # still checked out sits inside its folder, since removing it deletes that folder.
+    # Constraint: git worktree remove deletes the folder with any checkout inside it, so the deepest go first.
     for repo, e, checkouts, pr_heads, pr_branches in sorted(
             candidates, key=lambda c: -len(Path(c[1]['worktree']).parts)):
         path = e['worktree']
@@ -161,33 +146,30 @@ def main():
             kept += 1
             print(f'Kept {path}: {why}')
         if 'prunable' in e or not os.path.isdir(path):
-            continue  # `worktree prune` above
+            continue
         lock = e.get('locked')
         if real in threads:
-            # shortcut: older T3 builds locked each worktree "Unsettled T3 thread <id>" and the
-            # current build never unlocks it, so T3's cleanup fails on it. Delete this unlock
-            # once T3 releases those locks itself.
+            # Constraint: older T3 builds locked each worktree "Unsettled T3 thread <id>", and T3 never unlocks
+            # it, so T3's own cleanup fails on it.
             if lock is not None and lock.startswith(LEGACY_LOCK) and threads[real]:
                 print(f'{"Unlocked" if args.execute else "Would unlock"} {path}: lock left by an older T3 build')
                 if args.execute:
                     git(repo, 'worktree', 'unlock', path)
-            continue  # T3 removes its own thread worktrees
+            continue
         owner = [t for t in threads if inside(real, t) and t not in checkouts]
         if any(inside(t, t3_worktrees) for t in owner):
-            # T3 made this folder for a thread spanning several repos (a project's tracked
-            # folders) and removes it, checkouts and all, as it does a thread's own worktree.
             continue
         if any(not threads[t] for t in owner):
             keep('inside an active T3 thread\'s folder'); continue
         if lock is not None:
             keep(f'locked ({lock or "no reason"})'); continue
         if inside(real, os.path.join(home, '.cache')):
-            continue  # tools keep their checkouts here and expect them to stay
+            continue  # Constraint: tools keep their checkouts here and expect them to stay
         branch = e.get('branch', '').removeprefix('refs/heads/')
         if branch in pr_branches or e.get('HEAD') in pr_heads:
             keep('open pull request'); continue
         if last_used(path) > cutoff:
-            continue  # used recently: skip without logging, as most worktrees are in use on any given day
+            continue
         if any(inside(p, real) for p in busy):
             keep('a process has it open'); continue
         if any(inside(p, real) and p != real for p in alive):

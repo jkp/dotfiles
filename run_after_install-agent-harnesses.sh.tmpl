@@ -1,10 +1,7 @@
 {{- if and (eq .chezmoi.os "darwin") (eq .chezmoi.hostname "tkol") -}}
+{{- /* Constraint: the kernel reads the shebang below, so it must open the rendered script. */ -}}
 #!/bin/bash
-# Claude Code and Codex come only from their official installers into ~/.local/bin, then update
-# themselves (never pinned). Ansible does this on the servers (the T3 roles in jkp/network-config and
-# supertest-ai/network-config); tkol, the laptop, is outside Ansible, so this script does it there.
-# It runs before remove-stale-agent-shims (scripts run in name order), which then removes any
-# package-manager copy the native install replaces.
+# Constraint: chezmoi runs scripts in name order, so this runs before remove-stale-agent-shims.
 set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 [ -x "$HOME/.local/bin/claude" ] || curl -fsSL https://claude.ai/install.sh | bash

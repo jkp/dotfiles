@@ -1,23 +1,16 @@
 #!/bin/bash
-# bootstrap.sh hands mise a GitHub token (gh's, else 1Password's) so vfox
-# plugins don't hit GitHub's unauthenticated rate limit, and warns without one.
-# Every external tool (uname, brew, gh, op, mise, chezmoi, curl) is a stub.
-#
-#   ./tests/bootstrap-github-token.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
-# The personal 1Password account from .chezmoidata.yaml; op otherwise uses whichever account it last used.
 OP_PERSONAL="$(sed -n 's/^onePasswordAccount: *"\([a-z0-9.-]*\)".*/\1/p' "$HERE/.chezmoidata.yaml")"
 [[ -n "$OP_PERSONAL" ]] || fail ".chezmoidata.yaml names no onePasswordAccount"
 export OP_PERSONAL
 
 stub() { printf '#!/bin/bash\n%s\n' "$2" > "$WORK/bin/$1"; chmod +x "$WORK/bin/$1"; }
 
-# setup [gh-in|gh-out|no-gh] [op-in|op-out]: fresh HOME (age key present) and stubs
 setup() {
     rm -rf "$WORK/bin" "$WORK/home"
     mkdir -p "$WORK/bin" "$WORK/home/.local/bin" "$WORK/home/.config/chezmoi"
@@ -39,7 +32,6 @@ setup() {
     esac
 }
 
-# bootstrap [VAR=value...]: runs bootstrap.sh without a terminal; it must succeed
 bootstrap() {
     rc=0
     env -i HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" LOG="$WORK/log" OP_PERSONAL="$OP_PERSONAL" BOOTSTRAP_TEST=1 "$@" \
@@ -71,9 +63,7 @@ mise_token env-secret
 grep -q '^gh auth token' "$WORK/log" && fail "asked gh though GITHUB_TOKEN is set"
 echo "PASS: an existing GITHUB_TOKEN goes to mise as is"
 
-# After bootstrap, everyday mise gets gh's token too: gh keeps it in the macOS
-# keychain, where mise's own gh_cli_tokens lookup can't see it.
-everyday() { # everyday <gh stub body>: real mise, synced config, no token in env
+everyday() {
     rm -rf "$WORK/bin" "$WORK/home"; mkdir -p "$WORK/bin" "$WORK/home"
     [[ -n "$1" ]] && stub gh "$1"
     cd "$WORK/home" && env -i HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" XDG_CONFIG_HOME="$WORK/home/.config" \

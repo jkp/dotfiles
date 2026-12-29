@@ -1,8 +1,4 @@
 #!/bin/bash
-# worktree-sweep reaches every fleet machine: tkol as a pitchfork job, the Linux coord
-# hosts (.chezmoidata.yaml coord.hosts) as a user systemd timer. Nothing else gets it.
-#
-#   ./tests/worktree-sweep-hosts.sh
 set -euo pipefail
 
 # shellcheck disable=SC2046 # under a git hook, GIT_DIR and friends would point the fixture repo here
@@ -14,7 +10,7 @@ fail() { echo "FAIL: $*"; exit 1; }
 
 printf '[warnings]\n    configFileTemplateHasChanged = false\n[data]\n' >"$WORK/chezmoi.toml"
 mkdir "$WORK/home"
-cz() { # cz <os> <hostname> -- <chezmoi args>
+cz() {
     local os="$1" host="$2"
     shift 3
     chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
@@ -26,14 +22,12 @@ units=".config/systemd/user/worktree-sweep.service .config/systemd/user/worktree
 enabler=worktree-sweep-timer.sh
 pitchfork_jobs() { cz "$1" "$2" -- execute-template "$(cat "$HERE/dot_config/pitchfork-jobs/config.toml.tmpl")"; }
 
-# tkol: the script and its pitchfork job, no systemd units.
 cz darwin tkol -- managed --include files | grep -qx "$bin" || fail "tkol doesn't get $bin"
 pitchfork_jobs darwin tkol | grep -A1 '^\[daemons\.worktree-sweep\]' | grep -q "$bin --execute" || fail "tkol has no pitchfork job running $bin"
 for u in $units; do
     if cz darwin tkol -- managed --include files | grep -qx "$u"; then fail "tkol gets $u"; fi
 done
 
-# Every Linux coord host: the script, a persistent daily timer running it with gh on PATH, and its enabler.
 hosts="$(cz linux probe -- execute-template '{{ range $h, $_ := .coord.hosts }}{{ $h }} {{ end }}')"
 linux=0
 for host in $hosts; do
@@ -50,7 +44,6 @@ for host in $hosts; do
 done
 [ "$linux" -ge 1 ] || fail "no Linux coord hosts found in: $hosts"
 
-# Machines outside the fleet get none of it.
 for machine in "linux some-box" "darwin some-mac"; do
     # shellcheck disable=SC2086 # two words: os hostname
     set -- $machine

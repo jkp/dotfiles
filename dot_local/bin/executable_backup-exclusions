@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Queue dependency exclusions; retain Asimov for checkout and nightly catch-up scans."""
 from concurrent.futures import ThreadPoolExecutor, wait
 import ctypes
 import ctypes.util
@@ -70,15 +69,13 @@ def scan(root):
         stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
     )
     if result.returncode in (124, 137):
-        # End the launchd job so it also reaps any remaining scan descendants.
         raise SystemExit(result.returncode)
     print(f'Scan finished in {time.monotonic() - started:.1f}s: {root}', flush=True)
-    # Worktrees can disappear between Asimov finding a path and excluding it.
     suffix = ': read-only, cannot be excluded — skipping.'
     result.stderr = ''.join(line for line in result.stderr.splitlines(keepends=True)
                             if not (line.startswith('! ') and line.rstrip().endswith(suffix)
                                     and not os.path.lexists(line.rstrip()[2:-len(suffix)])))
-    # Asimov can report failed exclusions on stderr while returning zero.
+    # Constraint: Asimov can report failed exclusions on stderr while returning zero.
     if result.stderr:
         print(result.stderr, file=sys.stderr, end='')
     if result.returncode or result.stderr:
@@ -181,7 +178,6 @@ def drain(db, attempted, registered):
                 done = scan_patterns(path) and done
         if done:
             with db:
-                # Preserve a newer request for the same path.
                 db.execute('DELETE FROM jobs WHERE root = ? AND token = ?', (root, token))
         else:
             success = False
@@ -209,19 +205,16 @@ def main():
                     raise SystemExit(f'Not a dependency directory or checkout: {path}')
                 roots.append(root)
             if len(roots) > 1 and (roots[0] / '.git').exists():
-                # Root-only calls still request a scan; hints avoid rescanning the checkout.
                 cache = roots.pop(0) / '.moon/cache'
                 if cache.is_dir() and not cache.is_symlink() and dependency(cache.resolve()):
                     roots.append(cache)
             with db:
                 db.executemany('INSERT OR REPLACE INTO jobs VALUES (?, ?)',
                                [(str(root), uuid.uuid4().hex) for root in roots])
-            # Wake the worker now through the job supervisor; the schedule is the fallback.
-            # A verity dev shell's PITCHFORK_STATE_DIR names its own worktree supervisor.
+            # Constraint: a verity dev shell's PITCHFORK_STATE_DIR names its own worktree supervisor.
             env = {k: v for k, v in os.environ.items() if k != 'PITCHFORK_STATE_DIR'}
             env['PITCHFORK_CONFIG_DIR'] = str(Path.home() / '.config/pitchfork-jobs')
             try:
-                # As the supervisor's agent runs it: the pinned pitchfork, whatever the caller's PATH.
                 subprocess.Popen([str(Path.home() / '.local/bin/mise'), 'x', '--', 'pitchfork', 'start', 'backup-exclusions'],
                                  cwd='/', env=env,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

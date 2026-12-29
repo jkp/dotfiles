@@ -22,7 +22,6 @@ local function init_mocks(stored)
     return require("hotkeys")
 end
 
----fire the pressed function that the module handed to the real bind
 local function press(n)
     local b = captured.binds[n]
     for _, a in ipairs(b.args) do

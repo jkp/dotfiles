@@ -1,11 +1,3 @@
-"""Tests for the memory staleness scan.
-
-Each rule here is a lesson from validating a real memory directory by hand
-(2026-09-11): a naive path check flagged 424 claims, of which about 23 were
-real. The tests pin the filters that closed that gap, so a later edit cannot
-quietly reopen it.
-"""
-
 from __future__ import annotations
 
 import json
@@ -21,8 +13,6 @@ sys.path.insert(0, str(SKILL))
 import scan  # noqa: E402
 
 
-# --- fixtures ---------------------------------------------------------------
-
 
 def _git(repo: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
@@ -30,7 +20,6 @@ def _git(repo: Path, *args: str) -> None:
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    """A real git repository with a handful of tracked files."""
     root = tmp_path / "work" / "acme"
     for rel, body in {
         "tools/scripts/src/analyzer/moon_io_analyze.py": "x = 1\n",
@@ -57,8 +46,6 @@ def _memory(dir_: Path, name: str, body: str) -> Path:
     return path
 
 
-# --- memory kinds -----------------------------------------------------------
-
 
 @pytest.mark.parametrize(
     ("filename", "kind"),
@@ -71,24 +58,11 @@ def _memory(dir_: Path, name: str, body: str) -> Path:
     ],
 )
 def test_memory_kind_separates_instructions_from_history(filename: str, kind: str | None) -> None:
-    """A project file naming a deleted path records what was true then.
-
-    That is correct, not stale. Only a memory telling you to do something can
-    send you somewhere that no longer exists. In the hand validation, scoping
-    to instructional memories removed 165 of 214 findings, none of them wrong.
-    """
     assert scan.memory_kind(filename) == kind
 
 
-# --- project directory decoding --------------------------------------------
-
 
 def test_decodes_a_path_whose_directory_names_contain_dashes(tmp_path: Path) -> None:
-    """The encoding flattens both separators and real dashes into `-`.
-
-    `-Users-x-handyshed-sunnyfield` could be one directory or two, so the only
-    reliable decoding is the one that exists on disk.
-    """
     real = tmp_path / "Development" / "handyshed-sunnyfield"
     real.mkdir(parents=True)
     encoded = str(real).replace("/", "-")
@@ -96,7 +70,6 @@ def test_decodes_a_path_whose_directory_names_contain_dashes(tmp_path: Path) -> 
 
 
 def test_decodes_the_double_dash_as_a_dotted_directory(tmp_path: Path) -> None:
-    """Worktree memory dirs encode `/.claude` as `--claude`."""
     real = tmp_path / "proj" / ".claude" / "worktrees" / "feature-x"
     real.mkdir(parents=True)
     encoded = str(real).replace("/.", "--").replace("/", "-")
@@ -107,41 +80,30 @@ def test_decoding_a_path_that_no_longer_exists_returns_none(tmp_path: Path) -> N
     assert scan.decode_project_dir(str(tmp_path / "gone" / "worktree").replace("/", "-")) is None
 
 
-# --- noise that must never be reported --------------------------------------
-
 
 @pytest.mark.parametrize(
     "token",
     [
-        "roles/billing.admin",  # a GCP IAM role
-        "origin/main",  # a git ref
-        "acme/acme",  # an owner/repo slug
-        "GEMINI_API_KEY/versions/6",  # a secret version
-        "apps/web/node_modules/**",  # untracked build state
-        "apps/web/.venv/bin/python",  # untracked build state
-        "apps/<project>/src/main.py",  # a placeholder
-        "status:ready",  # a GitHub label, not a task
-        "twopane:w-80",  # a CSS class, not a task
-        # Found on the first real run, 2026-09-16. Both begin with a directory
-        # the repository really has, so the root rule alone admits them.
-        "tools/call",  # an MCP method
-        "apps/checkout",  # shaped like `actions/checkout`, a GitHub Action
+        "roles/billing.admin",
+        "origin/main",
+        "acme/acme",
+        "GEMINI_API_KEY/versions/6",
+        "apps/web/node_modules/**",
+        "apps/web/.venv/bin/python",
+        "apps/<project>/src/main.py",
+        "status:ready",
+        "twopane:w-80",
+        "tools/call",
+        "apps/checkout",
     ],
 )
 def test_tokens_that_only_look_like_claims_are_not_reported(repo: Path, tmp_path: Path, token: str) -> None:
-    """Each of these was a false positive in the hand validation."""
     mem = tmp_path / "memory"
     _memory(mem, "feedback_noise.md", f"Use `{token}` here.")
     assert scan.scan_memory_dir(mem, repo) == []
 
 
 def test_a_path_git_ignores_is_never_reported(repo: Path, tmp_path: Path) -> None:
-    """Git ignoring a path means absence proves nothing, whatever it is called.
-
-    The first real run flagged `.claude/worktrees/`, a runtime directory the
-    fixed list of generated names did not know. The repository's own ignore
-    rules know every such directory, including ones not invented yet.
-    """
     (repo / ".gitignore").write_text(".cache/runs/\n")
     (repo / ".cache").mkdir()
     (repo / ".cache" / "README.md").write_text("cache\n")
@@ -151,25 +113,23 @@ def test_a_path_git_ignores_is_never_reported(repo: Path, tmp_path: Path) -> Non
     assert scan.scan_memory_dir(mem, repo) == []
 
 
-@pytest.mark.parametrize("negated", [False, True])
-def test_only_the_repositorys_committed_ignore_rules_count(repo: Path, tmp_path: Path, negated: bool) -> None:
-    """A clone's private excludes are not the repository's rules.
-
-    The second real run silently dropped `.claude/hooks/pre_tool_use.py`
-    because `.git/info/exclude` on that one machine listed it. Honouring that
-    makes the same memory stale on one laptop and fine on another. A negated
-    `.gitignore` pattern un-ignores, and must not count as ignored either.
-    """
+@pytest.mark.parametrize("rule", ["negated", "clone-exclude", "user-excludes-file"])
+def test_only_the_repositorys_committed_ignore_rules_count(repo: Path, tmp_path: Path, rule: str) -> None:
     (repo / "docs" / "old").mkdir()
     (repo / "docs" / "old" / "README.md").write_text("old\n")
     _git(repo, "add", "docs/old/README.md")
     info = repo / ".git" / "info"
     info.mkdir(exist_ok=True)
-    if negated:
+    if rule == "negated":
         (repo / ".gitignore").write_text("docs/old/*\n!docs/old/moved.py\n")
         _git(repo, "add", ".gitignore")
-    else:
+    elif rule == "clone-exclude":
         (info / "exclude").write_text("docs/old/moved.py\n")
+    else:
+        user_ignore = tmp_path / "home" / ".gitignore"
+        user_ignore.parent.mkdir()
+        user_ignore.write_text("docs/old/moved.py\n")
+        _git(repo, "config", "core.excludesFile", str(user_ignore))
     mem = tmp_path / "memory"
     _memory(mem, "reference_moved.md", "It used to be `docs/old/moved.py`.")
     [finding] = scan.scan_memory_dir(mem, repo)
@@ -181,12 +141,6 @@ def _commit_all(repo: Path, message: str) -> None:
 
 
 def test_a_deleted_extensionless_file_is_reported(repo: Path, tmp_path: Path) -> None:
-    """Git history tells an identifier from a file that used to be here.
-
-    `apps/checkout` and `tools/call` were never files, so they are skipped as
-    identifiers. `ops/secrets` was one — network-config really tracks an
-    extensionless `orchestra/op-secrets` — and deleting it must not go quiet.
-    """
     (repo / "ops").mkdir()
     (repo / "ops" / "secrets").write_text("x\n")
     _git(repo, "add", "ops/secrets")
@@ -210,12 +164,6 @@ def test_a_live_extensionless_file_is_not_reported(repo: Path, tmp_path: Path) -
 
 
 def test_a_memory_about_another_repository_is_not_checked_against_this_one(repo: Path, tmp_path: Path) -> None:
-    """Its paths are relative to a different tree, so every miss is expected.
-
-    The first real run reported three paths from a memory that describes itself
-    as a pointer to the superagent repository. A memory declares that with
-    ``repo:`` in its metadata; left unmarked it would be re-reported every run.
-    """
     mem = tmp_path / "memory"
     mem.mkdir()
     (mem / "reference_other_repo.md").write_text(
@@ -243,20 +191,16 @@ def test_command_reasons_read_as_english(repo: Path, tmp_path: Path) -> None:
     assert finding.reason == "`make` invoked, but the repository has no Makefile"
 
 
-# --- real staleness ---------------------------------------------------------
-
 
 def test_a_path_that_moved_is_reported_with_its_new_home(repo: Path, tmp_path: Path) -> None:
     mem = tmp_path / "memory"
     _memory(mem, "reference_io_trace.md", "Run `tools/moon_io_analyze.py` to check.")
-    # The claim is rooted in a real top-level dir but the file is not there.
     [finding] = scan.scan_memory_dir(mem, repo)
     assert finding.claim == "tools/moon_io_analyze.py"
     assert finding.candidate == "tools/scripts/src/analyzer/moon_io_analyze.py"
 
 
 def test_a_path_still_present_under_a_subdirectory_is_not_reported(repo: Path, tmp_path: Path) -> None:
-    """Memories often name a file relative to the package, not the repo root."""
     mem = tmp_path / "memory"
     _memory(mem, "feedback_ok.md", "See `tests/test_clone_db.py` and `docs/contributing.rst`.")
     assert scan.scan_memory_dir(mem, repo) == []
@@ -265,17 +209,11 @@ def test_a_path_still_present_under_a_subdirectory_is_not_reported(repo: Path, t
 @pytest.mark.parametrize(
     "claim",
     [
-        # Two files share the name, so any pick would be a guess.
         "apps/production/src/main.py",
-        # Exactly one file shares the name, and it is still not where this
-        # went: a name this common identifies nothing. Uniqueness alone would
-        # confidently name it; only the generic-name rule refuses.
         "infra/production/__main__.py",
     ],
 )
 def test_a_generic_basename_is_never_offered_as_a_new_home(repo: Path, tmp_path: Path, claim: str) -> None:
-    """In the hand validation a fuzzy match produced `infra/production/__main__.py`
-    -> `apps/functions/.../main.py`, which was confidently wrong."""
     mem = tmp_path / "memory"
     (repo / "infra").mkdir(exist_ok=True)
     (repo / "infra" / "README.md").write_text("infra\n")
@@ -292,12 +230,6 @@ def test_the_same_dead_path_in_a_narrative_memory_is_not_reported(repo: Path, tm
 
 
 def test_invoking_make_in_a_repo_with_no_makefile_is_reported(repo: Path, tmp_path: Path) -> None:
-    """A command can outlive its tool, and names no path to catch.
-
-    `make` was the most common stale instruction found — 35 memories — and is
-    still installed on the machine, so asking "is it on PATH" misses it. What
-    it cannot do is run: a repository with no Makefile has no targets.
-    """
     mem = tmp_path / "memory"
     _memory(mem, "feedback_ci.md", "Before pushing, run `make -C tools ci`.")
     [finding] = scan.scan_memory_dir(mem, repo)
@@ -314,7 +246,6 @@ def test_make_is_not_reported_while_the_repo_still_has_a_makefile(repo: Path, tm
 
 
 def test_invoking_overmind_with_no_procfile_is_reported(repo: Path, tmp_path: Path) -> None:
-    """The case a path check could not catch: a whole memory built on a dead runner."""
     mem = tmp_path / "memory"
     _memory(mem, "reference_env.md", "`overmind start` loads the env.")
     [finding] = scan.scan_memory_dir(mem, repo)
@@ -328,8 +259,6 @@ def test_a_moon_task_is_checked_only_against_a_real_project(repo: Path, tmp_path
     findings = scan.scan_memory_dir(mem, repo, index=index)
     assert [f.claim for f in findings] == ["web:lint"]
 
-
-# --- the CLI end to end -----------------------------------------------------
 
 
 def test_cli_reports_json_for_a_named_memory_dir(repo: Path, tmp_path: Path) -> None:
