@@ -1,9 +1,4 @@
 #!/bin/bash
-# The modify script pins providerInstances.antigravity.config.binaryPath in T3's settings.json to the
-# agy binary mise resolves. It merges into what T3 wrote and leaves the file alone when it can't be safe.
-# A stub mise stands in for the real one.
-#
-#   ./tests/t3-agy-binary-path.sh
 set -euo pipefail
 
 # shellcheck disable=SC2046 # under a git hook, GIT_DIR and friends would point the fixture repo here
@@ -13,7 +8,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 
-real() { type -aP "$1" | awk '$0 !~ /\/mise\/shims\// && !found {print; found=1}'; } # a mise shim reads the real HOME's config, which the test hides
+real() { type -aP "$1" | awk '$0 !~ /\/mise\/shims\// && !found {print; found=1}'; }
 jq_bin=$(real jq)
 chezmoi_bin=$(real chezmoi)
 [[ -n "$jq_bin" && -n "$chezmoi_bin" ]] || fail "jq and chezmoi are required"
@@ -24,11 +19,11 @@ agy="$WORK/agy-install/agy"
 mkdir -p "$(dirname "$agy")"
 printf '#!/bin/sh\n' >"$agy"
 chmod +x "$agy"
-mise_stub() { # mise_stub <path agy resolves to, or empty for "not installed">
+mise_stub() {
     printf '#!/bin/sh\n[ "$1 $2" = "which agy" ] && [ -n "%s" ] && echo "%s" || exit 1\n' "$1" "$1" >"$WORK/home/.local/bin/mise"
     chmod +x "$WORK/home/.local/bin/mise"
 }
-cz() { # cz <chezmoi args>
+cz() {
     printf '[warnings]\n    configFileTemplateHasChanged = false\n' >"$WORK/chezmoi.toml"
     PATH="$WORK/bin:/usr/bin:/bin" HOME="$WORK/home" chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" \
         --persistent-state "$WORK/state.boltdb" --destination "$WORK/home" --no-tty \

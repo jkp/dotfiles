@@ -1,10 +1,4 @@
 #!/bin/bash
-# docker-prune: removes build cache unused for 7 days and untagged images older
-# than 7 days, logging Docker's disk use before and after, then trims Colima's
-# disk so the space returns to macOS. Tagged images stay. Does nothing while Colima is stopped;
-# fails (so the job notifies) when a step fails.
-#
-#   ./tests/docker-prune.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$HERE/dot_local/bin/executable_docker-prune"
@@ -13,7 +7,6 @@ trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 
 mkdir "$WORK/bin"
-# Stand-ins record their arguments; $WORK/<tool>.fails makes "<tool> <first arg>" fail.
 for tool in docker colima; do
   cat > "$WORK/bin/$tool" <<STUB
 #!/bin/sh

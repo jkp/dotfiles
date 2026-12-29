@@ -4,7 +4,6 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$HERE/dot_local/bin/executable_tart-runners"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK" "${SOFTNET_WORK:-}"' EXIT
-# A trusted executable's ancestors must be protected, including above the fixture.
 SOFTNET_WORK="$(mktemp -d "$HOME/.tart-runners-test.XXXXXXXX")"
 SOFTNET_WORK="$(cd "$SOFTNET_WORK" && pwd -P)"
 export SOFTNET_WORK
@@ -22,10 +21,9 @@ jq_bin=$(type -aP jq | awk '$0 !~ /\/mise\/shims\// && !found {print; found=1}')
 [[ -n "$jq_bin" ]] || { echo 'FAIL: jq is required'; exit 1; }
 ln -s "$jq_bin" "$WORK/bin/jq"
 timeout_bin=$(command -v gtimeout || command -v timeout)
-# Ubuntu's multicall coreutils requires its original executable name.
+# Constraint: Ubuntu's multicall coreutils requires its original executable name.
 ln -s "$timeout_bin" "$WORK/bin/${timeout_bin##*/}"
 export PATH="$WORK/bin:/usr/bin:/bin"
-# A PATH decoy must never be selected for a job boot.
 printf '#!/bin/sh\nexit 99\n' > "$WORK/bin/softnet"
 chmod 0755 "$WORK/bin/softnet"
 TART_RUNNERS_VANILLA_IMAGE="fixture.invalid/sequoia@sha256:$(printf '%064d' 1)"
@@ -51,7 +49,6 @@ case "$tool" in
     if [[ ( "$MODE" == softnet-user && "$target" == "$TART_RUNNERS_SOFTNET" ) ||
       ( "$MODE" == softnet-dir-user && "$target" == "${TART_RUNNERS_SOFTNET%/*}" ) ||
       ( "$MODE" == softnet-parent-user && "$target" == "${TART_RUNNERS_SOFTNET%/libexec/softnet}" ) ]]; then owner=501; fi
-    # Mock the UID only. stat, -u and -L see actual metadata on the fixtures.
     printf '%s%s\n' "$owner" "${metadata#"${metadata%% *}"}"
     ;;
   route)
@@ -101,10 +98,8 @@ case "$tool" in
             else
               printf '[{"State":"running"},{"State":"stopped"}]\n'
             fi ;;
-          # Tart stops listing a VM directory once a killed delete has removed its disk image.
           *)
             echo >> "$STATE/local-lists"
-            # The re-list after startup cleanup fails once.
             [[ "$MODE" != orphan-sweep-relist-fails || "$(wc -l < "$STATE/local-lists")" -ne 2 ]] || exit 1
             for dir in "$STATE/vms"/*; do [[ ! -d "$dir" || -e "$dir/orphan" ]] || printf '%s\n' "${dir##*/}"; done ;;
         esac ;;
@@ -140,12 +135,10 @@ case "$tool" in
         ;;
       delete)
         if [[ "$MODE" == orphan-delete* ]]; then
-          # Killed by its time limit after removing the disk image: the directory stays, unlisted.
           touch "$STATE/vms/${2:?}/orphan"
           exit 124
         fi
         rm -rf "$STATE/vms/${2:?}"
-        # Something restores the orphaned VMs while startup cleanup runs, so Tart lists them again.
         [[ "$MODE" != orphan-sweep-restored ]] || rm -f "$STATE"/vms/*/orphan ;;
       rename)
         [[ "$MODE" != publish-fail || "$2" != *-build-* || "$2" == *-previous ]] || exit 1
@@ -163,14 +156,11 @@ case "$tool" in
             fi
             echo >> "$STATE/jit-attempts"
             if [[ "$MODE" == jit-write-fail || ( "$MODE" == jit-write-flaky && "$(wc -l < "$STATE/jit-attempts")" -eq 1 ) ]]; then
-              # A misbehaving transport that echoes stdin must still not leak the JIT into the log.
               tee /dev/stderr
               echo 'Error: guest agent connection reset' >&2
               exit 1
             fi
-            # A guest under host memory pressure can take longer than 15s to accept its first exec.
             [[ "$MODE" != jit-write-slow ]] || /bin/sleep 17
-            # Between a configured 5s limit and the old 15s one, so a limit floored at 15s would let it succeed.
             [[ "$MODE" != jit-write-stuck ]] || /bin/sleep 9
             cat > "$STATE/exec.stdin" ;;
           *)
@@ -327,8 +317,6 @@ case "$tool" in
       *launchctl*) exit 1 ;;
       *'tar -xzf'*) exec /bin/bash -c "$last" ;;
       *)
-        # Anything else is the provisioning script. Run it as sshd would, with the script piped to stdin,
-        # whatever the command text: the marker rewrite keeps Apple's fixed softwareupdate path in the fake guest.
         { if [[ "$MODE" == empty-script ]]; then cat > /dev/null; else cat; fi; } |
           sed "s|/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress|$STATE/clt-marker|g" |
           /bin/bash -c "$last" ;;
@@ -350,7 +338,6 @@ case "$tool" in
         ;;
     esac ;;
   xcode-select) [[ "$1" == -p ]] ;;
-  # Real guest commands (the Homebrew installer, brew) can read stdin to EOF.
   brew) cat > /dev/null; [[ "$1" == install && "$MODE" != agent-fail ]] ;;
   install)
     [[ "$MODE" != plist-fail ]] || exit 1
@@ -369,7 +356,6 @@ case "$tool" in
     case "$1" in
       disable)
         if [[ "$MODE" == sshd-fail ]]; then echo 'launchctl: disable refused' >&2; exit 1; fi
-        # The first attempt stalls until the caller's time limit kills it.
         if [[ "$MODE" == disable-flaky && ! -f "$STATE/disable-tried" ]]; then
           touch "$STATE/disable-tried"; echo 'stalled disabling sshd' >&2; exit 124
         fi
@@ -377,10 +363,8 @@ case "$tool" in
         if [[ "$MODE" == exec-slow ]]; then /bin/sleep 2; fi
         touch "$STATE/sshd-disabled" ;;
       bootout)
-        # An unrelated failure that happens to look like "already unloaded".
         if [[ "$MODE" == bootout-unrelated ]]; then echo 'Boot-out failed: 3: No such process' >&2; exit 3; fi
         [[ -f "$STATE/sshd-disabled" && "$MODE" != bootout-fail ]] || exit 1
-        # The first attempt unloads the service but its reply is lost.
         if [[ "$MODE" == bootout-lost-reply ]]; then
           if [[ -f "$STATE/sshd-unloaded" ]]; then echo 'Boot-out failed: 3: No such process' >&2; exit 3; fi
           touch "$STATE/sshd-unloaded"; exit 1
@@ -403,17 +387,13 @@ case "$tool" in
   netstat)
     [[ "$*" == '-anp tcp' ]] || exit 99
     [[ "$MODE" != netstat-fail ]] || exit 1
-    # A failed socket-table read can print only a diagnostic and still exit 0.
     if [[ "$MODE" == netstat-diag ]]; then echo 'netstat: sysctl: net.inet.tcp.pcblist_n: Cannot allocate memory' >&2; exit 0; fi
-    # netstat prints its header only above a socket row, so a guest with no TCP sockets prints nothing.
     [[ "$MODE" != netstat-empty || ! -f "$STATE/sshd-unloaded" ]] || exit 0
     printf 'Active Internet connections (including servers)\n'
     printf 'Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n'
-    # Look-alikes that are not an sshd listener: other ports, and an established connection from port 22.
     printf 'tcp4       0      0  192.0.2.4.22           192.0.2.1.50022        ESTABLISHED\n'
     printf 'tcp46      0      0  *.2222                 *.*                    LISTEN\n'
     printf 'tcp4       0      0  *.122                  *.*                    LISTEN\n'
-    # launchd keeps listening until sshd is unloaded.
     if [[ "$MODE" == port-open || "$MODE" == port-open-v6 || ! -f "$STATE/sshd-unloaded" ]]; then
       if [[ "$MODE" == port-open-v6 ]]; then
         printf 'tcp6       0      0  ::1.22                 *.*                    LISTEN\n'
@@ -674,8 +654,6 @@ no_clone
 grep -q 'runner exited with status 0' "$WORK/jit-write-flaky/out" || fail "runner did not start after a retried JIT handoff"
 ! grep -q 'runner exited' "$WORK/jit-write-fail/out" || fail "runner started without its JIT config"
 
-# A delete killed after removing the disk image leaves a directory Tart no longer lists. The supervisor names it
-# for a person to remove and changes nothing.
 orphan_log() { grep -Fq "orphaned VM directory $1; remove it by hand" "$STATE/out"; }
 
 scenario orphan-delete
@@ -704,7 +682,6 @@ base
 job=tart-runners-coord-1797355585-32813-350
 outside="$STATE/outside-tart"
 mkdir -p "$outside" "$STATE/vms/$job" "$STATE/vms/tart-runners-not-a-job" "$STATE/vms/lark-e2e"
-# Unlisted by Tart, like any directory without a disk image.
 touch "$STATE/vms/$job/orphan" "$STATE/vms/tart-runners-not-a-job/orphan" "$STATE/vms/lark-e2e/orphan" "$outside/orphan"
 ln -s "$outside" "$STATE/vms/tart-runners-coord-1797357299-32813-17059"
 run supervise || fail "the orphan sweep stopped the supervisor"
@@ -713,7 +690,6 @@ orphan_log "$STATE/vms/$job" || fail "startup sweep did not report an orphaned j
 ! grep -Eq 'orphaned VM directory .*(not-a-job|lark-e2e|17059)' "$STATE/out" ||
   fail "reported a directory outside the job VM name pattern, or a symlinked entry"
 
-# An empty TART_HOME makes Tart use a relative store, so the supervisor cannot know which directory it lists.
 scenario orphan-sweep-empty-home
 base
 mkdir -p "$STATE/vms/$job" "$HOME/.tart/vms/$job" "$STATE/cwd/vms/$job"

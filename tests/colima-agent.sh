@@ -1,8 +1,4 @@
 #!/bin/bash
-# The Colima LaunchAgent only exists where colima is installed: machines used
-# as a control surface (no containers) get neither the agent nor its loader.
-#
-#   ./tests/colima-agent.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -32,8 +28,6 @@ PATH="$WORK/bin:/usr/bin:/bin" "$CHEZMOI" --source "$HERE" --destination "$WORK/
     fail "agent forwards file events from all of ~ into the VM"
 echo "PASS: the agent starts colima without file-event forwarding"
 
-# Reloading the agent stops the VM before the new job starts: a `colima start -f`
-# that finds the VM still up exits 0 at once, and launchd then never restarts it.
 mkdir -p "$WORK/stubs" "$WORK/home/Library/LaunchAgents"
 for t in launchctl colima brew; do
     printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n[ "$1 $2" = "print gui/%s/co.kirkconsulting.colima" ] && exit 1\nexit 0\n' "$t" "$WORK" "$(id -u)" > "$WORK/stubs/$t"

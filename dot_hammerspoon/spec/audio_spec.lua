@@ -1,6 +1,5 @@
 ---@diagnostic disable
 
--- Captured calls for assertions
 local captured = {}
 
 local function reset_captured()
@@ -13,7 +12,6 @@ local function reset_captured()
     }
 end
 
--- Mock hs global before requiring audio
 local function init_mocks(opts)
     opts = opts or {}
     reset_captured()
@@ -87,11 +85,9 @@ local function init_mocks(opts)
     }
 end
 
--- Helper: reload audio module fresh (clears package cache)
 local function load_audio(opts)
     init_mocks(opts)
     package.loaded["audio"] = nil
-    -- audio.lua is one directory up from spec/
     package.path = "./?.lua;" .. package.path
     local audio = require("audio")
     return audio, captured
@@ -110,7 +106,6 @@ describe("audio module", function()
 
         it("does not export private functions", function()
             local audio = load_audio()
-            -- These should be local, not on the module table
             assert.is_nil(audio.spotifyTransport)
             assert.is_nil(audio.hqpTransport)
             assert.is_nil(audio.logError)
@@ -122,7 +117,6 @@ describe("audio module", function()
         it("defaults to spotify mode", function()
             local audio, cap = load_audio({ mode = nil })
             audio.play()
-            -- Should trigger AppleScript (Spotify), not curl (HQP)
             assert.is_true(#cap.applescripts > 0 or #cap.executions == 0
                 or not cap.executions[1].cmd:match("jplay"))
         end)
@@ -285,7 +279,6 @@ describe("audio module", function()
     end)
 
     describe("HQP base URL", function()
-        -- Characterization: all HQP endpoints use orchestra.home:9100
         it("volume up hits orchestra.home:9100", function()
             local audio, cap = load_audio({ mode = "hqp" })
             audio.volumeUp()
@@ -327,7 +320,6 @@ describe("audio module", function()
         it("launches Spotify and sends cmd+k", function()
             local audio, cap = load_audio({ mode = "spotify" })
             audio.search()
-            -- timer.doAfter fires immediately in mock, so both should be captured
             local found_launch = false
             local found_keystroke = false
             for _, a in ipairs(cap.alerts) do
@@ -342,9 +334,7 @@ describe("audio module", function()
     describe("PATH handling", function()
         it("uses mise shims PATH for spotify-ctl commands", function()
             local audio, cap = load_audio({ mode = "spotify" })
-            -- toggle-like uses execWithPath
             audio.like()
-            -- The execution should include mise shims in PATH
             assert.is_true(#cap.executions > 0)
             assert.truthy(cap.executions[1].cmd:match("mise/shims"))
         end)

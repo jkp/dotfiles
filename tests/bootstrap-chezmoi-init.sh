@@ -1,10 +1,4 @@
 #!/bin/bash
-# A source repo left by an earlier failed run, but no chezmoi.toml: every
-# apply path regenerates the config from .chezmoi.toml.tmpl, so age-encrypted
-# files decrypt. Uses the real chezmoi and /usr/bin/git; uname, brew, mise, op
-# are stubs.
-#
-#   ./tests/bootstrap-chezmoi-init.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,8 +13,6 @@ in_home() {
         GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t "$@"
 }
 
-# setup: a pushed source repo with an age-encrypted ~/.secret, the age key in
-# place, and no chezmoi.toml.
 setup() {
     rm -rf "$WORK/bin" "$WORK/home" "$WORK/origin.git"
     mkdir -p "$WORK/bin" "$WORK/home/.local/bin" "$WORK/home/.config/chezmoi"
@@ -47,7 +39,6 @@ setup() {
     in_home git -C "$src" push -q -u origin HEAD 2>/dev/null
 }
 
-# check <label>: the config was generated and ~/.secret decrypted
 check() {
     [[ $rc -eq 0 ]] || fail "$1 failed: $(cat "$WORK/out")"
     grep -q 'encryption = "age"' "$WORK/home/.config/chezmoi/chezmoi.toml" 2>/dev/null ||

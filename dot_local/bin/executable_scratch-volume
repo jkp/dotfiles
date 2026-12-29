@@ -1,11 +1,4 @@
 #!/bin/bash
-# The Scratch volume: an encrypted APFS volume next to the Data volume, sharing
-# its free space, that Time Machine never snapshots. Deleted VM and Docker data
-# there is freed at once instead of being held by hourly snapshots for 24h.
-# Which ~/.<name> folders link into it: .chezmoidata.yaml, scratch.<hostname>.
-#
-#   scratch-volume create < passphrase   # once, needs admin; nothing if it exists
-#   scratch-volume check <name>...       # the live setup is as intended
 set -euo pipefail
 VOL=Scratch MNT=/Volumes/Scratch
 
@@ -32,7 +25,6 @@ check() {
   done
   [ ${#problems[@]} = 0 ] && { echo "$VOL is set up as intended."; return; }
   printf '%s\n' "${problems[@]}" >&2
-  # The failure notification shows the last line.
   echo "Scratch problems: ${problems[*]}" | cut -c1-160 >&2
   return 1
 }
@@ -40,5 +32,8 @@ check() {
 case "${1:-}" in
   create) create ;;
   check) shift; check "$@" ;;
-  *) sed -n '7,8p' "$0" >&2; exit 2 ;;
+  *) printf '%s\n' \
+       '#   scratch-volume create < passphrase   # once, needs admin; nothing if it exists' \
+       '#   scratch-volume check <name>...       # the live setup is as intended' >&2
+     exit 2 ;;
 esac

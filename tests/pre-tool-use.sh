@@ -1,13 +1,4 @@
 #!/bin/bash
-# Tests for dot_claude/hooks/pre_tool_use.py:
-#   - target-repo resolution via `git -C`, `--git-dir`/`--work-tree`, `cd`, `pushd`/`popd`, subshells
-#   - `.claude-allow-main-push` same-repo verification and target-repo branch/config checks
-#   - inherited/inline OLDPWD and fail-closed handling for conditional `cd` and unresolved paths
-#   - strict refspec checking (matching `:`, wildcards, `--all`, `--mirror`, `--delete`, `push.default`)
-#   - fail-closed exit 2 on push-inspection exceptions
-#   - preservation of existing guards (--no-verify, .claude-allow-main-push, .env, .git/hooks)
-#
-#   ./tests/pre-tool-use.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,7 +10,7 @@ fail() { echo "FAIL: $*"; exit 1; }
 command -v python3 >/dev/null || { echo "SKIP: needs python3"; exit 0; }
 command -v git >/dev/null || { echo "SKIP: needs git"; exit 0; }
 
-# Isolate test git repos from outer git hooks (e.g. GIT_DIR/GIT_INDEX_FILE set during pre-commit).
+# Constraint: under a git hook GIT_DIR and GIT_INDEX_FILE point at this repository, which git here must not touch.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
     GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
 
@@ -33,7 +24,6 @@ init_repo() {
     git -C "$dir" commit --allow-empty -q -m "init"
 }
 
-# Build real temporary git repositories with distinct branches, configs, and opt-out states.
 ALLOWED="$WORK/allowed-repo"
 PROTECTED="$WORK/protected-repo"
 PROTECTED_FEAT="$WORK/protected-feat-repo"
@@ -78,7 +68,6 @@ touch "$ALLOWED_SUB/.claude-allow-main-push"
 
 init_repo "$PROTECTED_SUB" main
 
-# Run the hook from $1 (cwd) with tool_name=$2 and JSON tool_input constructed by python3.
 run_hook() {
     local cwd="$1" tool="$2" key="$3" val="$4"
     local rc=0
@@ -121,7 +110,6 @@ expect_tool_allow() {
     [[ "$rc" -eq 0 ]] || fail "$desc: expected allow (exit 0), got exit $rc: $LAST_OUT"
 }
 
-# --- 1. Cross-repo git -C and --git-dir / --work-tree targeting ---
 expect_allow "git -C allowed from protected cwd" \
     "$PROTECTED" "git -C '$ALLOWED' push origin main"
 
@@ -149,7 +137,6 @@ expect_block "relative --git-dir=.git resolves after -C <protected> (git option 
 expect_allow "relative --git-dir=.git resolves after -C <allowed> (git option order)" \
     "$PROTECTED" "git --git-dir=.git -C '$ALLOWED' push origin main"
 
-# --- 2. cd / pushd / popd / subshells / spaces / tilde / OLDPWD / conditional cd ---
 expect_allow "cd allowed && git push main from protected cwd" \
     "$PROTECTED" "cd '$ALLOWED' && git push origin main"
 
@@ -180,7 +167,6 @@ expect_block "subshell cd protected from allowed cwd is blocked" \
 expect_block "pushd allowed then popd back to protected blocks second push" \
     "$PROTECTED" "pushd '$ALLOWED' && git push origin main && popd && git push origin main"
 
-# Inherited OLDPWD via process env
 rc=0
 out="$(
     cd "$PROTECTED"
@@ -189,11 +175,9 @@ out="$(
 )" || rc=$?
 [[ "$rc" -eq 0 ]] || fail "inherited OLDPWD=<allowed> cd - && git push origin main: expected allow (exit 0), got $rc: $out"
 
-# Inline OLDPWD assignment on cd -
 expect_allow "inline OLDPWD=<allowed> cd - && git push origin main" \
     "$PROTECTED" "OLDPWD='$ALLOWED' cd - && git push origin main"
 
-# Unset OLDPWD fails closed
 rc=0
 out="$(
     cd "$ALLOWED"
@@ -202,7 +186,6 @@ out="$(
 )" || rc=$?
 [[ "$rc" -eq 2 ]] || fail "unset OLDPWD cd - && git push origin main: expected block (exit 2), got $rc: $out"
 
-# Conditional / failed cd must not be trusted across uncertain control flow
 expect_block "conditional cd <allowed> || true; git push main from protected cwd" \
     "$PROTECTED" "cd '$ALLOWED' || true; git push origin main"
 
@@ -212,7 +195,6 @@ expect_block "conditional false && cd <allowed>; git push main from protected cw
 expect_block "failed cd <nonexistent> || git push main from allowed cwd" \
     "$ALLOWED" "cd '$WORK/does-not-exist' || git push origin main"
 
-# Tilde expansion against HOME
 rc=0
 out="$(
     cd "$PROTECTED"
@@ -221,7 +203,6 @@ out="$(
 )" || rc=$?
 [[ "$rc" -eq 0 ]] || fail "tilde expansion git -C ~/allowed-repo: expected allow (exit 0), got $rc: $out"
 
-# --- 3. Bare push & HEAD checks target repo branch and git push config ---
 expect_block "bare push to protected repo on main (while cwd is on feat/x)" \
     "$PROTECTED_FEAT" "git -C '$PROTECTED' push"
 
@@ -255,7 +236,6 @@ expect_block "bare push blocked when remote.origin.mirror=true on feat/x" \
 expect_block "git push origin blocked when remote.origin.mirror=true on feat/x" \
     "$MIRROR_FEAT" "git push origin"
 
-# --- 3b. Inline git config overrides & alias overrides ---
 expect_block "git -c push.default=matching push blocked on feat/x" \
     "$PROTECTED_FEAT" "git -c push.default=matching push"
 
@@ -274,7 +254,6 @@ expect_allow "git -c alias.p=push -C <allowed> p origin main allowed" \
 expect_allow "benign git -c user.name=Test push origin feat/x allowed on main" \
     "$PROTECTED" "git -c user.name=Test push origin feat/x"
 
-# --- 3c. Wrapped commands, eval, and command substitutions ---
 expect_block "timeout 30 git push origin main blocked" \
     "$PROTECTED" "timeout 30 git push origin main"
 
@@ -311,7 +290,6 @@ expect_block "assignment command substitution x=\$(git push origin main) blocked
 expect_allow "command substitution in allowed repo allowed" \
     "$ALLOWED" 'echo $(git push origin main)'
 
-# --- 3d. Adjacent quoted + unquoted pieces in one shell word ---
 expect_block "adjacent quoted var + path git -C \"\$HOME\"/repo push origin main blocked from allowed cwd" \
     "$ALLOWED" 'git -C "$HOME"/repo push origin main'
 
@@ -327,7 +305,6 @@ expect_block "adjacent single-quoted chunks git push origin 'ma''in' blocked" \
 expect_block "adjacent quoted cd \"$PARENT\"/../protected-repo && git push origin main blocked from allowed cwd" \
     "$ALLOWED" "cd \"$PARENT\"/../protected-repo && git push origin main"
 
-# --- 4. Compound commands, strict refspecs, wildcards, matching, delete ---
 expect_block "compound command: allowed push then protected push" \
     "$PROTECTED" "cd '$ALLOWED' && git push origin main && cd '$PROTECTED' && git push origin main"
 
@@ -379,7 +356,6 @@ expect_block "redirection attached without space does not bypass main check" \
 expect_block "bare push with stderr redirection on protected main repo" \
     "$PROTECTED" "git push 2>&1"
 
-# --- 5. Fail-safe on unresolved variable / command substitution / nonexistent path / errors ---
 expect_block "unresolved variable cd \$DIR && git push main from allowed cwd" \
     "$ALLOWED" 'cd "$DIR" && git push origin main'
 
@@ -401,7 +377,6 @@ expect_allow "unresolved variable cd \$DIR && explicit feature push" \
 expect_block "nonexistent dir git -C /nonexistent push main from allowed cwd" \
     "$ALLOWED" "git -C '$WORK/does-not-exist' push origin main"
 
-# Push-inspection exception must fail closed (exit 2 + BLOCKED diagnostic on stderr)
 rc=0
 err_out="$(
     python3 - "$HOOK" <<'PY' 2>&1
@@ -419,12 +394,10 @@ PY
 [[ "$rc" -eq 2 ]] || fail "inspection error should fail closed (exit 2), got exit $rc: $err_out"
 grep -q "BLOCKED:" <<<"$err_out" || fail "inspection error should print BLOCKED diagnostic to stderr: $err_out"
 
-# Invalid JSON on stdin exits 0 gracefully
 rc=0
 bad_json_out="$(printf '{not-valid-json' | python3 "$HOOK" 2>&1)" || rc=$?
 [[ "$rc" -eq 0 ]] || fail "invalid JSON on stdin should exit 0, got exit $rc: $bad_json_out"
 
-# --- 6. Existing guards preserved ---
 expect_block "--no-verify blocked" \
     "$ALLOWED" "git commit --no-verify -m 'bypass'"
 

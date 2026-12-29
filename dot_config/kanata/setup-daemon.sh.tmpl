@@ -1,41 +1,31 @@
 #!/bin/bash
-# Install kanata's root parts for this Mac's kanata.mode (chezmoi data):
-#   always       daemon starts at boot and is kept alive
-#   active-user  daemon starts and stops with this user's console session
-#                (Hammerspoon, via a start/stop-only sudoers rule)
-#   off          remove them
-# Idempotent. Without sudo or a terminal it prints the commands to run.
-#
-#   bash ~/.config/kanata/setup-daemon.sh [always|active-user|off]
 set -euo pipefail
 
 MODE="${1:-{{ dig "kanata" "mode" "always" . }}}"
 USERNAME=$(whoami)
-R="${KANATA_SETUP_ROOT:-}" # tests point this at a fake root
+R="${KANATA_SETUP_ROOT:-}"
 KANATA_BIN="$(command -v kanata || true)"
 KANATA_CFG="$HOME/.config/kanata/colemak-dh-iso.kbd"
 LABEL=com.kanata
 PLIST="$R/Library/LaunchDaemons/$LABEL.plist"
 WRAPPER="$R/usr/local/libexec/kanata-active-user"
 SUDOERS="$R/etc/sudoers.d/kanata-$USERNAME"
-# Karabiner-Elements ships the same driver and, while it works, its own daemon for it.
 VHID_DAEMON="$R/Library/Application Support/org.pqrs/Karabiner-DriverKit-VirtualHIDDevice/Applications/Karabiner-VirtualHIDDevice-Daemon.app/Contents/MacOS/Karabiner-VirtualHIDDevice-Daemon"
 VHID_PLIST="$R/Library/LaunchDaemons/org.pqrs.Karabiner-VirtualHIDDevice-Daemon.plist"
 KARABINER_VHID=org.pqrs.service.daemon.Karabiner-VirtualHIDDevice-Daemon
 KARABINER_ELEMENTS="$R/Applications/Karabiner-Elements.app"
 VHID_MANAGER="$R/Applications/.Karabiner-VirtualHIDDevice-Manager.app/Contents/MacOS/Karabiner-VirtualHIDDevice-Manager"
-# ponytail: pinned to v6 for kanata < 1.13; bump with kanata.
+# Constraint: kanata < 1.13 works only with Karabiner's driver v6.x, so bump this with kanata.
 VHID_PKG_VERSION=6.5.0
 VHID_PKG_SHA256=738893c0ff52d45990f8b1c6a9f984ef53e25140d1cf259cfad82a755b32db2f
 VHID_PKG_URL="https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice/releases/download/v$VHID_PKG_VERSION/Karabiner-DriverKit-VirtualHIDDevice-$VHID_PKG_VERSION.pkg"
 STAGE="$HOME/.cache/kanata-setup"
 LOG="$R/tmp/kanata"
-VERIFY_WAIT="${KANATA_VERIFY_WAIT:-8}" # seconds to watch a restarted kanata
+VERIFY_WAIT="${KANATA_VERIFY_WAIT:-8}"
 console_user() { stat -f %Su "${KANATA_CONSOLE:-/dev/console}"; }
 
 case "$MODE" in always|active-user|off) ;; *) echo "Unknown kanata mode: $MODE" >&2; exit 1 ;; esac
 
-# Root commands run via sudo when it won't hang, else they're printed.
 if sudo -n true 2>/dev/null || [[ -t 0 ]]; then CAN_SUDO=1; else CAN_SUDO=; fi
 PRINTED=
 root() {
@@ -43,16 +33,15 @@ root() {
     [[ -n "$PRINTED" ]] || { echo "No sudo without a terminal; run these in one:"; PRINTED=1; }
     echo "  sudo $*"
 }
-# same <src> <dest>: is dest already src? (sudoers.d is root-only)
 same() {
     if [[ -n "$CAN_SUDO" ]]; then sudo cmp -s "$1" "$2"; else cmp -s "$1" "$2" 2>/dev/null; fi
 }
-put() { # put <mode> <src> <dest>
+put() {
     same "$2" "$3" && return
     root install -m "$1" -o root -g wheel "$2" "$3"
 }
 loaded() { launchctl print "system/$1" >/dev/null 2>&1; }
-remove() { # remove <path>...: the ones that exist
+remove() {
     local p have=()
     for p in "$@"; do [[ -e "$p" ]] && have+=("$p"); done
     [[ ${#have[@]} -eq 0 ]] || root rm -f "${have[@]}"
@@ -65,10 +54,9 @@ if [[ "$MODE" == off ]]; then
 fi
 
 [[ -x "$KANATA_BIN" ]] || { echo "Error: kanata not on PATH (brew install kanata)" >&2; exit 1; }
-KANATA_REAL="$(readlink -f "$KANATA_BIN")" # macOS grants pin this path, not the brew symlink
+KANATA_REAL="$(readlink -f "$KANATA_BIN")" # Constraint: macOS input grants pin this path, not the brew symlink
 [[ -f "$KANATA_CFG" ]] || { echo "Error: config not found at $KANATA_CFG" >&2; exit 1; }
 mkdir -p "$STAGE"
-# kanata < 1.13 pairs with driver v6.x: https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice/releases
 vhid_version() {
     [[ -x "$VHID_DAEMON" ]] || return 0
     plutil -extract CFBundleShortVersionString raw -o - "${VHID_DAEMON%/MacOS/*}/Info.plist" 2>/dev/null || echo unknown
@@ -99,7 +87,7 @@ if [[ "$VHID_VERSION" != 6.* ]]; then
     fi
 fi
 
-daemon_plist() { # daemon_plist <label> <extra keys> <log> <program args...>
+daemon_plist() {
     local label="$1" extra="$2" log="$3" arg; shift 3
     cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -139,7 +127,6 @@ if [[ "$MODE" == always ]]; then
     daemon_plist "$LABEL" "$ALWAYS" "$LOG" "$KANATA_BIN" -c "$KANATA_CFG" > "$STAGE/$LABEL.plist"
     remove "$SUDOERS" "$WRAPPER"
 else
-    # No RunAtLoad/KeepAlive: Hammerspoon starts it, the wrapper ends it.
     daemon_plist "$LABEL" "" "$LOG" "$WRAPPER" "$USERNAME" "$KANATA_BIN" -c "$KANATA_CFG" > "$STAGE/$LABEL.plist"
     cp "$HOME/.config/kanata/kanata-active-user" "$STAGE/kanata-active-user"
     cat > "$STAGE/sudoers" <<SUDOERS
@@ -165,7 +152,6 @@ if [[ "$MODE" == active-user ]] && ! pgrep -xq Hammerspoon; then
     open -g -a Hammerspoon || true
 fi
 
-# grant <pane anchor> <name shown in System Settings>
 grant() {
     printf '%s' "$KANATA_REAL" | pbcopy
     open "x-apple.systempreferences:com.apple.preference.security?$1" || true
@@ -175,7 +161,6 @@ grant() {
     read -rp "  Press Enter once it's on... "
 }
 
-# Restart kanata and walk through any permission it lacks.
 verify() {
     local attempt size said waited
     for attempt in 1 2 3; do

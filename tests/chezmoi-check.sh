@@ -6,7 +6,6 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home/.local/share/chezmoi" "$WORK/home/.local/bin" "$WORK/bin"
 ln -s /bin/ls "$WORK/home/.local/bin/installed-tool"
 printf '#!/bin/sh\necho custom\n' > "$WORK/home/.local/bin/custom-tool"
-# A multi-GB untracked file must only have its first line read (sparse, so no disk cost).
 printf '#!/bin/sh\n' > "$WORK/home/.local/bin/huge-db"
 truncate -s 16G "$WORK/home/.local/bin/huge-db"
 cat > "$WORK/bin/chezmoi" <<'EOF'

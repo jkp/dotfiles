@@ -1,8 +1,8 @@
 {{- if and (eq .chezmoi.os "linux") (dig .chezmoi.hostname false .coord.hosts) -}}
+{{- /* Constraint: the kernel reads the shebang below, so it must open the rendered script. */ -}}
 #!/bin/bash
-# Starts coord-reconciler under user systemd, and restarts it when its unit (so the coord pin) changes:
+# Constraint: chezmoi reruns this script only when its rendered text changes, so these lines carry what reruns it:
 # {{ includeTemplate "dot_config/systemd/user/coord-reconciler.service.tmpl" . | sha256sum }}
-# Linger keeps it running after logout.
 set -euo pipefail
 systemctl --user daemon-reload
 systemctl --user enable coord-reconciler.service

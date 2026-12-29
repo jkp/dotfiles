@@ -1,9 +1,4 @@
 #!/bin/bash
-# t3-placement-mcp runs at the pinned commit (.chezmoidata.yaml t3Placement) from
-# ~/.local/share/t3-placement-mcp on its listed hosts only: Linux under a user systemd
-# unit, macOS as a pitchfork job. Stubs stand in for mise and systemctl.
-#
-#   ./tests/t3-placement-hosts.sh
 set -euo pipefail
 
 # shellcheck disable=SC2046 # under a git hook, GIT_DIR and friends would point the fixture repo here
@@ -15,7 +10,7 @@ fail() { echo "FAIL: $*"; exit 1; }
 
 printf '[warnings]\n    configFileTemplateHasChanged = false\n' >"$WORK/chezmoi.toml"
 mkdir "$WORK/home"
-cz() { # cz <os> <hostname> [extra data JSON] -- <chezmoi args>
+cz() {
     local os="$1" host="$2" extra=""
     shift 2
     [ "$1" = -- ] || { extra=",$1"; shift; }
@@ -46,7 +41,6 @@ for machine in "linux some-box" "darwin some-mac"; do
 done
 echo "PASS: t3-placement reaches only its listed hosts"
 
-# On tkol the pitchfork job runs the managed install.
 jobs="$(cz darwin tkol -- execute-template "$(cat "$HERE/dot_config/pitchfork-jobs/config.toml.tmpl")")"
 grep -A3 '^\[daemons\.t3-placement-mcp\]' <<<"$jobs" |
     grep -qx "dir = \"$(cz darwin tkol -- execute-template '{{ .chezmoi.homeDir }}')/.local/share/t3-placement-mcp\"" ||
@@ -56,8 +50,6 @@ if cz darwin some-mac -- execute-template "$(cat "$HERE/dot_config/pitchfork-job
 fi
 echo "PASS: tkol's pitchfork job runs the managed install"
 
-# The installer moves an existing install to the pin (fetching it), installs its dependencies
-# and restarts the service; a pin without the same-user check never reaches the install.
 origin="$WORK/origin"
 git init -q -b main "$origin"
 commit() { mkdir -p "$origin/src"; printf '%s\n' "$1" >"$origin/src/http-server.mjs"; git -C "$origin" add -A
@@ -77,7 +69,7 @@ echo "mise \$*" >>"$WORK/calls"
 STUB
 printf '#!/bin/sh\necho "systemctl $*" >>"%s/calls"\n' "$WORK" >"$WORK/bin/systemctl"
 chmod +x "$home/.local/bin/mise" "$WORK/bin/systemctl"
-run_installer() { # run_installer <os> <hostname> <rev>
+run_installer() {
     rm -f "$WORK/calls"
     cz "$1" "$2" "\"t3Placement\":{\"rev\":\"$3\"}" -- execute-template \
         "$(cat "$HERE/run_onchange_after_install-t3-placement.sh.tmpl")" >"$WORK/install.sh"
@@ -88,7 +80,6 @@ run_installer linux orchestra "$pinned" || fail "the installer failed: $(cat "$W
 git -C "$install" diff --quiet || fail "the install kept a local edit"
 grep -qx 'mise x -- npm ci --silent' "$WORK/calls" || fail "the installer didn't install dependencies: $(cat "$WORK/calls")"
 grep -qx 'systemctl --user restart t3-placement-mcp.service' "$WORK/calls" || fail "the installer didn't restart the unit: $(cat "$WORK/calls")"
-# coord runs t3-pr-watch from any cwd with whatever PATH it has; the double space shows the thread stays one argument.
 rm -f "$WORK/calls"
 (cd / && env -i HOME="$home" PATH=/usr/bin:/bin "$home/.local/bin/t3-pr-watch" --thread 't  1' --url u) ||
     fail "t3-pr-watch failed from / with a minimal PATH"

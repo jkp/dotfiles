@@ -1,9 +1,4 @@
 #!/bin/bash
-# chezmoi replaces a real folder with a symlink by deleting it, so before the
-# Scratch symlinks are applied, a real ~/.tart or ~/.colima stops the apply
-# with the data intact. Runs a real chezmoi apply against a throwaway home.
-#
-#   ./tests/scratch-guard.sh
 set -euo pipefail
 unset $(git rev-parse --local-env-vars)
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -11,7 +6,6 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 
-# Just the Scratch parts of the source, so no other script touches this machine.
 mkdir -p "$WORK/src" "$WORK/home"
 cp "$HERE"/run_before_*scratch-guard* "$HERE"/symlink_dot_tart* "$HERE"/symlink_dot_colima* "$WORK/src/"
 printf 'scratch:\n  testhost: [tart, colima]\n' > "$WORK/src/.chezmoidata.yaml"

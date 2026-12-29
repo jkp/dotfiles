@@ -1,43 +1,22 @@
 name: "Jamie Kirkpatrick"
 email: "jkp@kirkconsulting.co.uk"
 
-# The personal 1Password account, by sign-in address (`op account list`): every
-# op:// reference in this repo is in its Private vault. op otherwise reads
-# from whichever account it last used, and the work one has no such items.
 onePasswordAccount: "kirkpatrick.1password.com"
 
-# Scheduled jobs per machine, by hostname. Only a Mac listed here gets the
-# pitchfork supervisor and ~/.config/pitchfork-jobs; every other machine,
-# including Linux, gets none of it.
 jobs:
   tkol: [worktree-reap, worktree-sweep, git-maintenance, cargo-scratch-clean, backup-exclusions, accounts-backup, network-config-drift, snapshot-thin, docker-prune, scratch-check, nicely-ensure, t3-placement-register, coord-reconciler, tart-runners, littlesnitch-monitor-restart]
 
-# Folders kept on the Scratch volume, which Time Machine never snapshots:
-# ~/.<name> links to /Volumes/Scratch/<name>. Create it with `scratch-volume create`.
 scratch:
   tkol: [tart, colima]
 
-# nicely, the CPU and memory governor, on these hosts: they get its mise pin and
-# environment from ~/.config/mise/conf.d/nicely.toml; no other machine does.
 nicely:
   hosts:
     - tkol
     - orchestra
     - supertest-dev-01
-  # Hosts whose server a supervisor owns (nicely serve --supervised): wrappers there
-  # never start one. Orchestra's user systemd unit comes from network-config. tkol is
-  # unsupervised: its pitchfork nicely-ensure job starts the server.
-  # supertest-dev-01 is deliberately absent: its server is a system service from
-  # supertest-ai/network-config's dev_nicely role. That role also sets NICELY_SUPERVISED=1.
   supervised:
     - orchestra
 
-# t3-placement-mcp (jkp/t3-placement-mcp) at a pinned commit, installed in
-# ~/.local/share/t3-placement-mcp on these hosts and serving placement on loopback :9449:
-# Linux under a user systemd unit, macOS as a pitchfork job (a Mac also needs a jobs entry,
-# which ships the supervisor). Each host's T3 registers t3-placement against it; the repo's
-# scripts/register-node.mjs, run daily on tkol by the t3-placement-register pitchfork job,
-# writes the sessions and host entries.
 t3Placement:
   rev: c0c25f1b0172235fe26f231a78182317331e9426
   hosts:
@@ -45,48 +24,28 @@ t3Placement:
     - orchestra
     - supertest-dev-01
 
-# vouch (jkp/vouch): phone-approved, one-command SSH access to TKOL for agents. The broker,
-# vouchd, asks Jamie's phone for approval and relays the approved connection. These hosts get the CLI pin and VOUCH_URL from ~/.config/mise/conf.d/vouch.toml
-# and the vouch-access skill; no other machine does. TKOL is the target, so it is not listed.
 vouch:
   hosts:
     - orchestra
     - supertest-dev-01
 
-# coord inbox cockpits: hosts where `coord inbox post` stores workers' lines. Once minCoord is set and the coord
-# pin reaches it, each gets [inbox] in ~/.config/coord/config.toml (its target alias and t3 path). Each also gets
-# ~/.local/bin/coord, a fixed path to its coord shim for vouch's clean environment, never written over anything
-# else. Workers are told the alias and thread by their coordinator; nothing else reads this.
 coordInbox:
-  # The first coord release that reads [inbox]; older ones reject the whole config. Empty means no host gets
-  # [inbox] at all.
   minCoord: "0.4.21"
   hosts:
-    # <hostname>: target is the vouch alias that reaches it; t3 and coordShim are paths, relative ones under
-    # its home (defaults .t3/bin/t3 and .local/share/mise/shims/coord; with coord.miseDataDir,
-    # .local/share/coord/shims/coord, which runs that directory's coord shim with MISE_DATA_DIR set). Without a
-    # coordShim, setting or clearing coord.miseDataDir moves an existing link between these two.
     tkol:
       target: tkol
       t3: .t3/bin/t3
       coordShim: .local/share/mise/shims/coord
 
-# Daily privacy-filtered export of dev-machine nicely events (supertest-ai/supertest's
-# export_dev_nicely_events). Each opted-in host maps to its supertest checkout, relative to $HOME;
-# other hosts get nothing. A Mac runs it as a pitchfork job, Linux as a user systemd timer.
 nicelyExport:
   tkol: Work/tinyteam/verity
   orchestra: Development/supertest
 
-# Agent plugins for Claude Code and Codex, from GitHub marketplaces.
-# modify_ templates declare them; run_onchange_after_install-agent-skills installs them.
 agentPlugins:
   - id: ponytail@ponytail
     marketplace: ponytail
     repo: DietrichGebert/ponytail
 
-# Plugin MCP servers Claude Code never loads. A project can't override this:
-# to use one, delete its line and apply.
 claudeDeniedMcpServers:
   - plugin:small-business:airwallex
   - plugin:small-business:apollo-io
@@ -121,79 +80,35 @@ claudeDeniedMcpServers:
   - plugin:engineering:notion
   - plugin:engineering:slack
 
-# coord (jkp/coord): the hosts that run it, each mapped to whether it has store access.
-# true: a declared store host. It reads [store] from ~/.config/beads/credentials and fails
-# loudly if that is missing.
-# false: a host without a store. It has no [store] and runs in GitHub-status fallback mode.
-# Every host listed here gets the coord binary through mise, ~/.config/coord/config.toml,
-# and coord's hook entries for Claude, Codex and Antigravity. An apply on any other host
-# removes those hook entries.
-# Each listed host applies dotfiles main itself every 5 minutes with ~/.local/bin/dotfiles-apply.
-# `mise run fleet-deploy <sha>` applies it on this host, then waits until every host with a store reports
-# <sha> or a descendant applied in `coord status --fleet`. It fails at once when one of those hosts records a
-# dotfiles apply failure after the deploy starts, or one for <sha> itself; a host already failing before it
-# is named at once and fails the deploy if it hasn't moved past that failure 10 minutes in.
-# `mise run fleet-status` (a global task, from any directory) shows a row per host.
-# Kill switch, with no apply or restart: `coord disable` / `coord enable` (they manage
-# ~/.config/coord/hooks-off). COORD_HOOKS_OFF=1 in the environment T3 starts with does the same.
 coord:
   hosts:
     orchestra: true
     tkol: true
     supertest-dev-01: true
-  # J-Dog 12/3: fail loudly. A coord hook that crashes or times out blocks
-  # delegate_task and t3_thread_launch, in both Claude and Codex. Off switch:
-  # `coord disable` / `coord enable` (no apply or restart).
   onFailureBlock: true
-  # miseDataDir, by hostname: mise's data directory (MISE_DATA_DIR) on that host, relative to home or absolute.
-  #   Default .local/share/mise. The installer installs coord there, and the hooks, gh shim and coord-reconciler
-  #   run that install and its shims, never the default's. Changing it on a set-up host installs into the new
-  #   directory before they move, or fails the apply. Letters, digits and ._/@+- only, or the render fails.
-  # miseDataDir:
-  #   some-host: /opt/mise
-  # Where the store hosts' [store] points. Every key is optional; unset ones keep the defaults.
-  # host and port: the store's address (port defaults to 3307 and needs host). Unset: the first
-  #   [host:port] section of the credentials file.
-  # database: default coord.
-  # credentials: the INI file holding the password under [host:port], relative to home or absolute.
-  #   Default .config/beads/credentials. The render fails if it is missing or lacks that section.
-  # users: <hostname>: store user, so a renamed host keeps its identity. Default: hostname with - as _.
-  # Never put a password here: the render refuses any other key.
-  # store:
-  #   host: 198.51.100.10
-  #   port: 3307
-  #   database: coord
-  #   credentials: .config/beads/credentials
-  #   users:
-  #     new-hostname: old_hostname
 
-# Tailscale as the VPN kill switch, on these Macs: a configuration profile forces
-# an exit node chosen from exitNodes (Mullvad, by node ID from `tailscale status
-# --json`); with none reachable there is no internet. AlwaysOn allows a disconnect
-# with a reason (captive portals); Tailscale reconnects after reconnectAfter. Any
-# other exit node can be picked by hand; exitNodes only limits the automatic choice.
 tailscaleKillSwitch:
   hosts: [tkol]
   reconnectAfter: 10m
   exitNodes:
-    - n7N41v5Rgy11CNTRL # gb-glw-wg-002
-    - npNoD3LstD11CNTRL # gb-glw-wg-001
-    - n62G177bu311CNTRL # gb-lon-wg-305
-    - nBYbENTpR211CNTRL # gb-lon-wg-004
-    - nGDS8QP3oE11CNTRL # gb-lon-wg-001
-    - nUDE48DLKG11CNTRL # gb-lon-wg-308
-    - nW5o3SNBEN11CNTRL # gb-lon-wg-102
-    - nWzi8s5xTM11CNTRL # gb-lon-wg-005
-    - nXDi34W9JB11CNTRL # gb-lon-wg-306
-    - nYYz8LLGn321CNTRL # gb-lon-wg-006
-    - nc9Jsx2wAS11CNTRL # gb-lon-wg-008
-    - ndnR8vcsBr11CNTRL # gb-lon-wg-103
-    - nehj53fta721CNTRL # gb-lon-wg-101
-    - nmNZx6xGEm11CNTRL # gb-lon-wg-003
-    - nuJbgB1RB511CNTRL # gb-lon-wg-002
-    - ny1B5w7Lb921CNTRL # gb-lon-wg-007
-    - nB2LNCcUNd11CNTRL # gb-mnc-wg-003
-    - nEN1cHaLaq11CNTRL # gb-mnc-wg-001
-    - nUeopBCEWz11CNTRL # gb-mnc-wg-202
-    - nhrTdMqKjn11CNTRL # gb-mnc-wg-002
-    - nt1YJG171n11CNTRL # gb-mnc-wg-004
+    - {id: n7N41v5Rgy11CNTRL, name: gb-glw-wg-002}
+    - {id: npNoD3LstD11CNTRL, name: gb-glw-wg-001}
+    - {id: n62G177bu311CNTRL, name: gb-lon-wg-305}
+    - {id: nBYbENTpR211CNTRL, name: gb-lon-wg-004}
+    - {id: nGDS8QP3oE11CNTRL, name: gb-lon-wg-001}
+    - {id: nUDE48DLKG11CNTRL, name: gb-lon-wg-308}
+    - {id: nW5o3SNBEN11CNTRL, name: gb-lon-wg-102}
+    - {id: nWzi8s5xTM11CNTRL, name: gb-lon-wg-005}
+    - {id: nXDi34W9JB11CNTRL, name: gb-lon-wg-306}
+    - {id: nYYz8LLGn321CNTRL, name: gb-lon-wg-006}
+    - {id: nc9Jsx2wAS11CNTRL, name: gb-lon-wg-008}
+    - {id: ndnR8vcsBr11CNTRL, name: gb-lon-wg-103}
+    - {id: nehj53fta721CNTRL, name: gb-lon-wg-101}
+    - {id: nmNZx6xGEm11CNTRL, name: gb-lon-wg-003}
+    - {id: nuJbgB1RB511CNTRL, name: gb-lon-wg-002}
+    - {id: ny1B5w7Lb921CNTRL, name: gb-lon-wg-007}
+    - {id: nB2LNCcUNd11CNTRL, name: gb-mnc-wg-003}
+    - {id: nEN1cHaLaq11CNTRL, name: gb-mnc-wg-001}
+    - {id: nUeopBCEWz11CNTRL, name: gb-mnc-wg-202}
+    - {id: nhrTdMqKjn11CNTRL, name: gb-mnc-wg-002}
+    - {id: nt1YJG171n11CNTRL, name: gb-mnc-wg-004}

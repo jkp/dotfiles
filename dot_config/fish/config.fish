@@ -1,4 +1,3 @@
-# Use separate history file when running under Claude Code
 if set -q CLAUDECODE
     set -g fish_history claude
 end
@@ -15,7 +14,7 @@ if status is-interactive
 
     abbr --add cm chezmoi
     abbr --add cmc chezmoi-check
-    abbr --add cmp 'chezmoi diff --reverse'  # "pending" - shows what re-add would pull in
+    abbr --add cmp 'chezmoi diff --reverse'
     abbr --add dots cd ~/.local/share/chezmoi
     abbr --add mr mise run
 
@@ -25,10 +24,8 @@ if status is-interactive
     abbr --add gc gib commit
 end
 
-# Activate mise if available: a real terminal gets direct PATH activation (live
-# updates on each prompt); everything else gets shims so tool upgrades take effect
-# without a restart. T3 Code snapshots PATH via `fish -ilc` with no TTY, which is
-# interactive by flag, so is-interactive alone would freeze versioned install dirs.
+# Constraint: T3 Code, the agent app, records PATH from `fish -ilc` with no TTY, which counts as interactive.
+# Without mise's shims, that recorded PATH holds versioned install directories that a tool upgrade removes.
 if command -q mise
     if status is-interactive; and isatty stdin
         mise activate fish | source
@@ -37,8 +34,6 @@ if command -q mise
     end
 end
 
-# Initialize zoxide if available
 command -v zoxide &>/dev/null && zoxide init fish --cmd n | source
 
-# Source 1Password plugins if available (macOS)
 test -f ~/.config/op/plugins.sh && source ~/.config/op/plugins.sh

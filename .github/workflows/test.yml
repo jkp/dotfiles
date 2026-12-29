@@ -14,12 +14,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Skip in-job, not with paths-ignore, so the check still reports on skill-only PRs.
+      # Constraint: GitHub never reports a required check that paths-ignore skips, so skill-only PRs skip inside the job.
       - name: Check scope
         id: scope
         if: github.event_name == 'pull_request'
         run: |
-          # Separate command so a failed diff stops the step instead of skipping the test.
+          # Constraint: bash -e ignores a failure inside a condition, so the diff runs as its own command.
           changed=$(git diff --no-renames --name-only "origin/${{ github.base_ref }}...HEAD")
           if [ -z "$changed" ] || grep -qv '^dot_agents/skills/' <<<"$changed"; then
             echo run=true >> "$GITHUB_OUTPUT"

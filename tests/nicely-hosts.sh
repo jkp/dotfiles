@@ -1,8 +1,4 @@
 #!/bin/bash
-# nicely (the CPU and memory governor) is opt-in by hostname in .chezmoidata.yaml
-# (nicely.hosts): a listed host gets its mise pin and environment, no other machine does.
-#
-#   ./tests/nicely-hosts.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,7 +8,6 @@ fail() { echo "FAIL: $*"; exit 1; }
 
 printf '[warnings]\n    configFileTemplateHasChanged = false\n' >"$WORK/chezmoi.toml"
 mkdir "$WORK/home"
-# Targets chezmoi would manage for <os> <hostname>.
 managed() {
     chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
         --destination "$WORK/home" --no-tty \
@@ -75,7 +70,6 @@ for machine in "linux some-box" "darwin agatas-mac"; do
     done
 done
 
-# The third-party installer populates the shared skill. Exercise both targets through apply.
 mkdir -p "$WORK/home/.agents/skills/configuring-tasks" "$WORK/home/.config/nicely" "$WORK/home/$agy/skills"
 printf '%s\n' 'upstream skill fixture' >"$WORK/home/.agents/skills/configuring-tasks/SKILL.md"
 chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
@@ -92,8 +86,6 @@ PY
 cmp -s "$WORK/home/$agy_skill/SKILL.md" "$WORK/home/.agents/skills/configuring-tasks/SKILL.md" \
     || fail "Antigravity skill misses the shared upstream skill"
 
-# A synthetic coord-only host (not in nicely.hosts) gets AGENTS.md without nicely guidance,
-# all coord skills, and no configuring-tasks link.
 coord_only_home="$WORK/coord-only-home"
 mkdir -p "$coord_only_home/$agy"
 printf '{}\n' >"$coord_only_home/$agy/hooks.json"
@@ -120,8 +112,6 @@ guide = pathlib.Path(sys.argv[3]).read_text()
 assert agents.strip() in rendered and guide.strip() not in rendered, "unexpected coord-only AGENTS.md"
 PY
 
-# A synthetic nicely-only host (not in coord.hosts) gets AGENTS.md and configuring-tasks,
-# and none of the coord skills.
 nicely_only_home="$WORK/nicely-only-home"
 mkdir -p "$nicely_only_home/$agy"
 printf '{}\n' >"$nicely_only_home/$agy/hooks.json"
@@ -144,8 +134,6 @@ for line in 'NICELY = "1"' 'SUPERTEST_MOON_GATE = "0"' 'NICELY_SERVE_ARGS = "--s
 done
 if grep -qi 'nicely' "$HERE/dot_config/mise/config.toml"; then fail "nicely is set for every machine in config.toml"; fi
 
-# Agent shells don't load mise's [env]; nicely >= 0.5.1 reads this file instead. It must match
-# the mise env, which wrappers pinned below 0.5.1 still use.
 ncsrc="$HERE/dot_config/nicely/config.toml.tmpl"
 [ -f "$ncsrc" ] || fail "no $ncsrc"
 grep -qx 'govern = true' "$ncsrc" || fail "$nconf doesn't turn governing on"
@@ -153,7 +141,6 @@ serve="$(sed -n 's/^NICELY_SERVE_ARGS = //p' "$src")"
 grep -qx "serve = $serve" "$ncsrc" || fail "$nconf serve differs from NICELY_SERVE_ARGS ($serve)"
 grep -qF '"github:supertest-ai/nicely" = "0.11.2"' "$src" || fail "$conf doesn't pin nicely 0.11.2"
 
-# Only a host whose server a supervisor owns tells wrappers so; elsewhere they still start one.
 rendered() {
     chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
         --destination "$WORK/home" --no-tty \
@@ -164,7 +151,6 @@ supervised="$(sed -n '/^nicely:/,/^[^ ]/{/^  supervised:/,/^  [a-z]/s/^ *- *\([A
 [ -n "$supervised" ] || fail "no nicely.supervised in .chezmoidata.yaml"
 for h in $hosts; do
     flag="$(rendered linux "$h" | python3 -c 'import sys,tomllib;print(tomllib.loads(sys.stdin.read()).get("supervised", False))')"
-    # The restart script assumes a per-user nicely.service; a host with a system service stays out.
     restart="$(rendered linux "$h" restart-supervised-nicely.sh)"
     if grep -qx "$h" <<<"$supervised"; then
         [ "$flag" = True ] || fail "$h is supervised but its $nconf doesn't say so"
@@ -175,8 +161,6 @@ for h in $hosts; do
     fi
 done
 
-# Exercise the documented edit-and-re-add workflow using a throwaway source.
-# Using a template for this file would make re-add silently skip local edits.
 for host in tkol some-box; do
     src_test="$WORK/source-$host"
     home_test="$WORK/dest-$host"

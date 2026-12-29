@@ -1,11 +1,5 @@
 #!/bin/bash
 # shellcheck disable=SC2016 # the stubs and sed pattern below are literal text, expanded by the stubs or never
-# The nicely event export (.chezmoidata.yaml nicelyExport) reaches only its listed hosts: tkol as a
-# pitchfork job, orchestra as a user systemd timer. Its helper fails loudly without the exporter and
-# never lets the exporter's stdout (records, under --dry-run) reach a scheduler log. Only those hosts' global
-# git config opts them into Supertest's Moon report hook export (supertest.devNicelyHost).
-#
-#   ./tests/nicely-export.sh
 set -euo pipefail
 
 # shellcheck disable=SC2046 # under a git hook, GIT_DIR and friends would point the fixture repo here
@@ -17,7 +11,7 @@ fail() { echo "FAIL: $*"; exit 1; }
 
 printf '[warnings]\n    configFileTemplateHasChanged = false\n[data]\n' >"$WORK/chezmoi.toml"
 mkdir "$WORK/home"
-cz() { # cz <os> <hostname> -- <chezmoi args>
+cz() {
     local os="$1" host="$2"
     shift 3
     chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
@@ -27,7 +21,7 @@ cz() { # cz <os> <hostname> -- <chezmoi args>
 bin=.local/bin/export-nicely-events
 units=".config/systemd/user/nicely-export.service .config/systemd/user/nicely-export.timer"
 enabler=nicely-export-timer.sh
-gitcfg() { # gitcfg <os> <hostname> <key>: the key's value in the host's effective global git config
+gitcfg() {
     local h="$WORK/git-$2"
     mkdir -p "$h"
     cz "$1" "$2" -- cat "$WORK/home/.gitconfig" >"$h/.gitconfig"
@@ -35,7 +29,6 @@ gitcfg() { # gitcfg <os> <hostname> <key>: the key's value in the host's effecti
 }
 pitchfork_jobs() { cz "$1" "$2" -- execute-template "$(cat "$HERE/dot_config/pitchfork-jobs/config.toml.tmpl")"; }
 
-# Both hosts get a helper that parses; tkol schedules it under pitchfork and has no systemd units.
 for host in "darwin tkol" "linux orchestra"; do
     # shellcheck disable=SC2086 # two words: os hostname
     cz $host -- managed --include files | grep -qx "$bin" || fail "$host doesn't get $bin"
@@ -54,14 +47,12 @@ for u in $units; do
     if cz darwin tkol -- managed --include files | grep -qx "$u"; then fail "tkol gets $u"; fi
 done
 
-# orchestra runs a persistent daily timer, enabled by its script.
 for u in $units; do cz linux orchestra -- managed --include files | grep -qx "$u" || fail "orchestra doesn't get $u"; done
 cz linux orchestra -- cat "$WORK/home/.config/systemd/user/nicely-export.timer" | grep -qx 'Persistent=true' || fail "orchestra's timer isn't persistent"
 cz linux orchestra -- cat "$WORK/home/.config/systemd/user/nicely-export.service" | grep -qx "ExecStart=%h/$bin" ||
     fail "orchestra's service doesn't run the helper"
 cz linux orchestra -- managed --include scripts | grep -qx "$enabler" || fail "orchestra doesn't enable the timer"
 
-# Everything else gets none of it.
 for machine in "linux supertest-dev-01" "linux some-box" "darwin some-mac"; do
     # shellcheck disable=SC2086 # two words: os hostname
     set -- $machine
@@ -72,8 +63,6 @@ for machine in "linux supertest-dev-01" "linux some-box" "darwin some-mac"; do
     [ "$(gitcfg "$1" "$2" supertest.agentHandle)" = jamie ] || fail "$machine's git config loses supertest.agentHandle"
 done
 
-# Run this OS's helper (its real timeout: GNU timeout on Linux, Homebrew's gtimeout on macOS) against a
-# synthetic home: a stub mise and a stub exporter that prints a record.
 if [ "$(uname)" = Darwin ]; then native="darwin tkol"; else native="linux orchestra"; fi
 # shellcheck disable=SC2086 # two words: os hostname
 cz $native -- cat "$WORK/home/$bin" >"$WORK/helper"
@@ -87,7 +76,6 @@ printf '#!/bin/bash\necho "$*" >"$HOME/args"\nread -r _ && echo stdin >"$HOME/ar
 chmod +x "$fake/.local/bin/mise" "$fake/$checkout/tools/repo-scripts/.venv/bin/python"
 run() { HOME="$fake" bash "$WORK/helper" >"$WORK/out" 2>"$WORK/err" <<<"terminal input"; }
 
-# Without the exporter module (supertest-ai/supertest not yet synced), it fails naming what's missing.
 if run; then fail "the helper succeeds without the exporter module"; fi
 grep -q 'export_dev_nicely_events.py' "$WORK/err" || fail "the missing exporter isn't named: $(cat "$WORK/err")"
 [ ! -e "$fake/args" ] || fail "the exporter ran without its module"

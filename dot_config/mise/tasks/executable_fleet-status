@@ -1,12 +1,5 @@
 #!/usr/bin/env bash
 #MISE description="Show a row per coord host: applied dotfiles, apply failures, coord version and drift"
-# A global task (coord hosts only), so `mise run fleet-status` works from any directory. It reads
-# `coord status --fleet --json` and resolves each host's applied dotfiles commit in the chezmoi source,
-# whose origin/main dotfiles-apply fetches every 5 minutes; this never fetches or writes there. Hosts in
-# .chezmoidata.yaml coord.hosts that never reported still get a row. A host shows STALE when it has no failure
-# but still lacks a commit that reached main over 15 minutes (three timer cycles) ago. Its timer should have
-# applied that commit by now, so dotfiles-apply probably isn't running there. Exits 0 unless coord can't be read:
-# its exit 1 only means hosts differ or one failed, which this shows.
 # shellcheck disable=SC2016 # the single-quoted {{ ... }} are chezmoi templates and jq programs
 set -euo pipefail
 export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
@@ -21,17 +14,14 @@ esac
 jq -e .fleet <<<"$fleet" >/dev/null 2>&1 || { echo "fleet-status: coord status --fleet printed no fleet JSON (exit $rc)" >&2; exit 1; }
 stored="$(chezmoi --source "$src" execute-template '{{ range $h, $s := .coord.hosts }}{{ if $s }}{{ $h }} {{ end }}{{ end }}')"
 unstored="$(chezmoi --source "$src" execute-template '{{ range $h, $s := .coord.hosts }}{{ if not $s }}{{ $h }} {{ end }}{{ end }}')"
-# ago <unix time>: how long ago, as the jq below words it.
 ago() {
   local s=$(( $(date +%s) - $1 ))
   if [ "$s" -lt 3600 ]; then echo "$((s / 60))m ago"; elif [ "$s" -lt 172800 ]; then echo "$((s / 3600))h ago"; else echo "$((s / 86400))d ago"; fi
 }
-# One tab-separated row per host: host, applied sha, its age, apply status, coord version, drifted components.
 rows="$(jq -r --arg stored "$stored" --arg unstored "$unstored" '
   def words: split(" ") | map(select(. != ""));
   def ago: (now - (sub("\\.[0-9]+"; "") | fromdateiso8601) | floor) as $s
     | if $s < 3600 then "\($s / 60 | floor)m" elif $s < 172800 then "\($s / 3600 | floor)h" else "\($s / 86400 | floor)d" end + " ago";
-  # A component drifts on a host when its value is not the one most hosts share, or when no single value is the most common.
   def drifts($h): .values as $v | ([$v[]] | group_by(.) | map(length)) as $c | ($c | max) as $m
     | $v | has($h) and (([.[] | select(. == $v[$h])] | length) < $m or ([$c[] | select(. == $m)] | length) > 1);
   .fleet as $f | ($unstored | words) as $u
@@ -55,8 +45,7 @@ rows="$(jq -r --arg stored "$stored" --arg unstored "$unstored" '
       *) if git -C "$src" cat-file -e "$sha^{commit}" 2>/dev/null; then
            behind="$(git -C "$src" rev-list --count "$sha..origin/main" 2>/dev/null || echo "?")"
            dotfiles="${sha:0:12} $(git -C "$src" log -1 --format=%s "$sha" | cut -c1-50) ($age, $behind behind main)"
-           # The oldest commit it lacks: main has had it since about its committer time.
-           # tail, not head: head closing the pipe early would fail it under pipefail and abort the report.
+           # Constraint: head would close the pipe early, which fails rev-list under pipefail and aborts the report.
            lacking="$(git -C "$src" rev-list "$sha..origin/main" 2>/dev/null | tail -n 1)" || lacking=""
            if [ "$apply" = OK ] && [ -n "$lacking" ]; then
              reached_main="$(git -C "$src" log -1 --format=%ct "$lacking")"

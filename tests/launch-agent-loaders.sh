@@ -1,9 +1,4 @@
 #!/bin/bash
-# Launch-agent loaders reload a running agent: launchctl bootout returns before
-# the old job has exited, and bootstrap fails (5: Input/output error) until it
-# has. Each loader must wait it out rather than leave the agent unloaded.
-#
-#   ./tests/launch-agent-loaders.sh
 set -euo pipefail
 
 [[ "$(uname)" == Darwin ]] || { echo "SKIP: macOS only"; exit 0; }
@@ -14,7 +9,6 @@ trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 
 mkdir -p "$WORK/bin" "$WORK/home/.local/bin"
-# launchd stand-in: a job stays loaded for three more looks after bootout.
 cat > "$WORK/bin/launchctl" <<'STUB'
 #!/bin/bash
 s="$LAUNCHD_STATE"
@@ -46,7 +40,6 @@ for loader in run_onchange_after_load-colima.sh.tmpl run_onchange_after_load-pit
 done
 echo "PASS: loaders wait for the old job to exit before reloading (colima, pitchfork)"
 
-# Under dotfiles-apply the pitchfork loader leaves itself for dotfiles-apply to run, rather than stop its job.
 state="$WORK/state-deferred"; mkdir "$state"; touch "$state/loaded"
 chezmoi execute-template --source "$HERE" < "$HERE/run_onchange_after_load-pitchfork.sh.tmpl" > "$WORK/loader.sh"
 HOME="$WORK/home" LAUNCHD_STATE="$state" DOTFILES_APPLY_RESTART_PITCHFORK="$WORK/restart" PATH="$WORK/bin:/usr/bin:/bin" \

@@ -1,8 +1,4 @@
 #!/bin/bash
-# accounts-backup: restic backup of ~/accounts to R2, its secrets fetch and its
-# LaunchAgents. restic, curl and op are stubs; nothing touches the network.
-#
-#   ./tests/accounts-backup.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -14,7 +10,6 @@ pass() { echo "PASS: $*"; }
 SCRIPT="$HERE/dot_local/bin/executable_accounts-backup"
 mkdir -p "$WORK/bin"
 
-# restic stub: logs each call; FAKE_CONFIG = ok | missing | broken, FAKE_FAIL = a subcommand to fail.
 cat > "$WORK/bin/restic" <<'EOF'
 #!/bin/bash
 echo "restic $*" >> "$FAKE_LOG"
@@ -30,14 +25,12 @@ esac
 [[ "$1" == "${FAKE_FAIL:-}" ]] && { echo "Fatal: $1 broke" >&2; exit 1; }
 exit 0
 EOF
-# curl stub: records the alert body.
 cat > "$WORK/bin/curl" <<'EOF'
 #!/bin/bash
 while (($#)); do [[ "$1" == -d ]] && { echo "$2" >> "$FAKE_ALERTS"; shift; }; shift; done
 EOF
 chmod +x "$WORK/bin/restic" "$WORK/bin/curl"
 
-# A fresh world per case: source dir, state with secrets, empty logs.
 setup() {
   T="$WORK/case.$1"; rm -rf "$T"; mkdir -p "$T/src" "$T/state"
   printf 'RESTIC_REPOSITORY=s3:https://acct.r2.cloudflarestorage.com/accounts-backup\nAWS_ACCESS_KEY_ID=kid\nAWS_SECRET_ACCESS_KEY=sk\n' > "$T/state/env"
@@ -107,10 +100,8 @@ pass "'accounts-backup restic …' runs restic with the backup's credentials"
 setup passquiet; rm "$T/state/password"; backup restic snapshots && fail "should fail without secrets"
 quiet; pass "interactive passthrough failures don't alert"
 
-# --- chezmoi: managed only where ~/accounts exists; secrets fetched from 1Password.
 [[ "$(uname)" == Darwin ]] || { echo "SKIP: LaunchAgents are macOS-only"; exit 0; }
 CHEZMOI="$(command -v chezmoi)"
-# A machine whose job list (.chezmoidata.yaml) includes accounts-backup.
 cz() { "$CHEZMOI" --source "$HERE" --destination "$1" --config "$WORK/none.toml" \
     --override-data '{"chezmoi":{"hostname":"backup-host"},"jobs":{"backup-host":["accounts-backup"]}}' "${@:2}"; }
 
@@ -129,11 +120,9 @@ cz "$WORK/without" cat "$WORK/without/.config/pitchfork-jobs/config.toml" | grep
   fail "no ~/accounts, but backup jobs are scheduled"
 pass "managed only where ~/accounts exists"
 
-# The personal 1Password account from .chezmoidata.yaml; op otherwise uses whichever account it last used.
 OP_PERSONAL="$(sed -n 's/^onePasswordAccount: *"\([a-z0-9.-]*\)".*/\1/p' "$HERE/.chezmoidata.yaml")"
 [[ -n "$OP_PERSONAL" ]] || fail ".chezmoidata.yaml names no onePasswordAccount"
 export OP_PERSONAL
-# op stub: answers op://Private/accounts-backup/<field> from the personal account; FAKE_OP=fail makes it fail.
 cat > "$WORK/bin/op" <<'EOF'
 #!/bin/bash
 echo "op $*" >> "$FAKE_LOG"

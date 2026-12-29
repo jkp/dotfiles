@@ -1,8 +1,4 @@
 #!/bin/bash
-# The macOS window/Spaces settings Codex.spoon relies on are applied on every
-# Mac (tkol's values), and the Dock restarts so they take effect.
-#
-#   ./tests/macos-defaults.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,7 +8,7 @@ fail() { echo "FAIL: $*"; exit 1; }
 SCRIPT="$HERE/run_onchange_after_macos-defaults.sh.tmpl"
 [[ -f "$SCRIPT" ]] || fail "no $SCRIPT"
 
-render() { # render <os>
+render() {
     chezmoi --source "$HERE" --config "$WORK/none.toml" execute-template \
         --override-data "{\"chezmoi\":{\"os\":\"$1\"}}" < "$SCRIPT"
 }

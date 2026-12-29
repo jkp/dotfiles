@@ -1,9 +1,4 @@
 #!/bin/bash
-# bootstrap.sh on macOS: installs the 1Password CLI and checks it's signed in
-# before chezmoi init, so run_before_00-fetch-age-key can fetch the age key.
-# Every external tool (uname, brew, op, mise, chezmoi, curl) is a stub.
-#
-#   ./tests/bootstrap-1password.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,8 +7,6 @@ trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 
 stub() { printf '#!/bin/bash\n%s\n' "$2" > "$WORK/bin/$1"; chmod +x "$WORK/bin/$1"; }
-# op stub: signed in when $WORK/signed-in exists. signin reads stdin (as a
-# password prompt would), then signs in when OP_SIGNIN=ok.
 OP_STUB='echo "op $*" >> "$LOG"
 case "$1" in
     whoami) [[ -e "$SIGNED_IN" ]] || exit 1 ;;
@@ -21,7 +14,6 @@ case "$1" in
 esac
 exit 0'
 
-# setup [op-signed-in|op-signed-out|no-op] [key]: fresh HOME and stubs
 setup() {
     rm -rf "$WORK/bin" "$WORK/home" "$WORK/log" "$WORK/signed-in"
     mkdir -p "$WORK/bin" "$WORK/home/.local/bin"
@@ -29,7 +21,6 @@ setup() {
     stub uname 'echo Darwin'
     stub curl 'echo "curl $*" >> "$LOG"; exit 1'
     stub chezmoi 'echo "chezmoi $*" >> "$LOG"; mkdir -p "$HOME/.local/share/chezmoi"'
-    # A brew-installed op comes from 1Password's own installer: signed in via the app.
     stub brew "echo \"brew \$*\" >> \"\$LOG\"
 [[ \"\$*\" == 'install --cask 1password-cli' ]] && { printf '#!/bin/bash\n%s\n' '$OP_STUB' > \"$WORK/bin/op\"; chmod +x \"$WORK/bin/op\"; touch \"\$SIGNED_IN\"; }
 exit 0"
@@ -46,9 +37,6 @@ exit 0"
     fi
 }
 
-# bootstrap [VAR=value...]: runs bootstrap.sh without a terminal; status in
-# $rc, output in $WORK/out. STDIN=open feeds it a pipe that never closes, so a
-# command reading stdin would hang; $elapsed is how long it took.
 bootstrap() {
     rc=0
     local stdin=/dev/null sleeper=

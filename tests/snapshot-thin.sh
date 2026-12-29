@@ -1,26 +1,19 @@
 #!/bin/bash
-# snapshot-thin: below the free-space floor, it asks macOS (tmutil, urgency 4)
-# to reclaim enough snapshot space to reach the target; above it, it does
-# nothing; still below after thinning, it fails so the job notifies.
-#
-#   ./tests/snapshot-thin.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$HERE/dot_local/bin/executable_snapshot-thin"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
-GIB=$((1024 * 1024))   # KiB
+GIB=$((1024 * 1024))
 
 mkdir "$WORK/bin"
-# df -k stand-in: the data volume's free KiB comes from $WORK/free.
 cat > "$WORK/bin/df" <<STUB
 #!/bin/sh
 [ "\$2" = /System/Volumes/Data ] || exit 1
 echo "Filesystem 1024-blocks Used Available Capacity Mounted"
 echo "/dev/disk3s5 970000000 1 \$(cat "$WORK/free") 93% /System/Volumes/Data"
 STUB
-# tmutil stand-in: records its arguments, then frees space to $WORK/after.
 cat > "$WORK/bin/tmutil" <<STUB
 #!/bin/sh
 echo "\$*" >> "$WORK/tmutil.calls"

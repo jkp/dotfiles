@@ -1,6 +1,3 @@
--- kanata.mode = active-user (shared Macs): run the root kanata daemon only
--- while this session owns the console. setup-daemon.sh installs the sudoers
--- rule; its wrapper stops kanata anyway if this never gets to.
 local M = {}
 
 local function launchctl(args)
@@ -12,7 +9,7 @@ function M.start() launchctl("kickstart system/com.kanata") end
 function M.stop() launchctl("kill TERM system/com.kanata") end
 
 function M.init()
-    -- Only Hammerspoon starts kanata here, so it must come back after a reboot.
+    -- Constraint: nothing but Hammerspoon starts kanata in active-user mode, so after a reboot kanata runs only if macOS opens Hammerspoon at login.
     hs.autoLaunch(true)
     local w = hs.caffeinate.watcher
     M.watcher = w.new(function(event)

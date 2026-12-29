@@ -1,8 +1,8 @@
 {{- $scratch := dig .chezmoi.hostname list .scratch -}}
 {{- if and (eq .chezmoi.os "darwin") $scratch -}}
+{{- /* Constraint: the kernel reads the shebang below, so it must open the rendered script. */ -}}
 #!/bin/bash
-# chezmoi replaces a real folder with a symlink by deleting it. Stop instead,
-# so a folder still holding data (Colima's Docker volumes) is moved by hand first.
+# Constraint: chezmoi replaces a real folder with a symlink by deleting it.
 set -euo pipefail
 status=0
 {{- range $scratch }}

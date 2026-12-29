@@ -1,8 +1,4 @@
 #!/bin/bash
-# setup-daemon.sh installs kanata's root parts for each kanata.mode. Runs it
-# without sudo or a TTY, so it prints the commands, against a fake root.
-#
-#   ./tests/kanata-setup.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,17 +19,17 @@ VHID_INFO="${VHID%/MacOS/*}/Info.plist"
 driver "$VHID_INFO" 6.5.0
 cp "$HERE/dot_config/kanata/executable_kanata-active-user" "$WORK/home/.config/kanata/kanata-active-user"
 chmod +x "$VHID"
-printf '#!/bin/bash\nexit 1\n' > "$WORK/bin/sudo"            # no cached sudo: print mode
-printf '#!/bin/bash\n[[ -e "%s/loaded-${2#system/}" ]]\n' "$WORK" > "$WORK/bin/launchctl"  # print system/<label>
+printf '#!/bin/bash\nexit 1\n' > "$WORK/bin/sudo"
+printf '#!/bin/bash\n[[ -e "%s/loaded-${2#system/}" ]]\n' "$WORK" > "$WORK/bin/launchctl"
 printf '#!/bin/bash\n' > "$WORK/bin/kanata"
 printf '#!/bin/bash\necho "$@" >> "%s/opened"\n' "$WORK" > "$WORK/bin/open"
 printf '#!/bin/bash\ncat > "%s/clipboard"\n' "$WORK" > "$WORK/bin/pbcopy"
-printf '#!/bin/bash\n[[ -e "%s/hs-running" ]]\n' "$WORK" > "$WORK/bin/pgrep"  # pgrep -xq Hammerspoon
+printf '#!/bin/bash\n[[ -e "%s/hs-running" ]]\n' "$WORK" > "$WORK/bin/pgrep"
 chmod +x "$WORK/bin/"*
-touch "$WORK/console" "$WORK/hs-running"  # this user owns the console; Hammerspoon is up
+touch "$WORK/console" "$WORK/hs-running"
 KANATA="$WORK/bin/kanata"
 
-setup() { # setup <mode>: render with that mode and run it
+setup() {
     chezmoi --source "$HERE" --config "$WORK/none.toml" execute-template \
         --override-data "{\"kanata\":{\"mode\":\"$1\"}}" \
         < "$HERE/dot_config/kanata/setup-daemon.sh.tmpl" > "$WORK/setup.sh"
@@ -128,7 +124,6 @@ has "$out" "sudo $MANAGER forceActivate"
 touch "$VHID"; chmod +x "$VHID"; driver "$VHID_INFO" 6.5.0
 echo "PASS: installs the driver when it's missing"
 
-# Guided check: with sudo, setup restarts kanata and walks through what's missing.
 rm -rf "$STAGE"; out="$(setup active-user)"
 for f in com.kanata.plist; do cp "$STAGE/$f" "$PLIST"; done
 cp "$STAGE/kanata-active-user" "$R/usr/local/libexec/kanata-active-user"; cp "$STAGE/sudoers" "$SUDOERS"

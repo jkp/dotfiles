@@ -1,20 +1,15 @@
 #!/bin/bash
-# pitchfork-jobs: the launch agent's own command starts a supervisor, in
-# launchd's bare environment, that runs cron jobs from the jobs config only.
-# macOS only (launchd plist, mise-installed pitchfork).
-#
-#   ./tests/pitchfork-jobs.sh
 set -euo pipefail
 
 [[ "$(uname)" == Darwin ]] || { echo "SKIP: macOS only"; exit 0; }
 unset $(git rev-parse --local-env-vars)
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# The supervisor socket path must fit in 104 bytes.
+# Constraint: macOS limits a Unix socket path to 104 bytes.
 WORK="$(mktemp -d /tmp/pfjXXXX)"
 stop() {
   [ -z "${stray:-}" ] || kill "$stray" 2>/dev/null || true
   [ -n "${sup:-}" ] || return 0
-  # mise runs pitchfork as a child, so stop the supervisor itself, not mise.
+  # Constraint: mise runs pitchfork as a child, so stopping mise leaves the supervisor running.
   pf env PITCHFORK_STATE_DIR="$WORK/s1" "${program[0]}" x -- pitchfork supervisor stop >/dev/null 2>&1 || true
   wait "$sup" 2>/dev/null || true
 }
@@ -27,20 +22,17 @@ plutil -lint -s "$WORK/agent.plist" || fail "plist does not lint"
 plist() { plutil -extract "$1" raw -o - "$WORK/agent.plist"; }
 program=()
 while IFS= read -r arg; do program+=("$arg"); done < <(plutil -extract ProgramArguments json -o - "$WORK/agent.plist" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)))')
-# CI installs mise elsewhere; there, run the agent's arguments with that mise.
 [ -x "${program[0]}" ] || program[0]="$(command -v mise)" || fail "no mise to run the agent with"
 jobs_dir="$(plist EnvironmentVariables.PITCHFORK_CONFIG_DIR)"
 [ "$jobs_dir" = "$HOME/.config/pitchfork-jobs" ] || fail "supervisor reads $jobs_dir, not the jobs config"
 [ "$(plist WorkingDirectory)" = / ] || fail "supervisor runs from a directory others can plant pitchfork.toml in"
 
-# The shipped jobs config parses, and schedules the reaper on TKOL only.
 render dot_config/pitchfork-jobs/config.toml.tmpl > "$WORK/shipped.toml"
 mkdir "$WORK/shipped" && cp "$WORK/shipped.toml" "$WORK/shipped/config.toml"
 pf() { (cd "$(plist WorkingDirectory)" && env -i HOME="$HOME" PATH="$(plist EnvironmentVariables.PATH)" MISE_GLOBAL_CONFIG_FILE="$WORK/mise.toml" "$@"); }
 printf '[tools]\npitchfork = "%s"\n' "$(sed -n 's/^pitchfork = "\(.*\)".*/\1/p' "$HERE/dot_config/mise/conf.d/pitchfork.toml")" > "$WORK/mise.toml"
 grep -q '"[0-9]' "$WORK/mise.toml" || fail "pitchfork is not pinned in the global mise config"
 daemons="$(pf env PITCHFORK_CONFIG_DIR="$WORK/shipped" PITCHFORK_STATE_DIR="$WORK/s0" "${program[0]}" x -- pitchfork daemons --json)" || fail "jobs config does not parse"
-# Each job's schedule, as "<job> <cron>", from the rendered config.
 schedules() { awk '/^\[daemons\./{job=substr($1,10,length($1)-10)} /^cron = /{v=$0; sub(/^cron = /,"",v); sub(/^\{ *schedule = /,"",v); sub(/^"/,"",v); sub(/".*/,"",v); print job" "v}' "$WORK/shipped.toml"; }
 want=""
 if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ]; then
@@ -52,7 +44,6 @@ if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ]; then
   want+="t3-placement-register 0 0 9 * * *"$'\n'
   want+="git-maintenance-hourly 0 28 1-23 * * *"$'\n'"git-maintenance-daily 0 28 0 * * Mon-Sat"$'\n'"git-maintenance-weekly 0 28 0 * * Sun"
 fi
-# dotfiles-apply runs on every coord host, so it's checked against coord.hosts below, not listed here.
 [ "$(schedules | grep -v '^dotfiles-apply ' | sort)" = "$(printf '%s' "$want" | sort)" ] || fail "schedules differ: got $(schedules | sort) want $(printf '%s\n' "$want" | sort)"
 if [ -n "$(chezmoi execute-template --source "$HERE" '{{ if hasKey .coord.hosts .chezmoi.hostname }}coord{{ end }}')" ]; then
   schedules | grep -q '^dotfiles-apply ' || fail "a coord host has no scheduled dotfiles-apply"
@@ -60,7 +51,6 @@ fi
 for job in $(schedules | cut -d' ' -f1); do
   grep -q "\"global/$job\"" <<<"$daemons" || fail "$job is not a daemon pitchfork sees: $daemons"
 done
-# Where the prune runs, the image-use watcher starts with the supervisor and stays up.
 if grep -q '^\[daemons\.docker-prune\]' "$WORK/shipped.toml"; then
   grep -q '"global/docker-image-use"' <<<"$daemons" || fail "no docker-image-use daemon beside docker-prune: $daemons"
   awk '/^\[daemons\.docker-image-use\]/{f=1;next} /^\[/{f=0} f' "$WORK/shipped.toml" > "$WORK/watcher"
@@ -92,12 +82,9 @@ if [ "$(chezmoi execute-template '{{ .chezmoi.hostname }}')" = tkol ]; then
 else
   ! grep -q '"global/tart-runners"' <<<"$daemons" || fail "tart-runners daemon reached another Mac: $daemons"
 fi
-# Every job notifies when it fails.
 [ "$(grep -c '^\[daemons\.' "$WORK/shipped.toml")" = "$(grep -c "^hooks = { on_fail = \"$HOME/.local/bin/job-failed\" }$" "$WORK/shipped.toml")" ] ||
   fail "a job has no failure notification: $(cat "$WORK/shipped.toml")"
 
-# The agent's exact command, in launchd's environment, fires a job from the
-# jobs config — and nothing else.
 mkdir "$WORK/jobs"
 cat > "$WORK/jobs/config.toml" <<EOF
 [daemons.tick]
@@ -109,19 +96,13 @@ run = "echo working; echo 'Could not remove: wt-a' >&2; exit 7"
 cron = "*/2 * * * * *"
 hooks = { on_fail = "$WORK/hook" }
 EOF
-# Notifier stand-ins: record what the failure hook asks them to post.
 mkdir "$WORK/stub"
 for n in hs osascript; do
   printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/notified"\n' "$WORK" > "$WORK/stub/$n" && chmod +x "$WORK/stub/$n"
 done
-# The hook's PATH holds only the stand-ins and the tools it needs, never the real
-# notifiers: a hook still running while the test tears down must post nothing.
 for t in sed tr cut; do ln -s "/usr/bin/$t" "$WORK/stub/$t"; done
 ln -s "$(pf "${program[0]}" which pitchfork)" "$WORK/stub/pitchfork" || fail "no pitchfork for the hook"
 printf '#!/bin/bash\nPATH=%q exec %q\n' "$WORK/stub" "$HERE/dot_local/bin/executable_job-failed" > "$WORK/hook" && chmod +x "$WORK/hook"
-# A stray supervisor (any pitchfork command starts one if none is running, e.g.
-# while the loader restarts the agent) must not keep the agent's out: the agent
-# would exit 0 and launchd wouldn't restart it, leaving the stray on old config.
 mkdir -p "$WORK/empty"; pf env PITCHFORK_CONFIG_DIR="$WORK/empty" PITCHFORK_STATE_DIR="$WORK/s1" "${program[0]}" x -- pitchfork supervisor run > "$WORK/stray.log" 2>&1 &
 stray_wrapper=$!
 deadline=$((SECONDS + 20))
@@ -142,7 +123,6 @@ supervisor="$(pgrep -P "$sup")"
 ! kill -0 "$stray" 2>/dev/null || fail "the stray supervisor $stray outlived the agent's start"
 stop; sup=""
 ! kill -0 "$supervisor" 2>/dev/null || fail "supervisor $supervisor outlived stop"
-# Without its stand-ins, the hook finds no notifier at all.
 rm "$WORK/stub/hs" "$WORK/stub/osascript"; : > "$WORK/notified"
 PITCHFORK_DAEMON_ID=global/broken PITCHFORK_STATE_DIR="$WORK/s1" "$WORK/hook" > "$WORK/hook.out" 2>&1 && fail "the hook posted without its stand-ins: $(cat "$WORK/hook.out")"
 grep -q 'osascript: command not found' "$WORK/hook.out" || fail "the hook reached a real notifier: $(cat "$WORK/hook.out")"

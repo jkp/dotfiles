@@ -6,7 +6,6 @@ function chezmoi-check
         test "$arg" = "--quiet" -o "$arg" = "-q" && set quiet true
     end
 
-    # Linux does not configure age: encrypted files are macOS-only.
     set -l chezmoi_args
     if test (uname -s) = Linux
         set chezmoi_args --exclude=encrypted
@@ -33,7 +32,6 @@ function chezmoi-check
         return 1
     end
 
-    # Batch check file types and build final list
     set -l untracked
     set -l files_to_check
     for item in $unmanaged_items
@@ -44,24 +42,19 @@ function chezmoi-check
         end
     end
 
-    # Filter out binaries and pipx-installed scripts in batch
     if test -n "$files_to_check"
-        # Follow installed-tool symlinks and recognise both macOS and Linux binaries.
         set -l binaries (file -L (printf "$HOME/%s\n" $files_to_check) 2>/dev/null | grep -E ": .* (Mach-O|ELF)|: (Mach-O|ELF)" | cut -d: -f1 | sed "s|$HOME/||")
 
-        # Get non-binary files for shebang check
         set -l scripts
         for f in $files_to_check
             contains -- $f $binaries || set -a scripts $f
         end
 
-        # Scripts with pipx/uv/venv/system shebangs (skip installed tools)
         set -l installed
         if test -n "$scripts"
             set installed (awk 'FNR==1 { if (/(pipx|uvenv|uv\/tools|venv|\/Applications\/)/) print FILENAME; nextfile }' (printf "$HOME/%s\n" $scripts) 2>/dev/null | sed "s|$HOME/||")
         end
 
-        # Add non-skipped files to untracked
         for item in $files_to_check
             contains -- $item $binaries && continue
             contains -- $item $installed && continue
@@ -69,13 +62,11 @@ function chezmoi-check
         end
     end
 
-    # Count issues
     set -l drift_count (count $drift)
     set -l untracked_count (count $untracked)
     set -l git_count (count $git_status)
     set -l has_issues (test -n "$drift" -o -n "$untracked" -o -n "$git_status" && echo true || echo false)
 
-    # Quiet mode: single line summary or nothing
     if test "$quiet" = true
         if test "$has_issues" = true
             set -l parts
@@ -87,7 +78,6 @@ function chezmoi-check
         return
     end
 
-    # Normal/verbose output
     if test -n "$drift"
         echo "⚠️  drifted from chezmoi source:"
         printf '    %s\n' $drift
@@ -98,7 +88,6 @@ function chezmoi-check
         if test "$verbose" = true
             printf '    ~/%s\n' $untracked
         else
-            # Group by parent directory and collapse large groups
             set -l config_dirs
             set -l other_items
             set -l collapse_threshold 5
@@ -111,7 +100,6 @@ function chezmoi-check
                 end
             end
 
-            # Show collapsed .config summary if many items
             set -l config_count (count $config_dirs)
             set -l collapsed false
             if test $config_count -gt $collapse_threshold
@@ -121,12 +109,10 @@ function chezmoi-check
                 printf '    ~/%s\n' $config_dirs
             end
 
-            # Show other items individually
             if test (count $other_items) -gt 0
                 printf '    ~/%s\n' $other_items
             end
 
-            # Hint about verbose if we collapsed
             if test "$collapsed" = true
                 echo "    (use -v to see all)"
             end

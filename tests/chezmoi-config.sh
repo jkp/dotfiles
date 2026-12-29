@@ -1,8 +1,4 @@
 #!/bin/bash
-# .chezmoi.toml.tmpl: macOS gets age encryption (spotify-ctl is encrypted);
-# Linux gets none and skips **/*.age via .chezmoiignore so plain apply/update work.
-#
-#   ./tests/chezmoi-config.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,7 +24,6 @@ linux="$(render linux)"
 grep -qE 'encryption|age' <<<"$linux" && fail "linux config mentions encryption: $linux"
 echo "PASS: linux config has no encryption"
 
-# With that config, plain status, diff, and apply --dry-run skip encrypted files instead of failing.
 { render linux; printf '[warnings]\n    configFileTemplateHasChanged = false\n'; } > "$WORK/linux.toml"
 mkdir -p "$WORK/home"
 for cmd in status diff "apply --dry-run"; do
@@ -40,8 +35,6 @@ for cmd in status diff "apply --dry-run"; do
 done
 echo "PASS: linux status, diff, and apply --dry-run skip encrypted files"
 
-# An apply from a caller with a loose umask (agent shells run 0002) writes the modes a 022 one does,
-# so the next apply finds nothing changed behind its back.
 mkdir -p "$WORK/umask-src/dot_config/systemd/user"
 echo x > "$WORK/umask-src/dot_config/systemd/user/x.service"
 for os in darwin linux; do
@@ -53,12 +46,7 @@ for os in darwin linux; do
 done
 echo "PASS: applies write the same modes whatever the caller's umask"
 
-# kanata.mode: explicit KANATA_MODE wins, then stored data, then "always" for a
-# machine that already has the always-on daemon (tkol), else prompt (TTY, default always) or,
-# with no terminal to choose in, the safe "active-user".
-# chezmoi 2.68 simulates stdinIsATTY from --stdinisatty while 2.73 reads the
-# real stdin, so set both: script's pty or /dev/null, plus the matching flag.
-mode() { # mode <expected> tty|notty [env...] -- [execute-template args...]
+mode() {
     local want="$1" how="$2" got; shift 2
     local envs=(); while [[ "$1" != -- ]]; do envs+=("$1"); shift; done; shift
     local cmd=(env ${envs[@]+"${envs[@]}"} chezmoi --source "$HERE" execute-template --init

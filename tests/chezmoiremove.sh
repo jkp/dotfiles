@@ -1,11 +1,4 @@
 #!/bin/bash
-# .chezmoiremove: dropped configs are deleted on apply, nothing else is touched,
-# a second apply is a no-op, and no entry is also a managed target.
-#
-# chezmoi itself only rejects a managed+removed path ("inconsistent state") on
-# machines where it already exists, so the overlap check runs here for every OS.
-#
-#   ./tests/chezmoiremove.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -15,13 +8,11 @@ fail() { echo "FAIL: $*"; exit 1; }
 
 [[ -f "$HERE/.chezmoiremove" ]] || fail ".chezmoiremove is missing"
 
-# The throwaway config skips .chezmoi.toml.tmpl, so silence its "template has changed" warning.
 printf '[warnings]\n    configFileTemplateHasChanged = false\n' >"$WORK/chezmoi.toml"
 cz() {
     chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
         --no-tty --override-data "{\"chezmoi\":{\"os\":\"$1\"}}" "${@:2}" </dev/null
 }
-# Rendered entries without comments, the way chezmoi parses them.
 entries() { cz "$1" execute-template "$(cat "$HERE/.chezmoiremove")" | sed -E 's/(^|[[:space:]]+)#.*$//' | awk NF; }
 
 for os in darwin linux; do
@@ -39,7 +30,6 @@ for os in darwin linux; do
 done
 echo "PASS: no .chezmoiremove entry overlaps a managed target (darwin, linux)"
 
-# Apply the real source to a throwaway home, for this host's OS.
 os="$(uname -s | tr '[:upper:]' '[:lower:]')"
 home="$WORK/home"
 for d in aerospace wezterm karabiner karabiner/automatic_backups aerospace.bak unrelated; do

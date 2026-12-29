@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Remove old Cargo build output in idle T3 and Antigravity scratch checkouts."""
 import argparse
 import os
 from pathlib import Path
@@ -11,7 +10,6 @@ import time
 
 
 def settled_scratch(db, root):
-    # Read only T3's current projections. A missing or changed schema aborts cleanup.
     rows = db.execute("""
         SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root),
                (t.archived_at IS NOT NULL OR (
@@ -38,7 +36,7 @@ def settled_scratch(db, root):
 
 def old_tree(target, cutoff):
     device = target.stat().st_dev
-    # Cargo tags the directory, but an unexpected top-level entry can be user data.
+    # Constraint: Cargo tags the directory, but an unexpected top-level entry can be user data.
     layout = {
         'CACHEDIR.TAG', '.rustc_info.json', '.rustdoc_fingerprint.json',
         'debug', 'release', 'doc', 'tmp',
@@ -104,7 +102,7 @@ def cargo_target(target, cutoff, copied=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description='Remove old Cargo build output in idle T3 and Antigravity scratch checkouts.')
     parser.add_argument('--execute', action='store_true', help='remove eligible targets')
     args = parser.parse_args()
     t3 = Path.home() / '.t3'

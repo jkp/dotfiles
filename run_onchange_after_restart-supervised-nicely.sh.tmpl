@@ -1,14 +1,10 @@
 {{- if and (eq .chezmoi.os "linux") (has .chezmoi.hostname .nicely.hosts) (has .chezmoi.hostname .nicely.supervised) -}}
 {{- $pin := include "dot_config/mise/conf.d/nicely.toml" | regexFind "\"github:supertest-ai/nicely\" = \"[^\"]+\"" | regexFind "[0-9][^\"]*" -}}
+{{- /* Constraint: the kernel reads the shebang below, so it must open the rendered script. */ -}}
 #!/bin/bash
-# A supervised server only moves to a new nicely pin ({{ $pin }}) when systemd restarts it
-# (network-config owns nicely.service). Install first: the unit runs the mise shim.
-# Never restart it here: a busy server would drop its tasks' grants. Ask it to leave at its
-# next idle moment instead; the new client returns at once (30 s read timeout at most).
+# Constraint: a busy nicely server drops its tasks' grants on a restart, so it is asked to leave at its next idle moment.
 set -euo pipefail
 mise install "github:supertest-ai/nicely@{{ $pin }}"
-# Find the server the unit runs: its socket lives under the user manager's runtime dir, which a
-# non-interactive ssh apply may lack. Without it the client finds no server and exits 0.
 unset NICELY_SOCK
 XDG_RUNTIME_DIR="$(systemctl --user show-environment | sed -n 's/^XDG_RUNTIME_DIR=//p')"
 export XDG_RUNTIME_DIR

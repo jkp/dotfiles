@@ -1,6 +1,3 @@
-// Print the hooks Codex sees for a cwd, with each one's trust status, via `codex app-server`'s
-// hooks/list RPC (what /hooks reads). From jkp's coord-hooks-spike test/codex-hooks-list.mjs.
-//   CODEX_HOME=<dir> node codex-hooks-list.mjs <cwd>
 import { spawn } from "node:child_process";
 const p = spawn("codex", ["app-server"], { stdio: ["pipe", "pipe", "inherit"] });
 let buf = "";
