@@ -17,9 +17,9 @@ mkdir -p "$BIN"
 stub() { printf '#!/bin/bash\n%s\n' "$2" >"${3:-$BIN}/$1"; chmod +x "${3:-$BIN}/$1"; }
 TOOLS="$WORK/tools"
 mkdir -p "$TOOLS"
-stub chezmoi "[ ! -e $WORK/restart ] || echo '[ ! -e $WORK/restart-broken ] || { echo launchctl bootstrap failed; exit 5; }; echo \"restart applied \$(cat $state/applied) reported \$(cat $state/reported)\" >>$WORK/restart.log' >\"\$DOTFILES_APPLY_RESTART_PITCHFORK\"; while [ \"\$1\" != --source ]; do shift; done; echo \"chezmoi applied \$(git -C \"\$2\" rev-parse HEAD)\" >>$WORK/log; [ ! -e $WORK/broken ] || { echo \"error \$RANDOM\$RANDOM: \$(cat $WORK/broken)\"; exit 1; }" "$TOOLS"
+stub chezmoi "[ ! -e $WORK/restart ] || echo '[ ! -e $WORK/restart-broken ] || { echo launchctl bootstrap failed; exit 5; }; echo \"restart applied \$(cat $state/applied) reported \$(cat $state/reported)\" >>$WORK/restart.log' >\"\$DOTFILES_APPLY_RESTART_PITCHFORK\"; while [ \"\$1\" != --source ]; do shift; done; echo \"chezmoi applied \$(git -C \"\$2\" rev-parse HEAD)\" >>$WORK/log; [ ! -e $WORK/broken ] || { echo \"error \$RANDOM\$RANDOM in \$2: \$(cat $WORK/broken)\"; exit 1; }" "$TOOLS"
 stub mise "[ \"\$1\" = x ] || exit 0; shift; [ \"\$1\" = -- ] || { echo \"mise x \$1\" >>$WORK/log; PATH=$TOOLS:\$PATH; shift; }; shift; exec \"\$@\""
-stub coord "case \"\$*\" in --version) [ ! -e $WORK/coord-down ] ;; *--help) [ -e $WORK/old-coord ] || echo '--applied <NAME=SHA>' ;; *) echo \"coord \$*\" >>$WORK/log; [ ! -e $WORK/store-down ] || exit 69 ;; esac"
+stub coord "case \"\$*\" in --version) [ ! -e $WORK/coord-down ] ;; *--help) [ -e $WORK/old-coord ] || echo '--applied <NAME=SHA>' ;; *) echo \"coord \$*\" >>$WORK/log; [ ! -e $WORK/store-down ] || exit 69; [ ! -e $WORK/store-hangs ] || exec sleep 15 ;; esac"
 stub t3 "cat >>$WORK/t3.msg; echo \"t3 \$*\" >>$WORK/log; [ ! -e $WORK/t3-down ] && echo thread-\$RANDOM"
 
 git init -q -b main "$WORK/origin"
@@ -46,10 +46,12 @@ echo "a file changed since chezmoi wrote it" >"$WORK/broken"
 run
 [[ $status -eq 1 ]] && grep -q "^t3 thread start" "$WORK/log" && grep -q "a file changed since" "$WORK/t3.msg" &&
     grep -q "$(tip)" "$WORK/t3.msg" || fail "a new failure didn't alert and start a repair thread with its error and commit"
+[[ "$(tail -n 1 "$WORK/out")" == "dotfiles-apply: applying jkp/dotfiles $(tip) failed"* ]] ||
+    fail "a new failure's last line, which pitchfork's notification shows, isn't its summary"
 grep -qx "coord fleet report --failed dotfiles=$(sed -n 's/^key //p' "$state/failed")" "$WORK/log" || fail "the failure wasn't recorded in coord with its key"
 run
 [[ $status -eq 0 ]] && grep -q "^chezmoi applied" "$WORK/log" && ! grep -q "^t3" "$WORK/log" ||
-    fail "the same failure alerted or started a thread again, or wasn't retried"
+    fail "the same failure in a new temporary worktree alerted or started a thread again, or wasn't retried"
 [[ "$(cat "$state/applied")" != "$(tip)" ]] || fail "a failed commit was recorded as applied"
 echo "PASS: one alert and one repair thread per failure, which is retried quietly"
 
@@ -153,6 +155,19 @@ for down in store-down coord-down; do
     [[ $status -eq 0 && ! -s "$WORK/log" ]] || fail "$down: a commit coord recorded was reported again"
 done
 echo "PASS: an applied commit is reported to coord until it lands"
+
+commit hung-store
+touch "$WORK/store-hangs"
+SECONDS=0
+DOTFILES_APPLY_REPORT_TIMEOUT=1 run
+elapsed=$SECONDS
+rm "$WORK/store-hangs"
+[[ $elapsed -lt 10 && $status -eq 0 && "$(cat "$state/applied")" == "$(tip)" ]] && grep -q "couldn't record" "$WORK/out" ||
+    fail "a coord report to a hung store wasn't cut off (${elapsed}s), so the run would hold the lock"
+run
+[[ $status -eq 0 ]] && grep -qx "coord fleet report --applied dotfiles=$(tip)" "$WORK/log" ||
+    fail "the commit a hung store missed wasn't reported on the next run"
+echo "PASS: a hung store can't hold a run past its report time limit"
 
 commit five
 touch "$WORK/old-coord"

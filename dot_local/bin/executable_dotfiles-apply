@@ -5,6 +5,7 @@ src="$HOME/.local/share/chezmoi"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles-apply"
 repair_every=$((6 * 3600))
 fetch_grace=3600
+report_timeout="${DOTFILES_APPLY_REPORT_TIMEOUT:-60}"
 
 target() { git -C "$src" rev-parse --verify -q 'origin/main^{commit}'; }
 
@@ -13,7 +14,7 @@ fleet_report() (
     mise x -- coord --version >/dev/null || exit
     help="$(mise x -- coord fleet report --help 2>/dev/null)" || exit 0
     [[ "$help" == *--applied* ]] || { [ "$1" = --applied ] || exit 0; set --; }
-    perl -e 'alarm shift; exec @ARGV or die' 60 mise x -- coord fleet report "$@" >/dev/null
+    perl -e 'alarm shift; exec @ARGV or die' "$report_timeout" mise x -- coord fleet report "$@" >/dev/null
 )
 
 # Constraint: a process the apply starts inherits open descriptors and would hold the lock on fd 9, so callers close it.
