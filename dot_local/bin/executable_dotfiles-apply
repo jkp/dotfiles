@@ -5,7 +5,8 @@ src="$HOME/.local/share/chezmoi"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles-apply"
 repair_every=$((6 * 3600))
 fetch_grace=3600
-report_timeout="${DOTFILES_APPLY_REPORT_TIMEOUT:-60}"
+report_timeout="${DOTFILES_APPLY_REPORT_TIMEOUT:-}"
+[[ $report_timeout =~ ^[1-9][0-9]*$ ]] || report_timeout=60
 
 target() { git -C "$src" rev-parse --verify -q 'origin/main^{commit}'; }
 
