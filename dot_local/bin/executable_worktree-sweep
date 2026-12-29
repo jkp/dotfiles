@@ -149,7 +149,8 @@ def main():
             continue
         lock = e.get('locked')
         if real in threads:
-            # Constraint: T3 Code never removes a lock named "Unsettled T3 thread <id>", and its worktree cleanup fails on a locked one.
+            # Constraint: T3 Code never removes a lock named "Unsettled T3 thread <id>".
+            # T3 Code's worktree cleanup fails on a locked worktree.
             if lock is not None and lock.startswith(LEGACY_LOCK) and threads[real]:
                 print(f'{"Unlocked" if args.execute else "Would unlock"} {path}: lock left by an older T3 build')
                 if args.execute:

@@ -205,7 +205,8 @@ sshd_disabled() {
 }
 
 # Constraint: netstat can fail to read the sockets, print only a diagnostic, and still exit 0.
-# Its header comes only above a row, so only a printed table or no output at all means port 22 is closed.
+# netstat prints its header only when there is at least one row.
+# So port 22 is closed only when the output is a table with no port 22 listener, or is empty.
 sshd_not_listening() {
   guest_exec netstat -anp tcp || return
   [[ "$(awk 'NF {printed = 1} $1 == "Proto" {table = 1} $NF == "LISTEN" && $4 ~ /\.22$/ {open = 1}
