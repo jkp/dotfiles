@@ -24,8 +24,8 @@ if status is-interactive
     abbr --add gc gib commit
 end
 
-# Constraint: T3 Code snapshots PATH with `fish -ilc` and no TTY, which is interactive by flag; without shims there it
-# keeps versioned install directories that a tool upgrade removes.
+# Constraint: T3 Code, the agent app, records PATH from `fish -ilc` with no TTY, which counts as interactive.
+# Without mise's shims, that recorded PATH holds versioned install directories that a tool upgrade removes.
 if command -q mise
     if status is-interactive; and isatty stdin
         mise activate fish | source

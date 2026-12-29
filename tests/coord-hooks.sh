@@ -33,7 +33,7 @@ override_data() {
     local mise_data=""
     [[ "$1" == on ]] && hosts="{\"$host\":true}"
     [[ "$1" == nostore ]] && hosts="{\"$host\":false}"
-    # Constraint: inside ${COORD_MISE_DATA:+...} the JSON's closing } must be escaped as \}, and macOS's bash 3.2 keeps that backslash.
+    # Constraint: macOS's bash 3.2 keeps the backslash of an escaped \} inside ${VAR:+...}, so this JSON is built outside one.
     [[ -n "${COORD_MISE_DATA:-}" ]] && mise_data=",\"miseDataDir\":{\"$host\":$COORD_MISE_DATA}"
     printf '{"chezmoi":{"hostname":"%s","os":"darwin","homeDir":"%s"},"coord":{"hosts":%s,"onFailureBlock":%s%s%s}}' \
         "$host" "$home_dir" "$hosts" "${2:-false}" "${COORD_STORE:+,\"store\":$COORD_STORE}" "$mise_data"

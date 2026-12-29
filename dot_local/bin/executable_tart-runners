@@ -204,8 +204,8 @@ sshd_disabled() {
     grep -Eq '^[[:space:]]*"com\.openssh\.sshd"[[:space:]]*=>[[:space:]]*(disabled|true)[[:space:]]*$' <<<"$exec_output"
 }
 
-# Constraint: a failed netstat read can print only a diagnostic and still exit 0, and netstat prints its header
-# only above a row, so only a table or no output at all counts as closed.
+# Constraint: netstat can fail to read the sockets, print only a diagnostic, and still exit 0.
+# Its header comes only above a row, so only a printed table or no output at all means port 22 is closed.
 sshd_not_listening() {
   guest_exec netstat -anp tcp || return
   [[ "$(awk 'NF {printed = 1} $1 == "Proto" {table = 1} $NF == "LISTEN" && $4 ~ /\.22$/ {open = 1}

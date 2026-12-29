@@ -1,6 +1,7 @@
 require("hs.ipc")
 
-local _counts_only_hotkeys_bound_after_this = require("hotkeys")
+-- Constraint: hotkeys replaces Hammerspoon's hs.hotkey.bind, so it counts only the hotkeys bound after this line.
+require("hotkeys")
 
 local reload_timer = nil
 hs.pathwatcher.new(hs.configdir, function(files)
