@@ -1,3 +1,4 @@
+require("hotkeys")
 local show_hud = false
 local debug_timing = false
 local _t0 = debug_timing and hs.timer.absoluteTime() or 0

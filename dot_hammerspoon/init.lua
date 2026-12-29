@@ -1,6 +1,5 @@
 require("hs.ipc")
 
--- Constraint: hotkeys replaces Hammerspoon's hs.hotkey.bind to count presses, and only hotkeys bound after this line go through it.
 require("hotkeys")
 
 local reload_timer = nil
