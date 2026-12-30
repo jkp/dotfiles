@@ -1,5 +1,5 @@
 [tools]
-"github:jkp/coord" = "0.4.34"
+"github:jkp/coord" = "0.4.35"
 
 [wrappers.gh]
 command = "{{ env.HOME }}/.local/share/coord/shims/gh"
