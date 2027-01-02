@@ -30,7 +30,7 @@ printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/brew"
 printf '#!/bin/sh\nexit 0\n' > "$WORK/home/.local/bin/mise"
 chmod +x "$WORK/bin/launchctl" "$WORK/bin/brew" "$WORK/home/.local/bin/mise"
 
-for loader in run_onchange_after_load-colima.sh.tmpl run_onchange_after_load-pitchfork.sh.tmpl; do
+for loader in run_onchange_after_load-pitchfork.sh.tmpl; do
   state="$WORK/state-$loader"; mkdir "$state"; touch "$state/loaded"
   chezmoi execute-template --source "$HERE" < "$HERE/$loader" > "$WORK/loader.sh"
   if ! HOME="$WORK/home" LAUNCHD_STATE="$state" PATH="$WORK/bin:/usr/bin:/bin" bash "$WORK/loader.sh" > "$WORK/out" 2>&1; then
@@ -38,7 +38,7 @@ for loader in run_onchange_after_load-colima.sh.tmpl run_onchange_after_load-pit
   fi
   [ -e "$state/loaded" ] && grep -q bootstrapped "$state/log" || fail "$loader didn't reload the agent: $(cat "$WORK/out")"
 done
-echo "PASS: loaders wait for the old job to exit before reloading (colima, pitchfork)"
+echo "PASS: loaders wait for the old job to exit before reloading (pitchfork)"
 
 state="$WORK/state-deferred"; mkdir "$state"; touch "$state/loaded"
 chezmoi execute-template --source "$HERE" < "$HERE/run_onchange_after_load-pitchfork.sh.tmpl" > "$WORK/loader.sh"

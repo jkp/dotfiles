@@ -6,10 +6,10 @@
 
 # Development
 brew "gh"
-brew "colima"
 brew "docker"
 brew "docker-compose"
 brew "docker-buildx"
+cask "orbstack"
 brew "postgresql@14"
 
 # Tools

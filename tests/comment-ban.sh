@@ -3,7 +3,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 review_workflow="git+https://github.com/supertest-ai/review-workflow.git@2f6c1be70390236cf224b4947eb304a1350f98dd"
 vendored=(
-  dot_config/fish/completions/colima.fish
   dot_config/fish/completions/fisher.fish
   dot_config/fish/completions/fzf_configure_bindings.fish
   dot_config/fish/conf.d/fzf.fish
@@ -16,7 +15,6 @@ edits_rerun_a_disruptive_script=(
   dot_config/pitchfork-jobs/config.toml.tmpl
   run_onchange_after_install-agent-skills.sh.tmpl
   run_onchange_after_install-t3-placement.sh.tmpl
-  run_onchange_after_load-colima.sh.tmpl
   run_onchange_after_load-pitchfork.sh.tmpl
   run_onchange_after_macos-defaults.sh.tmpl
 )

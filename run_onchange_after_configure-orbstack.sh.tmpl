@@ -1,0 +1,10 @@
+{{- $settings := dig .chezmoi.hostname dict .orbstack -}}
+{{- if and $settings (lookPath "orb") -}}
+{{- /* Constraint: the kernel reads the shebang below, so it must open the rendered script. */ -}}
+#!/bin/bash
+set -euo pipefail
+{{- range $key, $value := $settings }}
+orb config set {{ $key }} {{ $value }}
+{{- end }}
+echo "OrbStack settings changed; run 'orb stop' then 'orb start' when no container is in use."
+{{ end -}}
