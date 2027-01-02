@@ -9,7 +9,6 @@ extra = ~/Downloads
 extra = ~/Dropbox
 extra = ~/.cache
 extra = ~/.local
-extra = ~/.colima
 extra = ~/.rustup
 extra = ~/.cargo
 extra = ~/.npm

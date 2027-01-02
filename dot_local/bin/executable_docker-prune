@@ -1,15 +1,11 @@
 #!/bin/bash
 set -uo pipefail
 
-colima status >/dev/null 2>&1 || { echo "Colima is not running; nothing to prune."; exit 0; }
-if [ "${1:-}" = --trim-only ]; then
-    exec colima ssh -- sudo -n fstrim -av
-fi
+docker info >/dev/null 2>&1 || { echo "Docker is not running; nothing to prune."; exit 0; }
 status=0
 echo "Before:"; docker system df || status=1
 docker image prune -f --filter until=168h | tail -1 || status=1
 docker builder prune -a -f --filter until=168h | tail -1 || status=1
-colima ssh -- sudo fstrim -av || status=1
 echo "After:"; docker system df || status=1
-[ "$status" = 0 ] || echo "A prune or trim step failed; see above." >&2
+[ "$status" = 0 ] || echo "A prune step failed; see above." >&2
 exit "$status"

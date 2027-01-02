@@ -51,3 +51,6 @@ Library/LaunchAgents/co.kirkconsulting.t3-placement-mcp.plist
 .agents/skills/sol-loop
 .claude/skills/sol-loop
 .agents/skills/full-send/agents
+# 2027-01-02 (Sat): Colima replaced by OrbStack. ~/.colima stays: it can hold data.
+Library/LaunchAgents/co.kirkconsulting.colima.plist
+.config/fish/completions/colima.fish

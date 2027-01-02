@@ -15,8 +15,8 @@ managed() {
         managed --include files,scripts,symlinks --exclude encrypted </dev/null | sort
 }
 
-gated="$(comm -23 <(managed darwin tkol) <(managed darwin tkol ',"jobs":{"tkol":[]},"scratch":{"tkol":[]},"tailscaleKillSwitch":{"hosts":[]}'))"
-for anchor in Library/LaunchAgents/co.kirkconsulting.pitchfork.plist .config/pitchfork-jobs/config.toml .local/bin/scratch-volume .local/bin/tart-runners .tart .colima .config/tailscale/kill-switch.mobileconfig tailscale-kill-switch.sh; do
+gated="$(comm -23 <(managed darwin tkol) <(managed darwin tkol ',"jobs":{"tkol":[]},"scratch":{"tkol":[]},"orbstack":{"tkol":null},"tailscaleKillSwitch":{"hosts":[]}'))"
+for anchor in Library/LaunchAgents/co.kirkconsulting.pitchfork.plist .config/pitchfork-jobs/config.toml .local/bin/scratch-volume .local/bin/tart-runners .tart configure-orbstack.sh .config/tailscale/kill-switch.mobileconfig tailscale-kill-switch.sh; do
     grep -qx "$anchor" <<<"$gated" || fail "tkol's host lists don't bring $anchor: $gated"
 done
 

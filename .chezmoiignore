@@ -76,10 +76,9 @@ Library
 load-pitchfork.sh
 {{ end }}
 
-# Colima agent only where colima is installed (not on control-surface Macs)
-{{ if not (lookPath "colima") }}
-Library/LaunchAgents/co.kirkconsulting.colima.plist
-load-colima.sh
+# OrbStack settings only on Macs listed in .chezmoidata.yaml.
+{{ if or (ne .chezmoi.os "darwin") (not (dig .chezmoi.hostname dict .orbstack)) }}
+configure-orbstack.sh
 {{ end }}
 
 # accounts-backup only where ~/accounts exists (J-Dog's company records)
@@ -138,9 +137,6 @@ load-pitchfork.sh
 {{ end }}
 {{ if or (ne .chezmoi.os "darwin") (not (has "tart" $scratch)) }}
 .tart
-{{ end }}
-{{ if or (ne .chezmoi.os "darwin") (not (has "colima" $scratch)) }}
-.colima
 {{ end }}
 {{ if or (ne .chezmoi.os "darwin") (not (has "docker-prune" $jobs)) }}
 .local/bin/docker-prune

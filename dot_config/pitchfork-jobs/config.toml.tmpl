@@ -67,15 +67,10 @@ cron = "0 */15 * * * *"
 {{- if has "docker-prune" $jobs }}
 
 # Sundays: build cache unused for 7 days and untagged images older than 7 days
-# go, then Colima's disk is trimmed so macOS gets the space back.
+# go.
 [daemons.docker-prune]
 run = "{{ .chezmoi.homeDir }}/.local/bin/docker-prune"
 cron = "0 0 5 * * Sun"
-{{ $onFail }}
-
-[daemons.colima-trim]
-run = "{{ .chezmoi.homeDir }}/.local/bin/docker-prune --trim-only"
-cron = "0 20 */4 * * *"
 {{ $onFail }}
 
 # Logs each container start's image, to learn which tagged images are used

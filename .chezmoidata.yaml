@@ -7,7 +7,15 @@ jobs:
   tkol: [worktree-reap, worktree-sweep, git-maintenance, cargo-scratch-clean, backup-exclusions, accounts-backup, network-config-drift, snapshot-thin, docker-prune, scratch-check, nicely-ensure, t3-placement-register, coord-reconciler, tart-runners, littlesnitch-monitor-restart]
 
 scratch:
-  tkol: [tart, colima]
+  tkol: [tart]
+
+orbstack:
+  tkol:
+    data_dir: /Volumes/Scratch/orbstack
+    memory_mib: 16384
+    cpu: 10
+    docker.expose_ports_to_lan: false
+    app.start_at_login: true
 
 nicely:
   hosts:
