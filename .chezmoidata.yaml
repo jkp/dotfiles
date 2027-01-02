@@ -12,7 +12,7 @@ scratch:
 orbstack:
   tkol:
     data_dir: /Volumes/Scratch/orbstack
-    memory_mib: 8192
+    memory_mib: 16384
     cpu: 10
     docker.expose_ports_to_lan: false
     app.start_at_login: true
