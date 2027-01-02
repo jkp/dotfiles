@@ -1,5 +1,5 @@
 [tools]
-"github:supertest-ai/nicely" = "0.11.2"
+"github:supertest-ai/nicely" = "0.12.1"
 
 [env]
 NICELY = "1"

@@ -139,7 +139,7 @@ ncsrc="$HERE/dot_config/nicely/config.toml.tmpl"
 grep -qx 'govern = true' "$ncsrc" || fail "$nconf doesn't turn governing on"
 serve="$(sed -n 's/^NICELY_SERVE_ARGS = //p' "$src")"
 grep -qx "serve = $serve" "$ncsrc" || fail "$nconf serve differs from NICELY_SERVE_ARGS ($serve)"
-grep -qF '"github:supertest-ai/nicely" = "0.11.2"' "$src" || fail "$conf doesn't pin nicely 0.11.2"
+grep -qF '"github:supertest-ai/nicely" = "0.12.1"' "$src" || fail "$conf doesn't pin nicely 0.12.1"
 
 rendered() {
     chezmoi --source "$HERE" --config "$WORK/chezmoi.toml" --persistent-state "$WORK/state.boltdb" \
